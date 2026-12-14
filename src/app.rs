@@ -48,6 +48,8 @@ pub enum Overlay {
         list: Option<Vec<(String, bool)>>,
         query: String,
         selected: usize,
+        /// Picking the backup model rather than the main one.
+        for_backup: bool,
     },
 }
 
@@ -645,6 +647,7 @@ impl App {
             "help" | "keys" | "?" => self.show_keys(),
             "settings" | "config" => self.overlay = Overlay::Settings(settings::Screen::default()),
             "model" | "models" => self.open_models(),
+            "backup" => self.open_models_for(true),
             "key" | "keys-set" => self.set_key(_arg),
             "endpoint" => self.set_endpoint(_arg),
             "thinking" => self.overlay = Overlay::Settings(settings::Screen::open_at("Thinking")),
@@ -816,10 +819,16 @@ impl App {
 
     /// Opens the model list and asks every provider in reach what it has.
     pub fn open_models(&mut self) {
+        self.open_models_for(false);
+    }
+
+    /// The model list, for the main model or for the backup.
+    pub fn open_models_for(&mut self, for_backup: bool) {
         self.overlay = Overlay::Models {
             list: None,
             query: String::new(),
             selected: 0,
+            for_backup,
         };
         let keys = self.keys.clone();
         let tx = self.tx.clone();
@@ -860,9 +869,16 @@ impl App {
     }
 
     fn models_key(&mut self, k: KeyEvent) {
-        let Overlay::Models { list, query, selected } = &mut self.overlay else {
+        let Overlay::Models {
+            list,
+            query,
+            selected,
+            for_backup,
+        } = &mut self.overlay
+        else {
             return;
         };
+        let for_backup = *for_backup;
         match k.code {
             KeyCode::Esc => self.overlay = Overlay::None,
             KeyCode::Up => *selected = selected.saturating_sub(1),
@@ -878,13 +894,26 @@ impl App {
             KeyCode::Enter => {
                 let found = list.clone().unwrap_or_default();
                 let (q, sel) = (query.clone(), *selected);
-                let choices = self.model_choices(&found, &q);
+                let mut choices = self.model_choices(&found, &q);
+                if for_backup {
+                    choices.insert(0, ("none".into(), "no backup".into()));
+                }
                 let picked = choices
                     .get(sel.min(choices.len().saturating_sub(1)))
                     .map(|c| c.0.clone());
                 self.overlay = Overlay::None;
-                if let Some(m) = picked {
-                    self.use_model(&m);
+                match (picked, for_backup) {
+                    (Some(m), true) => {
+                        self.settings.backup = if m == "none" { String::new() } else { m.clone() };
+                        let _ = self.settings.save();
+                        self.say(if m == "none" {
+                            "no backup model".to_string()
+                        } else {
+                            format!("backup model: {m}")
+                        });
+                    }
+                    (Some(m), false) => self.use_model(&m),
+                    (None, _) => {}
                 }
             }
             _ => {}
@@ -1297,6 +1326,10 @@ impl App {
             }
             AgentEvent::Usage { used, .. } => self.used = used,
             AgentEvent::History(h) => self.history = h,
+            AgentEvent::Note(t) => {
+                self.text_cell = None;
+                self.transcript.push(Kind::Notice(t));
+            }
             AgentEvent::Proven(t) => {
                 self.transcript.push(Kind::Proven(t));
             }
@@ -1378,10 +1411,10 @@ impl App {
                     return;
                 }
                 let Some(row) = rows.get(scr.row) else { return };
-                if row.key == "model.name" {
+                if row.key == "model.name" || row.key == "model.backup" {
                     if matches!(k.code, KeyCode::Enter | KeyCode::Right | KeyCode::Char(' ')) {
                         let _ = self.settings.save();
-                        self.open_models();
+                        self.open_models_for(row.key == "model.backup");
                     }
                     return;
                 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Backup model: `/backup` (or Settings, Model) picks a second model; when the main one is
+  not answering, overloaded or rate-limited, the run goes on with it and says so.
+- Helpers: with Settings, How it works, Helpers on, the agent can start up to four read-only
+  helpers at the same time; each reads, searches and researches, and sends back a report.
+
 - No pretend model any more: the first start opens the model list, and a message sent
   before a model is picked waits and goes as soon as one is.
 - Headless runs: `hashgentic -p "task"` with `--model`, `--json`, `--allow-edits`, `--auto`

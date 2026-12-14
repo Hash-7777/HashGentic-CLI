@@ -39,6 +39,10 @@ It plans, asks before it changes anything, and proves the change with your own t
   installed. It can also make pictures with your OpenAI key.
 - **Makes PDFs.** It writes a styled page and HashGentic lays it out into a PDF; it reads
   PDFs too.
+- **Never stuck on one model.** Pick a backup with `/backup`: when the main model cannot be
+  reached or is overloaded, the run goes on with the backup and says so.
+- **Helpers.** Switch them on and the agent can start up to four read-only helpers that
+  research parts of a big task at the same time, then reads their reports.
 - **Remembers.** Facts you want kept everywhere, and lessons about each project for the
   next conversation, on this computer only.
 - **Word, Excel and PowerPoint.** It reads documents, workbooks and decks, with every
@@ -160,7 +164,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 
 ## Commands
 
-`/help` `/settings` `/model` `/key` `/endpoint` `/thinking` `/permissions` `/plan` `/context` `/rewind`
+`/help` `/settings` `/model` `/backup` `/key` `/endpoint` `/thinking` `/permissions` `/plan` `/context` `/rewind`
 `/undo` `/copy` `/history` `/clear` `/status` `/quit`
 
 Type `/` and a few letters; the list narrows as you type.

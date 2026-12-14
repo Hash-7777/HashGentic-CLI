@@ -55,6 +55,7 @@ fn event_json(e: &AgentEvent) -> serde_json::Value {
         AgentEvent::Usage { used, window } => json!({ "type": "usage", "used": used, "window": window }),
         AgentEvent::Proven(t) => json!({ "type": "proven", "text": t }),
         AgentEvent::History(_) => json!({ "type": "history" }),
+        AgentEvent::Note(t) => json!({ "type": "note", "text": t }),
         AgentEvent::Done { elapsed } => json!({ "type": "done", "seconds": elapsed.as_secs_f64() }),
         AgentEvent::Error(e) => json!({ "type": "error", "message": e }),
     }
@@ -118,6 +119,9 @@ pub async fn run(opts: Options, settings: Settings, cwd: PathBuf) -> i32 {
             }
             AgentEvent::StepEnd { detail, ok, .. } if !opts.json && !ok => {
                 let _ = writeln!(err, "  {detail}");
+            }
+            AgentEvent::Note(t) if !opts.json => {
+                let _ = writeln!(err, "{t}");
             }
             AgentEvent::Proven(t) if !opts.json => {
                 let _ = writeln!(err, "[ proven ] {t}");

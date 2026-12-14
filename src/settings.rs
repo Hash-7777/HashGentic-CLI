@@ -24,7 +24,7 @@ pub const ROWS: &[Row] = &[
     Row { section: "Model", key: "model.name", label: "Model", choices: &["none"], default: 0,
           help: "enter opens the list: models on this computer (Ollama, LM Studio) and cloud models you have a key for (/key)." },
     Row { section: "Model", key: "model.backup", label: "Backup model", choices: &["none"], default: 0,
-          help: "Not built yet: a second model to use when the main one cannot be reached." },
+          help: "enter picks a second model, used when the main one cannot be reached or is overloaded." },
     Row { section: "Model", key: "model.window", label: "Context size", choices: &["32k", "64k", "128k", "256k"], default: 2,
           help: "How much of the conversation the model can hold at once." },
     Row { section: "Model", key: "model.care", label: "Speed or care", choices: &["fast", "balanced", "careful"], default: 1,
@@ -48,7 +48,7 @@ pub const ROWS: &[Row] = &[
     Row { section: "How it works", key: "harness.review", label: "Second look", choices: &["off", "big changes", "always"], default: 1,
           help: "A fresh read of larger changes before they are reported done." },
     Row { section: "How it works", key: "harness.helpers", label: "Helpers", choices: &["off", "on"], default: 0,
-          help: "Lets a strong model start helpers for parts of a big task." },
+          help: "Lets the model start up to 4 read-only helpers that research parts of a big task at the same time." },
     Row { section: "How it works", key: "harness.notes", label: "Project notes", choices: &["read AGENTS.md", "ignore"], default: 0,
           help: "Reads the project's notes for agents when a conversation starts." },
 
@@ -141,6 +141,8 @@ pub struct Settings {
     pub unknown: Vec<String>,
     /// The model, as `provider/model`, or empty when none is picked yet.
     pub model: String,
+    /// The backup model, or empty for none.
+    pub backup: String,
 }
 
 pub fn home() -> PathBuf {
@@ -253,8 +255,17 @@ impl Settings {
                 s.model = m.to_string();
             }
         }
+        if let Some(b) = table
+            .get("model")
+            .and_then(|t| t.get("backup"))
+            .and_then(|v| v.as_str())
+        {
+            if b != "none" {
+                s.backup = b.to_string();
+            }
+        }
         for r in ROWS {
-            if r.key == "model.name" {
+            if r.key == "model.name" || r.key == "model.backup" {
                 continue;
             }
             let (sec, name) = r.key.split_once('.').expect("key has a section");
@@ -283,10 +294,10 @@ impl Settings {
                 out.push_str(&format!("\n[{sec}]\n"));
                 last = sec;
             }
-            let value = if r.key == "model.name" {
-                self.model_name()
-            } else {
-                self.word(r.key).to_string()
+            let value = match r.key {
+                "model.name" => self.model_name(),
+                "model.backup" if !self.backup.is_empty() => self.backup.clone(),
+                _ => self.word(r.key).to_string(),
             };
             out.push_str(&format!("{name} = \"{}\"\n", value.replace('"', "")));
         }
@@ -360,6 +371,19 @@ mod tests {
         assert_eq!(back.word("thinking.effort"), "max");
         assert!(!back.full_screen());
         assert!(back.unknown.is_empty());
+    }
+
+    #[test]
+    fn the_model_and_its_backup_are_kept() {
+        let s = Settings {
+            model: "ollama/qwen2.5-coder:7b".into(),
+            backup: "openai/some-model".into(),
+            ..Default::default()
+        };
+        let back = Settings::from_toml(&s.to_toml());
+        assert_eq!(back.model, "ollama/qwen2.5-coder:7b");
+        assert_eq!(back.backup, "openai/some-model");
+        assert!(Settings::from_toml("[model]\nbackup = \"none\"\n").backup.is_empty());
     }
 
     #[test]

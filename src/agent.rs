@@ -106,6 +106,8 @@ pub enum AgentEvent {
     },
     /// The run proved its change: the checks that ran and passed.
     Proven(String),
+    /// Something the person should know that is not part of the answer.
+    Note(String),
     /// The conversation as the model now knows it, to carry into the next run.
     History(Vec<crate::model::Msg>),
     Done {

@@ -227,12 +227,21 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usiz
                 "type to search    enter use it    esc close",
             );
         }
-        Overlay::Models { list, query, selected } => {
+        Overlay::Models {
+            list,
+            query,
+            selected,
+            for_backup,
+        } => {
             let found = list.clone().unwrap_or_default();
-            let items = app.model_choices(&found, query);
+            let mut items = app.model_choices(&found, query);
+            if *for_backup {
+                items.insert(0, ("none".into(), "no backup".into()));
+            }
+            let what = if *for_backup { "backup model" } else { "models" };
             let title = match list {
-                None => format!("models: looking on this computer and with your keys ...  {query}"),
-                Some(_) => format!("models ({} found): {query}", found.len()),
+                None => format!("{what}: looking on this computer and with your keys ...  {query}"),
+                Some(_) => format!("{what} ({} found): {query}", found.len()),
             };
             draw_list(
                 f,
@@ -593,13 +602,17 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn choices(t: &Theme, s: &Settings, r: &settings::Row, avail: usize) -> Vec<Span<'static>> {
-    if r.key == "model.name" {
+    if r.key == "model.name" || r.key == "model.backup" {
+        let name = if r.key == "model.name" {
+            s.model_name()
+        } else if s.backup.is_empty() {
+            "none".to_string()
+        } else {
+            s.backup.clone()
+        };
         return vec![
             Span::styled(
-                format!(
-                    "[ {} ]",
-                    wrap::truncate(&s.model_name(), avail.saturating_sub(18).max(12))
-                ),
+                format!("[ {} ]", wrap::truncate(&name, avail.saturating_sub(18).max(12))),
                 t.gold_bright(),
             ),
             Span::styled("   enter to pick", t.faint()),

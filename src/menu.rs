@@ -21,6 +21,10 @@ pub const COMMANDS: &[Command] = &[
         help: "pick the model: local or cloud",
     },
     Command {
+        name: "backup",
+        help: "pick a backup model for when the main one is out of reach",
+    },
+    Command {
         name: "key",
         help: "add a cloud key: /key openai <key>",
     },

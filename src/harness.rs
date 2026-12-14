@@ -44,6 +44,8 @@ impl Config {
             questions: s.word("thinking.questions").to_string(),
             window: s.window(),
             audit: s.on("permissions.audit"),
+            backup: (!s.backup.is_empty()).then(|| s.backup.clone()),
+            helpers: s.word("harness.helpers") == "on",
             sandbox: s.on("permissions.sandbox"),
             network: s.word("permissions.network").to_string(),
             compact_now: false,
@@ -81,6 +83,10 @@ pub struct Config {
     pub window: u64,
     pub tidy_at: f64,
     pub audit: bool,
+    /// A second model for when the main one cannot be reached.
+    pub backup: Option<String>,
+    /// Whether the model may start helpers.
+    pub helpers: bool,
     pub sandbox: bool,
     /// Sum up the older turns before the next model turn (/compact).
     pub compact_now: bool,
@@ -107,6 +113,10 @@ pub struct Run {
     pictures: Vec<crate::media::Picture>,
     /// Web addresses the person wrote or a search returned: fetched without asking.
     seen_urls: HashSet<String>,
+    /// This run is a helper: it reads and reports, and changes nothing.
+    pub helper: bool,
+    /// The run moved to the backup model.
+    on_backup: bool,
 }
 
 /// The tools the model is given.
@@ -145,6 +155,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             schema: obj(json!({ "path": { "type": "string" }, "html": { "type": "string" }, "size": { "type": "string" } }), &["path", "html"]) },
         ToolSpec { name: "generate_image", description: "Make a picture from a description with an image model (needs an OpenAI key) and save it as PNG. For charts and diagrams, prefer code (SVG or a plotting script) you can check.".into(),
             schema: obj(json!({ "path": { "type": "string" }, "prompt": { "type": "string" }, "size": { "type": "string", "description": "1024x1024, 1536x1024 or 1024x1536" } }), &["path", "prompt"]) },
+        ToolSpec { name: "start_helpers", description: "Start up to 4 helpers that work at the same time on separate parts of a big task: each reads, searches and researches on its own (no changes, no commands) and sends back a short report. Use it to explore several areas of a project or several questions at once; give each a clear, self-contained task.".into(),
+            schema: obj(json!({ "tasks": { "type": "array", "items": { "type": "string" } } }), &["tasks"]) },
         ToolSpec { name: "remember_fact", description: "Keep a fact for every future conversation: a preference, a name, how the person likes things done. Short key, short value.".into(),
             schema: obj(json!({ "key": { "type": "string" }, "value": { "type": "string" } }), &["key", "value"]) },
         ToolSpec { name: "recall_facts", description: "Look up facts kept before, by a few words.".into(),
@@ -364,6 +376,8 @@ impl Run {
             cwd: None,
             pictures: Vec::new(),
             seen_urls: HashSet::new(),
+            helper: false,
+            on_backup: false,
         })
     }
 
@@ -453,8 +467,19 @@ impl Run {
             self.history.push(Msg::Images(pics));
         }
         let root = self.ws.lock().expect("ws").root.clone();
-        let system = system_prompt(&self.cfg, &root);
-        let specs = tool_specs();
+        let mut system = system_prompt(&self.cfg, &root);
+        let specs: Vec<ToolSpec> = if self.helper {
+            system = format!("{HELPER_RULES}\n\n{system}");
+            tool_specs()
+                .into_iter()
+                .filter(|t| HELPER_TOOLS.contains(&t.name))
+                .collect()
+        } else {
+            tool_specs()
+                .into_iter()
+                .filter(|t| t.name != "start_helpers" || self.cfg.helpers)
+                .collect()
+        };
         let mut result = Ok(());
         for _ in 0..MOST_STEPS {
             match self.turn(&system, &specs).await {
@@ -535,51 +560,70 @@ impl Run {
                 keys: &self.cfg.keys,
             };
             let mut used_in = 0u64;
-            model::stream(&req, |p| match p {
-                Piece::Thinking(t) => {
-                    if !thinking_open {
-                        let _ = tx.send(AgentEvent::ThinkingStart);
-                        thinking_open = true;
+            let mut got_any = false;
+            let r = model::stream(&req, |p| {
+                got_any = true;
+                match p {
+                    Piece::Thinking(t) => {
+                        if !thinking_open {
+                            let _ = tx.send(AgentEvent::ThinkingStart);
+                            thinking_open = true;
+                        }
+                        let _ = tx.send(AgentEvent::ThinkingDelta(t));
                     }
-                    let _ = tx.send(AgentEvent::ThinkingDelta(t));
-                }
-                Piece::Text(t) => {
-                    if thinking_open {
-                        let _ = tx.send(AgentEvent::ThinkingEnd);
-                        thinking_open = false;
+                    Piece::Text(t) => {
+                        if thinking_open {
+                            let _ = tx.send(AgentEvent::ThinkingEnd);
+                            thinking_open = false;
+                        }
+                        if !text_open && t.trim().is_empty() {
+                            return;
+                        }
+                        text.push_str(&t);
+                        if holding.is_none() {
+                            let start = text.trim_start();
+                            holding = Some(
+                                start.starts_with('{')
+                                    || start.starts_with('`')
+                                    || start.starts_with('<')
+                                    || start.starts_with("json"),
+                            );
+                        }
+                        if holding == Some(true) {
+                            return;
+                        }
+                        text_open = true;
+                        let _ = tx.send(AgentEvent::TextDelta(t));
                     }
-                    if !text_open && t.trim().is_empty() {
-                        return;
+                    Piece::Call(c) => calls.push(c),
+                    Piece::ThinkingBlock(b) => blocks.push(b),
+                    Piece::Usage { input, output } => {
+                        if input > 0 {
+                            used_in = input;
+                        }
+                        let _ = tx.send(AgentEvent::Usage {
+                            used: used_in + output,
+                            window,
+                        });
                     }
-                    text.push_str(&t);
-                    if holding.is_none() {
-                        let start = text.trim_start();
-                        holding = Some(
-                            start.starts_with('{')
-                                || start.starts_with('`')
-                                || start.starts_with('<')
-                                || start.starts_with("json"),
-                        );
-                    }
-                    if holding == Some(true) {
-                        return;
-                    }
-                    text_open = true;
-                    let _ = tx.send(AgentEvent::TextDelta(t));
-                }
-                Piece::Call(c) => calls.push(c),
-                Piece::ThinkingBlock(b) => blocks.push(b),
-                Piece::Usage { input, output } => {
-                    if input > 0 {
-                        used_in = input;
-                    }
-                    let _ = tx.send(AgentEvent::Usage {
-                        used: used_in + output,
-                        window,
-                    });
                 }
             })
-            .await?;
+            .await;
+            if let Err(e) = r {
+                // Nothing arrived and the main model is out of reach: go on with the backup.
+                if !got_any && !self.on_backup && unreachable_error(&e) {
+                    if let Some((p, m)) = self.cfg.backup.as_deref().and_then(model::split) {
+                        let note = format!("{e}. Going on with the backup model, {}/{m}.", p.id);
+                        self.provider = p;
+                        self.model_id = m;
+                        self.on_backup = true;
+                        self.audit(&note);
+                        self.send(AgentEvent::Note(note));
+                        return Ok(true);
+                    }
+                }
+                return Err(e);
+            }
         }
         if thinking_open {
             self.send(AgentEvent::ThinkingEnd);
@@ -795,6 +839,71 @@ impl Run {
                 Ok(())
             }
             Decision::No(why) => Err(format!("the person said no to this change{}", reason(&why))),
+        }
+    }
+
+    /// One helper: a read-only run of its own, its steps shown under this run's,
+    /// its questions answered for it. Returns its report.
+    fn helper_job(&self, n: usize, task: String) -> impl std::future::Future<Output = String> + Send + 'static {
+        let mut cfg = self.cfg.clone();
+        cfg.permission = Permission::PlanOnly;
+        cfg.prove = false;
+        cfg.compact_now = false;
+        cfg.helpers = false;
+        // A helper uses the model the run is on now, backup included.
+        cfg.model = format!("{}/{}", self.provider.id, self.model_id);
+        let ws = self.ws.clone();
+        let grants = self.grants.clone();
+        let parent = self.tx.clone();
+        async move {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AgentEvent>();
+            let (reply_tx, reply_rx) = tokio::sync::mpsc::unbounded_channel::<Reply>();
+            let mut run = match Run::new(tx, reply_rx, cfg, ws, grants, Vec::new()) {
+                Ok(r) => r,
+                Err(e) => return format!("could not start: {e}"),
+            };
+            run.helper = true;
+            let task_text = task.clone();
+            let handle = tokio::spawn(run.go(task_text));
+            let offset = 10_000_000 * (n as u64 + 1);
+            let mut report = String::new();
+            while let Some(e) = rx.recv().await {
+                match e {
+                    AgentEvent::StepStart { id, kind, target } => {
+                        let _ = parent.send(AgentEvent::StepStart {
+                            id: id + offset,
+                            kind,
+                            target: format!("helper {}: {target}", n + 1),
+                        });
+                    }
+                    AgentEvent::StepEnd { id, detail, ok } => {
+                        let _ = parent.send(AgentEvent::StepEnd {
+                            id: id + offset,
+                            detail,
+                            ok,
+                        });
+                    }
+                    AgentEvent::TextDelta(t) => report.push_str(&t),
+                    AgentEvent::AskPermission { id, .. } => {
+                        let _ = reply_tx.send(Reply::Permission(
+                            id,
+                            Decision::No("helpers only read inside the workspace".into()),
+                        ));
+                    }
+                    AgentEvent::AskQuestion { id, .. } => {
+                        let _ = reply_tx.send(Reply::Answer(id, "Decide yourself and say which.".into()));
+                    }
+                    AgentEvent::Error(e) => report.push_str(&format!("\n(stopped: {e})")),
+                    AgentEvent::Done { .. } => break,
+                    _ => {}
+                }
+            }
+            let _ = handle.await;
+            if report.trim().is_empty() {
+                "No report.".into()
+            } else {
+                report.trim().to_string()
+            }
         }
     }
 
@@ -1354,6 +1463,35 @@ impl Run {
                     .prepare_bytes(&path, bytes, format!("picture, {size}"))?;
                 Ok(self.apply(pending, Place::Inside).await)
             }
+            "start_helpers" => {
+                if self.helper || !self.cfg.helpers {
+                    return Err("helpers are switched off (Settings, How it works, Helpers)".into());
+                }
+                let tasks: Vec<String> = c.args["tasks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t.as_str().or_else(|| t["task"].as_str()).map(String::from))
+                    .filter(|t| !t.trim().is_empty())
+                    .take(MOST_HELPERS)
+                    .collect();
+                if tasks.is_empty() {
+                    return Err("give one or more tasks".into());
+                }
+                let n = tasks.len();
+                let id = self.step_start(
+                    StepKind::Search,
+                    &format!("{n} helper{} at work", if n == 1 { "" } else { "s" }),
+                );
+                let jobs = tasks.into_iter().enumerate().map(|(i, task)| self.helper_job(i, task));
+                let reports = futures::future::join_all(jobs).await;
+                self.step_end(id, "reported", true);
+                let mut out = String::new();
+                for (i, r) in reports.into_iter().enumerate() {
+                    out.push_str(&format!("## Helper {} report\n{}\n\n", i + 1, r));
+                }
+                Ok(out)
+            }
             "remember_fact" => {
                 crate::memory::remember(Self::arg(c, "key"), Self::arg(c, "value"))?;
                 self.audit(&format!("remembered {}", Self::arg(c, "key")));
@@ -1492,6 +1630,46 @@ fn project_map(root: &Path) -> String {
     out
 }
 
+/// What a helper may use: reading, searching and the web. Nothing that changes anything.
+const HELPER_TOOLS: &[&str] = &[
+    "read_file",
+    "list_dir",
+    "find_files",
+    "search_text",
+    "uses_of",
+    "web_search",
+    "fetch_url",
+    "recall_facts",
+];
+
+const HELPER_RULES: &str = "You are a helper started for one part of a bigger task. Read, search and research only: you cannot change files or run commands. Work quickly, then answer with a short report of what you found: facts, file paths with line numbers, and anything uncertain marked as such. No greeting.";
+
+/// The most helpers at once, and the most steps each may take.
+const MOST_HELPERS: usize = 4;
+
+/// Whether a model error means the model cannot be reached or is overloaded,
+/// rather than a mistake in the request.
+pub fn unreachable_error(e: &str) -> bool {
+    let l = e.to_lowercase();
+    [
+        "not answering",
+        "could not be reached",
+        "took too long",
+        "connection broke",
+        "answered 429",
+        "answered 500",
+        "answered 502",
+        "answered 503",
+        "answered 504",
+        "answered 529",
+        "overloaded",
+        "rate limit",
+        "quota",
+    ]
+    .iter()
+    .any(|w| l.contains(w))
+}
+
 fn with_next(part: String, next: Option<usize>) -> String {
     match next {
         Some(n) => format!("{part}\n\n... more on this page: fetch again with offset {n}"),
@@ -1550,6 +1728,32 @@ mod tests {
         assert_eq!(plan[0].args["items"][0]["text"], "Edit");
         // A name mentioned inside a sentence is not a call.
         assert!(text_calls("Then read_file will show {it}", &known).is_empty());
+    }
+
+    #[test]
+    fn knows_when_a_model_is_out_of_reach() {
+        assert!(unreachable_error(
+            "Ollama is not answering at http://localhost:11434/v1 (is it running?)"
+        ));
+        assert!(unreachable_error("OpenAI answered 429: rate limit reached"));
+        assert!(unreachable_error("Anthropic answered 529: overloaded"));
+        assert!(!unreachable_error("OpenAI answered 400: invalid request"));
+        assert!(!unreachable_error(
+            "OpenAI answered 401: bad key (check the key with /key)"
+        ));
+    }
+
+    #[test]
+    fn helpers_have_only_reading_tools() {
+        let names: Vec<&str> = tool_specs()
+            .iter()
+            .map(|t| t.name)
+            .filter(|n| HELPER_TOOLS.contains(n))
+            .collect();
+        assert_eq!(names.len(), HELPER_TOOLS.len(), "every helper tool exists");
+        for bad in ["edit_file", "write_file", "run_command", "delete_file", "start_helpers"] {
+            assert!(!HELPER_TOOLS.contains(&bad));
+        }
     }
 
     #[test]
