@@ -1608,7 +1608,12 @@ fn json_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
 /// A short outline of the project: its folders with their file counts, and
 /// the files at the top that say what it is.
 fn project_map(root: &Path) -> String {
-    let files = crate::menu::list_files(root);
+    // The home folder and the top of the disk are not a project: no outline.
+    let home = crate::ui::home_dir();
+    if root.parent().is_none() || home.as_deref() == Some(root) {
+        return String::new();
+    }
+    let files = crate::menu::list_files_within(root, 5000, Some(std::time::Duration::from_millis(300)));
     if files.is_empty() {
         return String::new();
     }

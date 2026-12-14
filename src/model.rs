@@ -238,10 +238,18 @@ fn key_for(req: &Request) -> Result<Option<String>, String> {
 
 /// Reads server-sent events from a response, calling `on_data` with each
 /// `data:` payload.
+/// How long a model may stay silent, before its first word or between two.
+const SILENT_FOR: Duration = Duration::from_secs(120);
+
 async fn sse(resp: reqwest::Response, mut on_data: impl FnMut(&str) -> bool) -> Result<(), String> {
     let mut body = resp.bytes_stream();
     let mut buf = String::new();
-    while let Some(chunk) = body.next().await {
+    loop {
+        let chunk = match tokio::time::timeout(SILENT_FOR, body.next()).await {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(_) => return Err("the model sent nothing for two minutes, so the turn was stopped".into()),
+        };
         let chunk = chunk.map_err(|e| format!("the connection broke: {e}"))?;
         buf.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(nl) = buf.find('\n') {
@@ -397,7 +405,10 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
     if let Some(k) = key {
         r = r.bearer_auth(k);
     }
-    let resp = r.send().await.map_err(|e| unreachable_msg(req.provider, &e))?;
+    let resp = tokio::time::timeout(SILENT_FOR, r.send())
+        .await
+        .map_err(|_| format!("{} did not answer within two minutes", req.provider.label))?
+        .map_err(|e| unreachable_msg(req.provider, &e))?;
     let resp = check(resp, &req.provider.label).await?;
 
     // Tool calls arrive in pieces, by index.
@@ -573,13 +584,15 @@ async fn stream_anthropic(req: &Request<'_>, on: &mut impl FnMut(Piece), with_th
     if with_thinking && budget > 0 {
         body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
     }
-    let resp = client()
+    let send = client()
         .post(format!("{}/messages", req.provider.base))
         .header("x-api-key", key)
         .header("anthropic-version", "2023-06-01")
         .json(&body)
-        .send()
+        .send();
+    let resp = tokio::time::timeout(SILENT_FOR, send)
         .await
+        .map_err(|_| format!("{} did not answer within two minutes", req.provider.label))?
         .map_err(|e| unreachable_msg(req.provider, &e))?;
     if resp.status().as_u16() == 400 && with_thinking && budget > 0 {
         // A model without extended thinking refuses the field: ask again without it.

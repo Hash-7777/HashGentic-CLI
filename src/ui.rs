@@ -300,6 +300,19 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect, from: usize) {
         beat: beat(app),
     };
     let mut lines = app.transcript.lines_from(from, &view);
+    // From sending until the first word: say what it is waiting for, with a timer.
+    if let (Some(since), true) = (app.waiting_since, app.is_running()) {
+        let t = &app.theme;
+        let secs = since.elapsed().as_secs();
+        let label = if view.beat { t.dim() } else { t.gold() };
+        lines.push(Line::default());
+        lines.push(Line::from(vec![
+            Span::raw(" ".repeat(indent(area.width))),
+            Span::styled("waiting for ", label),
+            Span::styled(app.model.clone(), t.dim()),
+            Span::styled(format!("  {secs}s"), t.faint()),
+        ]));
+    }
     if lines.is_empty() && app.transcript.cells.is_empty() {
         lines = welcome(app, area.width);
     }

@@ -113,9 +113,19 @@ const MOST_FILES: usize = 20_000;
 /// The project's files as paths relative to `root`, with `/` between parts
 /// on every system. Hidden folders, build output and dependencies are left out.
 pub fn list_files(root: &Path) -> Vec<String> {
+    list_files_within(root, MOST_FILES, None)
+}
+
+/// The same, stopping at `most` files or when `budget` runs out, for places
+/// where waiting is not an option (the screen, the start of a run).
+pub fn list_files_within(root: &Path, most: usize, budget: Option<std::time::Duration>) -> Vec<String> {
+    let started = std::time::Instant::now();
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
+        if budget.is_some_and(|b| started.elapsed() > b) {
+            break;
+        }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut entries: Vec<_> = rd.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
@@ -136,7 +146,8 @@ pub fn list_files(root: &Path) -> Vec<String> {
                     .map(|c| c.as_os_str().to_string_lossy().to_string())
                     .collect();
                 out.push(parts.join("/"));
-                if out.len() >= MOST_FILES {
+                if out.len() >= most {
+                    out.sort();
                     return out;
                 }
             }

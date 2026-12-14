@@ -110,6 +110,8 @@ pub struct App {
     pub recent_models: Vec<String>,
     /// A message waiting for a model to be picked.
     pending: Option<String>,
+    /// When the run started, until the model's first word arrives.
+    pub waiting_since: Option<Instant>,
     /// /compact was asked for: sum up older turns at the next run.
     compact_next: bool,
     pub keys: Keys,
@@ -168,6 +170,7 @@ impl App {
             history: Vec::new(),
             recent_models: crate::store::load_recent_models(),
             pending: None,
+            waiting_since: None,
             compact_next: false,
             keys: Keys::load(),
             ws,
@@ -262,7 +265,12 @@ impl App {
         }
         if let Some((_, q)) = self.composer.token_at_caret('@') {
             if self.files.is_none() {
-                self.files = Some(menu::list_files(&self.cwd));
+                // The screen never waits long for this: a big folder is listed in part.
+                self.files = Some(menu::list_files_within(
+                    &self.cwd,
+                    20_000,
+                    Some(Duration::from_millis(400)),
+                ));
             }
             let files = self.files.as_ref().expect("listed");
             let items: Vec<(String, String)> = menu::filter_files(files, &q, 8)
@@ -818,6 +826,7 @@ impl App {
         self.plan_cell = None;
         self.steps.clear();
         self.started = Instant::now();
+        self.waiting_since = Some(Instant::now());
     }
 
     fn run_config(&mut self) -> harness::Config {
@@ -1286,6 +1295,9 @@ impl App {
     }
 
     fn on_agent(&mut self, e: AgentEvent) {
+        if !matches!(e, AgentEvent::Usage { .. }) {
+            self.waiting_since = None;
+        }
         let now = Instant::now();
         match e {
             AgentEvent::ThinkingStart => {
