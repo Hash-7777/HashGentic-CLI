@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#
+# Refuses a commit message that carries an emoji, an AI attribution trailer or
+# another product's name.
+#
+# Install once per clone:  git config core.hooksPath .githooks
+set -uo pipefail
+msg_file="$1"
+[ -f "$msg_file" ] || exit 0
+body="$(sed -e '/^#/d' -e '/^diff --git /,$d' "$msg_file")"
+fail=0
+refuse() { printf '\nThis commit was refused: %s\n' "$1" >&2; fail=1; }
+
+# Pictographs. Typographic marks used in plain prose are allowed.
+if printf '%s' "$body" | perl -CSD -ne 'exit 1 if /[\x{1F000}-\x{1FAFF}\x{1F1E6}-\x{1F1FF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}]/' ; then :; else
+  refuse "the message carries an emoji. Say it in words."
+fi
+
+if printf '%s' "$body" | grep -qiE '^(co-authored-by|generated with|signed-off-by: .*(bot|assistant))'; then
+  refuse "the message carries an attribution trailer. The developer is the only author."
+fi
+
+list="$(git rev-parse --git-dir)/info/barred-names"
+if [ -s "$list" ]; then
+  pattern="$(grep -v '^[[:space:]]*$' "$list" | sed 's/[.[\*^$()+?{|]/\\&/g' | paste -sd'|' -)"
+  if [ -n "$pattern" ] && printf '%s' "$body" | grep -qE "\b($pattern)\b"; then
+    refuse "the message names another product. Describe the kind of thing instead."
+  fi
+fi
+
+if [ "$fail" -ne 0 ]; then
+  printf '\nNothing has been committed. `git commit` reopens the message.\n' >&2
+  exit 1
+fi
+exit 0

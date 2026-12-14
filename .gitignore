@@ -1,0 +1,27 @@
+# Build output
+/target/
+
+# Local-only notes, plans and handoffs. Load-bearing: this is what keeps
+# working notes out of the repository.
+*.local.md
+*.local
+
+# Environment files: never commit API keys
+.env
+.env.*
+!.env.example
+
+# Snapshot candidates waiting for review
+*.snap.new
+*.pending-snap
+
+# Editor and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+._*
+Thumbs.db
+
+# Logs: the audit log is device-local only
+*.log
