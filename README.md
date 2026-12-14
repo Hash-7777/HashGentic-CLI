@@ -18,8 +18,6 @@ It plans, asks before it changes anything, and proves the change with your own t
 > **Where it stands.** An early preview. It works on your files with local models
 > (Ollama, LM Studio) or cloud models with your own key, under your permission, and fences
 > the agent's commands with the system sandbox on macOS and Linux.
-> A **pretend model** that plays a scripted run and changes nothing is there to try every
-> screen first.
 
 ## Why HashGentic
 
@@ -97,6 +95,10 @@ hashgentic
 
 - **On this computer:** start Ollama or LM Studio, then `/model` and pick one. Nothing
   leaves your computer. A different address goes in `OLLAMA_HOST` or `LMSTUDIO_URL`.
+- **Any other server:** `/endpoint <name> <url> [key]` adds any OpenAI-style server, on this
+  computer or anywhere; its models appear in `/model` as `<name>/<model>`.
+- **Any model id:** type it in the `/model` list, like `openrouter/some-lab/new-model`, and
+  it is used as typed.
 - **Cloud:** `/key openai <your key>` (or set `OPENAI_API_KEY`), then `/model`. Also
   Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot, Cerebras and xAI.
   The model list comes from each provider, so it is never out of date. `/model` asks
@@ -122,7 +124,7 @@ hashgentic
 
 ## Commands
 
-`/help` `/settings` `/model` `/key` `/thinking` `/permissions` `/plan` `/context` `/rewind`
+`/help` `/settings` `/model` `/key` `/endpoint` `/thinking` `/permissions` `/plan` `/context` `/rewind`
 `/undo` `/copy` `/history` `/clear` `/status` `/quit`
 
 Type `/` and a few letters; the list narrows as you type.

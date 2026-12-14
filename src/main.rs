@@ -157,6 +157,9 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         let header = ui::header_lines(&app, term.size()?.width);
         insert_lines(&mut term, header)?;
     }
+    if app.model.is_empty() {
+        app.open_models();
+    }
     if let Some(p) = args.prompt {
         app.submit_text(p);
     }

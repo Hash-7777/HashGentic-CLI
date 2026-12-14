@@ -21,7 +21,6 @@ diff.rs        line diffs of a change
 office.rs      Word, Excel and PowerPoint: read, write, edit cells, check formulas
 denylist.rs    the blocklist of private places and destructive commands
 sandbox.rs     the fence around the agent's commands: macOS sandbox, Linux bubblewrap
-demo.rs        the pretend model: a scripted run in those events
 shell.rs       your own ! commands
 store.rs       past messages on disk
 secrets.rs     key shapes, so a key is never kept
@@ -61,9 +60,8 @@ box.
 
 ## The agent boundary
 
-The screen only reads `AgentEvent`s and answers with `Reply`s (`agent.rs`). The pretend
-model in `demo.rs` and the real agent in `harness.rs` speak exactly that, so the screen
-does not know which one is running.
+The screen only reads `AgentEvent`s and answers with `Reply`s (`agent.rs`), which the
+agent in `harness.rs` sends and waits for. The screen never calls the agent directly.
 
 ## A run of the real agent
 

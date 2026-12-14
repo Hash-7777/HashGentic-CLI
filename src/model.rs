@@ -15,8 +15,8 @@ use std::time::Duration;
 /// A provider HashGentic can talk to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Provider {
-    pub id: &'static str,
-    pub label: &'static str,
+    pub id: String,
+    pub label: String,
     pub base: String,
     pub local: bool,
     pub wire: Wire,
@@ -67,29 +67,70 @@ pub fn lmstudio_base() -> String {
 }
 
 pub fn provider(id: &str) -> Option<Provider> {
+    let make = |id: &str, label: &str, base: String, local: bool, wire: Wire| Provider {
+        id: id.to_string(),
+        label: label.to_string(),
+        base,
+        local,
+        wire,
+    };
     match id {
-        "ollama" => Some(Provider {
-            id: "ollama",
-            label: "Ollama",
-            base: ollama_base(),
-            local: true,
-            wire: Wire::OpenAi,
-        }),
-        "lmstudio" => Some(Provider {
-            id: "lmstudio",
-            label: "LM Studio",
-            base: lmstudio_base(),
-            local: true,
-            wire: Wire::OpenAi,
-        }),
-        _ => CLOUD.iter().find(|c| c.0 == id).map(|c| Provider {
-            id: c.0,
-            label: c.1,
-            base: c.2.to_string(),
-            local: false,
-            wire: c.3,
-        }),
+        "ollama" => Some(make("ollama", "Ollama", ollama_base(), true, Wire::OpenAi)),
+        "lmstudio" => Some(make("lmstudio", "LM Studio", lmstudio_base(), true, Wire::OpenAi)),
+        _ => CLOUD
+            .iter()
+            .find(|c| c.0 == id)
+            .map(|c| make(c.0, c.1, c.2.to_string(), false, c.3))
+            .or_else(|| {
+                endpoints().into_iter().find(|(n, _)| n == id).map(|(n, url)| {
+                    let local = is_local_url(&url);
+                    make(&n, &n, url.trim_end_matches('/').to_string(), local, Wire::OpenAi)
+                })
+            }),
     }
+}
+
+/// Whether a URL points at this computer.
+pub fn is_local_url(url: &str) -> bool {
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("");
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0")
+}
+
+/// Custom endpoints added with /endpoint: any OpenAI-style server, by name.
+/// Kept in `~/.hashgentic/endpoints.toml` as `name = "https://host/v1"`.
+pub fn endpoints() -> Vec<(String, String)> {
+    let path = crate::settings::home().join("endpoints.toml");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .map(|t| {
+            t.into_iter()
+                .filter_map(|(k, v)| v.as_str().map(|u| (k, u.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Adds or removes a custom endpoint (an empty `url` removes it).
+pub fn set_endpoint(name: &str, url: &str) -> std::io::Result<()> {
+    let path = crate::settings::home().join("endpoints.toml");
+    let mut t: toml::Table = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or_default();
+    if url.is_empty() {
+        t.remove(name);
+    } else {
+        t.insert(name.to_string(), toml::Value::String(url.to_string()));
+    }
+    std::fs::create_dir_all(crate::settings::home())?;
+    std::fs::write(path, toml::to_string(&t).unwrap_or_default())
 }
 
 /// A model as it is stored: `provider/model`, like `ollama/qwen3-coder:30b`.
@@ -176,7 +217,7 @@ fn key_for(req: &Request) -> Result<Option<String>, String> {
     if req.provider.local {
         return Ok(None);
     }
-    req.keys.get(req.provider.id).map(Some).ok_or_else(|| {
+    req.keys.get(&req.provider.id).map(Some).ok_or_else(|| {
         format!(
             "no key for {}: add one with /key {} <your key>",
             req.provider.label, req.provider.id
@@ -337,7 +378,7 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
         r = r.bearer_auth(k);
     }
     let resp = r.send().await.map_err(|e| unreachable_msg(req.provider, &e))?;
-    let resp = check(resp, req.provider.label).await?;
+    let resp = check(resp, &req.provider.label).await?;
 
     // Tool calls arrive in pieces, by index.
     let mut calls: Vec<(String, String, String)> = Vec::new();
@@ -492,7 +533,7 @@ async fn stream_anthropic(req: &Request<'_>, on: &mut impl FnMut(Piece), with_th
             crate::secrets::redact(&text)
         ));
     }
-    let resp = check(resp, req.provider.label).await?;
+    let resp = check(resp, &req.provider.label).await?;
 
     // Blocks by index: (kind, id, name, text or json, signature).
     let mut blocks: Vec<(String, String, String, String, String)> = Vec::new();
@@ -604,14 +645,14 @@ pub async fn list(p: &Provider, keys: &Keys) -> Result<Vec<String>, String> {
         .get(format!("{}/models", p.base))
         .timeout(Duration::from_secs(6));
     if !p.local {
-        let k = keys.get(p.id).ok_or("no key")?;
+        let k = keys.get(&p.id).ok_or("no key")?;
         r = match p.wire {
             Wire::Anthropic => r.header("x-api-key", k).header("anthropic-version", "2023-06-01"),
             Wire::OpenAi => r.bearer_auth(k),
         };
     }
     let resp = r.send().await.map_err(|e| unreachable_msg(p, &e))?;
-    let resp = check(resp, p.label).await?;
+    let resp = check(resp, &p.label).await?;
     let v: Value = resp.json().await.map_err(|e| e.to_string())?;
     let mut ids: Vec<String> = v["data"]
         .as_array()
@@ -643,6 +684,11 @@ pub async fn discover(keys: &Keys) -> Vec<(String, bool)> {
     for c in CLOUD {
         if keys.get(c.0).is_some() {
             providers.push(provider(c.0).expect("known"));
+        }
+    }
+    for (name, _) in endpoints() {
+        if let Some(p) = provider(&name) {
+            providers.push(p);
         }
     }
     let lookups = providers.iter().map(|p| async move { (p, list(p, keys).await) });
@@ -677,7 +723,7 @@ mod tests {
         assert!(provider("ollama").unwrap().local);
         assert!(!provider("openai").unwrap().local);
         let (p, m) = split("ollama/qwen3-coder:30b").unwrap();
-        assert_eq!((p.id, m.as_str()), ("ollama", "qwen3-coder:30b"));
+        assert_eq!((p.id.as_str(), m.as_str()), ("ollama", "qwen3-coder:30b"));
         assert!(split("nobody/x").is_none());
     }
 

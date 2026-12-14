@@ -4,7 +4,6 @@ pub mod agent;
 pub mod app;
 pub mod clipboard;
 pub mod composer;
-pub mod demo;
 pub mod denylist;
 pub mod diff;
 pub mod harness;

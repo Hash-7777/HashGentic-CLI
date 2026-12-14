@@ -71,10 +71,14 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     let wide = width >= 96;
     let mid = width >= 64;
     if mid {
-        right.push(Span::styled(app.model.clone(), t.dim()));
+        if app.model.is_empty() {
+            right.push(Span::styled("no model yet: /model", t.gold()));
+        } else {
+            right.push(Span::styled(app.model.clone(), t.dim()));
+        }
     }
-    if wide {
-        let local = app.model == crate::demo::NAME || crate::model::split(&app.model).is_some_and(|(p, _)| p.local);
+    if wide && !app.model.is_empty() {
+        let local = crate::model::split(&app.model).is_some_and(|(p, _)| p.local);
         right.push(Span::styled(
             if local { "   on this computer" } else { "   cloud" },
             t.faint(),
@@ -300,20 +304,15 @@ fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
         ]));
         out.push(Line::default());
     }
-    if app.model == crate::demo::NAME {
+    if app.model.is_empty() {
         out.extend(para(vec![
             Span::styled("First, pick a model: ", t.text()),
             Span::styled("/model", t.gold_bright()),
             Span::styled(
-                " lists the ones on this computer (Ollama, LM Studio) and in the cloud (/key adds a key).",
+                " lists the ones on this computer (Ollama, LM Studio) and in the cloud (/key adds a key). /endpoint adds any other server.",
                 t.text(),
             ),
         ]));
-        out.push(Line::default());
-        out.extend(para(vec![Span::styled(
-            "Until then, the pretend model plays a scripted run so you can see every screen. It changes nothing.",
-            t.faint(),
-        )]));
     } else {
         out.extend(para(vec![Span::styled(
             "Tell me what to build or fix in this folder.",

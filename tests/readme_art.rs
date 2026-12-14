@@ -30,6 +30,7 @@ fn app() -> App {
     std::env::set_var("HOME", "/home/you");
     let (tx, _rx) = unbounded_channel();
     let mut a = App::new(Settings::default(), PathBuf::from("/home/you/projects/shop"), tx);
+    a.model = "ollama/qwen2.5-coder:7b".into();
     a.used = 18_200;
     a
 }

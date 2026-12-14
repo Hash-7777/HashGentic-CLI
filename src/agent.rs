@@ -1,6 +1,6 @@
 //! What the agent tells the screen, and what the screen tells the agent.
 //!
-//! The screen only ever reads these events, so the pretend model used to build
+//! The screen only ever reads these events, so whatever drives a run
 //! and test the screen and the real harness that follows speak the same
 //! language.
 

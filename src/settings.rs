@@ -21,7 +21,7 @@ pub const SECTIONS: &[&str] = &["Model", "Thinking", "How it works", "Permission
 
 /// The rows, in the order they are shown.
 pub const ROWS: &[Row] = &[
-    Row { section: "Model", key: "model.name", label: "Model", choices: &["pretend model"], default: 0,
+    Row { section: "Model", key: "model.name", label: "Model", choices: &["none"], default: 0,
           help: "enter opens the list: models on this computer (Ollama, LM Studio) and cloud models you have a key for (/key)." },
     Row { section: "Model", key: "model.backup", label: "Backup model", choices: &["none"], default: 0,
           help: "Not built yet: a second model to use when the main one cannot be reached." },
@@ -139,7 +139,7 @@ pub struct Settings {
     values: BTreeMap<&'static str, usize>,
     /// Words in the file that are not a known choice, kept to report once.
     pub unknown: Vec<String>,
-    /// The model, as `provider/model`, or empty for the pretend model.
+    /// The model, as `provider/model`, or empty when none is picked yet.
     pub model: String,
 }
 
@@ -248,7 +248,8 @@ impl Settings {
             return s;
         };
         if let Some(m) = table.get("model").and_then(|t| t.get("name")).and_then(|v| v.as_str()) {
-            if m != crate::demo::NAME {
+            // The pretend model of earlier versions is gone: no model is picked then.
+            if m != "pretend model" && m != "none" {
                 s.model = m.to_string();
             }
         }
@@ -292,10 +293,10 @@ impl Settings {
         out
     }
 
-    /// The model chosen, or the pretend model.
+    /// The model chosen, or "none".
     pub fn model_name(&self) -> String {
         if self.model.is_empty() {
-            crate::demo::NAME.to_string()
+            "none".to_string()
         } else {
             self.model.clone()
         }

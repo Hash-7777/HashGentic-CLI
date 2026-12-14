@@ -2,7 +2,7 @@
 source: tests/screens.rs
 expression: "shot(&mut a, 110, 30)"
 ---
-"  #  HashGentic                        pretend model   on this computer      context  ━━──────────────   14%  "
+"  #  HashGentic                                    no model yet: /model      context  ━━──────────────   14%  "
 "     /work/shop                                                                          asks before changes  "
 "  ──────────────────────────────────────────────────────────────────────────────────────────────────────────  "
 "                                                                                                              "

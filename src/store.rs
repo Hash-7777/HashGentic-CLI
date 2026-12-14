@@ -51,3 +51,18 @@ pub fn remember(list: &mut Vec<String>, text: &str, keep: bool) {
 pub fn forget() {
     let _ = std::fs::remove_file(path());
 }
+
+/// Models picked before, newest first.
+pub fn load_recent_models() -> Vec<String> {
+    std::fs::read_to_string(home().join("recent-models.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_recent_models(list: &[String]) {
+    let _ = std::fs::create_dir_all(home());
+    if let Ok(t) = serde_json::to_string(list) {
+        let _ = std::fs::write(home().join("recent-models.json"), t);
+    }
+}

@@ -3,7 +3,6 @@
 
 use crate::agent::{AgentEvent, Decision, Reply};
 use crate::composer::Composer;
-use crate::demo;
 use crate::harness::{self, Grants};
 use crate::keys::Keys;
 use crate::menu;
@@ -97,9 +96,12 @@ pub struct App {
     thinking_cell: Option<usize>,
     plan_cell: Option<usize>,
     steps: HashMap<u64, usize>,
-    pub pace: demo::Pace,
     /// The conversation as the model knows it.
     pub history: Vec<crate::model::Msg>,
+    /// Models picked before, newest first.
+    pub recent_models: Vec<String>,
+    /// A message waiting for a model to be picked.
+    pending: Option<String>,
     pub keys: Keys,
     ws: Arc<Mutex<Workspace>>,
     grants: Arc<Mutex<Grants>>,
@@ -125,7 +127,7 @@ impl App {
             composer: Composer::default(),
             past,
             cwd,
-            model: settings.model_name(),
+            model: settings.model.clone(),
             used: 0,
             overlay: Overlay::None,
             popup_selected: 0,
@@ -153,8 +155,9 @@ impl App {
             thinking_cell: None,
             plan_cell: None,
             steps: HashMap::new(),
-            pace: demo::Pace::default(),
             history: Vec::new(),
+            recent_models: crate::store::load_recent_models(),
+            pending: None,
             keys: Keys::load(),
             ws,
             grants: Arc::new(Mutex::new(Grants::default())),
@@ -640,6 +643,7 @@ impl App {
             "settings" | "config" => self.overlay = Overlay::Settings(settings::Screen::default()),
             "model" | "models" => self.open_models(),
             "key" | "keys-set" => self.set_key(_arg),
+            "endpoint" => self.set_endpoint(_arg),
             "thinking" => self.overlay = Overlay::Settings(settings::Screen::open_at("Thinking")),
             "permissions" => self.overlay = Overlay::Settings(settings::Screen::open_at("Permissions")),
             "plan" => {
@@ -675,9 +679,6 @@ impl App {
                             .map(|p| p.strip_prefix(&self.cwd).unwrap_or(p).display().to_string())
                             .collect();
                         format!("Put back as they were: {}.", names.join(", "))
-                    }
-                    Err(_) if self.model == demo::NAME => {
-                        "Nothing to undo: the pretend model shows changes but writes no files.".to_string()
                     }
                     Err(_) => "Nothing to undo in this session.".to_string(),
                 };
@@ -754,29 +755,30 @@ impl App {
     // ── Runs ──────────────────────────────────────────────────────────────
 
     fn start_run(&mut self, prompt: String) {
+        if self.model.is_empty() {
+            // No model yet: the message waits and is sent once one is picked.
+            self.pending = Some(prompt);
+            self.open_models();
+            self.say("pick a model; your message is sent as soon as you do");
+            return;
+        }
         self.run_seq += 1;
         let id = self.run_seq;
         let (ev_tx, mut ev_rx) = unbounded_channel::<AgentEvent>();
         let (reply_tx, reply_rx) = unbounded_channel::<Reply>();
-        let pace = self.pace;
-        let used = self.used;
-        let player = if self.model == demo::NAME {
-            tokio::spawn(demo::run(prompt, ev_tx, reply_rx, pace, used))
-        } else {
-            let cfg = self.run_config();
-            match harness::Run::new(
-                ev_tx,
-                reply_rx,
-                cfg,
-                self.ws.clone(),
-                self.grants.clone(),
-                self.history.clone(),
-            ) {
-                Ok(run) => tokio::spawn(run.go(prompt)),
-                Err(e) => {
-                    self.transcript.push(Kind::Notice(e));
-                    return;
-                }
+        let cfg = self.run_config();
+        let player = match harness::Run::new(
+            ev_tx,
+            reply_rx,
+            cfg,
+            self.ws.clone(),
+            self.grants.clone(),
+            self.history.clone(),
+        ) {
+            Ok(run) => tokio::spawn(run.go(prompt)),
+            Err(e) => {
+                self.transcript.push(Kind::Notice(e));
+                return;
             }
         };
         let tx = self.tx.clone();
@@ -824,7 +826,7 @@ impl App {
     }
 
     /// Opens the model list and asks every provider in reach what it has.
-    fn open_models(&mut self) {
+    pub fn open_models(&mut self) {
         self.overlay = Overlay::Models {
             list: None,
             query: String::new(),
@@ -838,21 +840,33 @@ impl App {
         });
     }
 
-    /// The models shown in the list for `query`: the pretend model, then what was found.
+    /// The models shown in the list for `query`: one typed by hand first, then
+    /// the ones used before, then what the providers have.
     pub fn model_choices(&self, list: &[(String, bool)], query: &str) -> Vec<(String, String)> {
-        let q = query.to_lowercase();
-        let mut out = vec![(demo::NAME.to_string(), "a scripted run, changes nothing".to_string())];
+        let q = query.trim().to_lowercase();
+        let mut out: Vec<(String, String)> = Vec::new();
+        for m in &self.recent_models {
+            out.push((m.clone(), "used before".into()));
+        }
         for (m, local) in list {
-            out.push((
-                m.clone(),
-                if *local {
-                    "on this computer".into()
-                } else {
-                    "cloud".into()
-                },
-            ));
+            if !out.iter().any(|(x, _)| x == m) {
+                out.push((
+                    m.clone(),
+                    if *local {
+                        "on this computer".into()
+                    } else {
+                        "cloud".into()
+                    },
+                ));
+            }
         }
         out.retain(|(m, _)| q.is_empty() || m.to_lowercase().contains(&q));
+        // Any model id typed by hand, like openrouter/some-model or myserver/model.
+        if let Some((p, m)) = query.trim().split_once('/') {
+            if !m.is_empty() && crate::model::provider(p).is_some() && !out.iter().any(|(x, _)| x == query.trim()) {
+                out.insert(0, (query.trim().to_string(), "use this model id".into()));
+            }
+        }
         out
     }
 
@@ -876,17 +890,65 @@ impl App {
                 let found = list.clone().unwrap_or_default();
                 let (q, sel) = (query.clone(), *selected);
                 let choices = self.model_choices(&found, &q);
-                if let Some((m, _)) = choices.get(sel.min(choices.len().saturating_sub(1))) {
-                    self.model = m.clone();
-                    self.settings.model = if m == demo::NAME { String::new() } else { m.clone() };
-                    let _ = self.settings.save();
-                    self.history.clear();
-                    self.say(format!("model: {m}"));
-                }
+                let picked = choices
+                    .get(sel.min(choices.len().saturating_sub(1)))
+                    .map(|c| c.0.clone());
                 self.overlay = Overlay::None;
+                if let Some(m) = picked {
+                    self.use_model(&m);
+                }
             }
             _ => {}
         }
+    }
+
+    fn use_model(&mut self, m: &str) {
+        self.model = m.to_string();
+        self.settings.model = m.to_string();
+        let _ = self.settings.save();
+        self.recent_models.retain(|x| x != m);
+        self.recent_models.insert(0, m.to_string());
+        self.recent_models.truncate(10);
+        crate::store::save_recent_models(&self.recent_models);
+        self.history.clear();
+        self.say(format!("model: {m}"));
+        if let Some(p) = self.pending.take() {
+            self.start_run(p);
+        }
+    }
+
+    /// `/endpoint <name> <url> [key]`: adds any OpenAI-style server as a provider.
+    fn set_endpoint(&mut self, arg: &str) {
+        let mut parts = arg.split_whitespace();
+        let (Some(name), url, key) = (parts.next(), parts.next().unwrap_or(""), parts.next().unwrap_or("")) else {
+            self.transcript.push(Kind::Notice(
+                "Add any OpenAI-style server: /endpoint <name> <url> [key], for example /endpoint myserver http://localhost:8000/v1. Then /model lists its models as myserver/<model>. /endpoint <name> alone removes it.".into(),
+            ));
+            return;
+        };
+        let reserved = name == "ollama" || name == "lmstudio" || crate::model::CLOUD.iter().any(|c| c.0 == name);
+        if reserved || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            self.say(format!(
+                "{name} cannot be an endpoint name: use letters, digits, - or _, and not a provider's name"
+            ));
+            return;
+        }
+        if !(url.is_empty() || url.starts_with("http://") || url.starts_with("https://")) {
+            self.say("the address must start with http:// or https://");
+            return;
+        }
+        if let Err(e) = crate::model::set_endpoint(name, url) {
+            self.say(format!("not saved: {e}"));
+            return;
+        }
+        if !key.is_empty() {
+            let _ = self.keys.set(name, key);
+        }
+        self.say(if url.is_empty() {
+            format!("endpoint {name} removed")
+        } else {
+            format!("endpoint {name} added; /model lists its models")
+        });
     }
 
     /// `/key <provider> <key>`: saves a cloud key. The key is never shown back.
@@ -901,7 +963,7 @@ impl App {
             )));
             return;
         };
-        if crate::model::provider(provider).is_none_or(|p| p.local) {
+        if crate::model::provider(provider).is_none() || provider == "ollama" || provider == "lmstudio" {
             self.say(format!("{provider} is not a cloud provider HashGentic knows"));
             return;
         }

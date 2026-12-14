@@ -246,3 +246,16 @@ fn never_wider_than_the_window() {
         }
     }
 }
+
+#[test]
+fn any_model_id_can_be_typed_into_the_list() {
+    let a = app();
+    let found = vec![("ollama/qwen2.5-coder:7b".to_string(), true)];
+    let c = a.model_choices(&found, "openrouter/some-lab/new-model");
+    assert_eq!(c[0].0, "openrouter/some-lab/new-model");
+    assert_eq!(c[0].1, "use this model id");
+    // A provider HashGentic does not know is not offered.
+    assert!(a.model_choices(&found, "nowhere/model").is_empty());
+    // Narrowing by text keeps what matches.
+    assert_eq!(a.model_choices(&found, "qwen")[0].0, "ollama/qwen2.5-coder:7b");
+}

@@ -25,6 +25,10 @@ pub const COMMANDS: &[Command] = &[
         help: "add a cloud key: /key openai <key>",
     },
     Command {
+        name: "endpoint",
+        help: "add any OpenAI-style server: /endpoint <name> <url> [key]",
+    },
+    Command {
         name: "thinking",
         help: "how hard it thinks and how much you see",
     },
