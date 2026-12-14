@@ -141,7 +141,7 @@ fn window_in(buf: &Buffer, title: &str, x: f64, y: f64, light: bool) -> (String,
 
 fn svg(width: f64, height: f64, body: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14"><defs><filter id="lift" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#000" flood-opacity="0.38"/></filter></defs>{body}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14"><defs><filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="22"/></filter></defs>{body}</svg>"##
     )
 }
 
@@ -284,8 +284,19 @@ fn draw_readme_pictures() {
     // The hero: four windows floating on nothing, each showing a side of it.
     // Behind: the settings in the light Ivory theme. Centre: a run asking for a
     // yes. Right: a finished run, proven. Front left: an Excel task.
-    let lift = |g: &str, deg: f64, cx: f64, cy: f64| {
-        format!(r#"<g filter="url(#lift)" transform="rotate({deg} {cx} {cy})">{g}</g>"#)
+    // The shadow is its own blurred shape behind the window; the window and
+    // its text carry no filter, so they stay sharp vectors at any size in
+    // every browser (a filter on text gets flattened into a bitmap).
+    let lift = |g: &str, x: f64, y: f64, w: f64, h: f64, deg: f64| {
+        format!(
+            r##"<g transform="rotate({deg} {} {})"><rect x="{}" y="{}" width="{}" height="{}" rx="16" fill="#000" fill-opacity="0.42" filter="url(#soft)"/>{g}</g>"##,
+            x + w / 2.0,
+            y + h / 2.0,
+            x + 10.0,
+            y + 26.0,
+            w - 20.0,
+            h - 10.0
+        )
     };
     let mut s = app();
     s.settings.set_index("look.theme", 1);
@@ -307,10 +318,10 @@ fn draw_readme_pictures() {
     let height = (ey + h4 + 110.0).max(ny + h3 + 110.0).max(my + h2 + 110.0);
     let body = format!(
         "{}{}{}{}",
-        lift(&g1, -3.0, sx + w1 / 2.0, sy + h1 / 2.0),
-        lift(&g2, 0.0, 0.0, 0.0),
-        lift(&g3, 3.0, nx + w3 / 2.0, ny + h3 / 2.0),
-        lift(&g4, -2.0, ex + w4 / 2.0, ey + h4 / 2.0),
+        lift(&g1, sx, sy, w1, h1, -3.0),
+        lift(&g2, mx, my, w2, h2, 0.0),
+        lift(&g3, nx, ny, w3, h3, 3.0),
+        lift(&g4, ex, ey, w4, h4, -2.0),
     );
     save("hero.svg", svg(width, height, &body));
 
