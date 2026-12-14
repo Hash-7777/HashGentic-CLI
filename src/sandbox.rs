@@ -106,11 +106,25 @@ fn tool() -> Option<PathBuf> {
         return p.is_file().then_some(p);
     }
     if cfg!(target_os = "linux") {
-        for p in ["/usr/bin/bwrap", "/usr/local/bin/bwrap", "/bin/bwrap"] {
-            if Path::new(p).is_file() {
-                return Some(p.into());
-            }
-        }
+        static WORKS: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        return WORKS
+            .get_or_init(|| {
+                let p = ["/usr/bin/bwrap", "/usr/local/bin/bwrap", "/bin/bwrap"]
+                    .iter()
+                    .map(PathBuf::from)
+                    .find(|p| p.is_file())?;
+                // Installed is not enough: some systems forbid the namespaces it
+                // needs. It is tried once, and used only if it works.
+                let ok = std::process::Command::new(&p)
+                    .args(["--ro-bind", "/", "/", "--dev", "/dev", "--unshare-net", "true"])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                ok.then_some(p)
+            })
+            .clone();
     }
     None
 }
