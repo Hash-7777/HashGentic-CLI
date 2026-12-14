@@ -2,10 +2,10 @@
 # Installs the latest HashGentic for this Linux or macOS machine into
 # ~/.local/bin (or $HASHGENTIC_INSTALL_DIR), after checking its checksum.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
 set -eu
 
-repo="Hash-7777/HashGentic"
+repo="Hash-7777/HashGentic-CLI"
 dir="${HASHGENTIC_INSTALL_DIR:-$HOME/.local/bin}"
 
 case "$(uname -s)" in

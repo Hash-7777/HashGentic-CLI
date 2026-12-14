@@ -1,9 +1,9 @@
 # Installs the latest HashGentic for Windows into %LOCALAPPDATA%\HashGentic,
 # after checking its checksum, and adds that folder to your PATH.
 #
-#   irm https://raw.githubusercontent.com/Hash-7777/HashGentic/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
 $ErrorActionPreference = "Stop"
-$repo = "Hash-7777/HashGentic"
+$repo = "Hash-7777/HashGentic-CLI"
 $dir = Join-Path $env:LOCALAPPDATA "HashGentic"
 
 $tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases")[0].tag_name

@@ -53,6 +53,16 @@ fn esc(s: &str) -> String {
 
 /// One terminal window: title bar, then the buffer, as an SVG group at (x, y).
 fn window(buf: &Buffer, title: &str, x: f64, y: f64) -> (String, f64, f64) {
+    window_in(buf, title, x, y, false)
+}
+
+/// A window, light (for the Ivory theme) or dark.
+fn window_in(buf: &Buffer, title: &str, x: f64, y: f64, light: bool) -> (String, f64, f64) {
+    let (bg, chrome, edge, rule, label) = if light {
+        ("#faf7f0", "#efeae0", "#d8d2c6", "#e2dccf", "#7d776c")
+    } else {
+        (BG, "#161614", "#33312d", "#26251f", "#8b877e")
+    };
     let a = buf.area;
     let pad = 16.0;
     let bar = 34.0;
@@ -61,7 +71,7 @@ fn window(buf: &Buffer, title: &str, x: f64, y: f64) -> (String, f64, f64) {
     let mut s = String::new();
     let _ = write!(
         s,
-        r##"<g transform="translate({x},{y})"><rect width="{w}" height="{h}" rx="12" fill="{BG}" stroke="#33312d"/><rect width="{w}" height="{bar}" rx="12" fill="#161614"/><rect y="{}" width="{w}" height="12" fill="#161614"/><line x1="0" y1="{bar}" x2="{w}" y2="{bar}" stroke="#26251f"/><circle cx="20" cy="17" r="6" fill="#ff5f57"/><circle cx="40" cy="17" r="6" fill="#febc2e"/><circle cx="60" cy="17" r="6" fill="#28c840"/><text x="{}" y="21.5" fill="#8b877e" font-size="12" text-anchor="middle">{}</text>"##,
+        r##"<g transform="translate({x},{y})"><rect width="{w}" height="{h}" rx="12" fill="{bg}" stroke="{edge}"/><rect width="{w}" height="{bar}" rx="12" fill="{chrome}"/><rect y="{}" width="{w}" height="12" fill="{chrome}"/><line x1="0" y1="{bar}" x2="{w}" y2="{bar}" stroke="{rule}"/><circle cx="20" cy="17" r="6" fill="#ff5f57"/><circle cx="40" cy="17" r="6" fill="#febc2e"/><circle cx="60" cy="17" r="6" fill="#28c840"/><text x="{}" y="21.5" fill="{label}" font-size="12" text-anchor="middle">{}</text>"##,
         bar - 12.0,
         w / 2.0,
         esc(title)
@@ -131,7 +141,7 @@ fn window(buf: &Buffer, title: &str, x: f64, y: f64) -> (String, f64, f64) {
 
 fn svg(width: f64, height: f64, body: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14"><rect width="{width}" height="{height}" rx="18" fill="#131311"/>{body}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="14"><defs><filter id="lift" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#000" flood-opacity="0.38"/></filter></defs>{body}</svg>"##
     )
 }
 
@@ -239,27 +249,70 @@ fn finished() -> App {
     a
 }
 
+fn excel() -> App {
+    let mut a = app();
+    a.cwd = PathBuf::from("/home/you/reports");
+    let tr = &mut a.transcript;
+    tr.push(Kind::User {
+        text: "make a sales workbook with monthly totals and a chart, and check every formula".into(),
+        queued: false,
+    });
+    tr.push(Kind::Step {
+        id: 1,
+        kind: StepKind::Read,
+        target: "sales-2026.csv".into(),
+        state: StepState::Done("1,204 lines".into()),
+    });
+    tr.push(Kind::Step {
+        id: 2,
+        kind: StepKind::Create,
+        target: "sales-summary.xlsx".into(),
+        state: StepState::Done("3 sheets, 41 formulas".into()),
+    });
+    tr.push(Kind::Step {
+        id: 3,
+        kind: StepKind::Check,
+        target: "sales-summary.xlsx".into(),
+        state: StepState::Done("0 errors".into()),
+    });
+    a
+}
+
 #[test]
 #[ignore]
 fn draw_readme_pictures() {
-    // The hero: the run at work, the settings behind it, a narrow window in front.
+    // The hero: four windows floating on nothing, each showing a side of it.
+    // Behind: the settings in the light Ivory theme. Centre: a run asking for a
+    // yes. Right: a finished run, proven. Front left: an Excel task.
+    let lift = |g: &str, deg: f64, cx: f64, cy: f64| {
+        format!(r#"<g filter="url(#lift)" transform="rotate({deg} {cx} {cy})">{g}</g>"#)
+    };
     let mut s = app();
-    s.overlay = Overlay::Settings(Screen::open_at("Thinking"));
-    let (settings_win, _, _) = window(&buffer(&mut s, 104, 30), "hashgentic  /settings", 40.0, 40.0);
-    let (work_win, ww, wh) = window(
-        &buffer(&mut working(), 104, 34),
-        "hashgentic  ~/projects/shop",
-        200.0,
-        150.0,
-    );
+    s.settings.set_index("look.theme", 1);
+    s.theme = hashgentic::theme::Theme::new("ivory", "thin lines");
+    let mut scr = Screen::open_at("Look");
+    scr.row = scr.rows().iter().position(|r| r.key == "look.theme").unwrap_or(0);
+    s.overlay = Overlay::Settings(scr);
+    let (sx, sy) = (60.0, 40.0);
+    let (g1, w1, h1) = window_in(&buffer(&mut s, 66, 24), "hashgentic  /settings", sx, sy, true);
+    let (mx, my) = (400.0, 300.0);
+    let (g2, w2, h2) = window(&buffer(&mut working(), 100, 32), "hashgentic  ~/projects/shop", mx, my);
     let mut n = finished();
-    let (narrow_win, nw, nh) = window(&buffer(&mut n, 50, 36), "hashgentic", 200.0 + ww - 150.0, 250.0);
-    let width = 200.0 + ww - 150.0 + nw + 40.0;
-    let height = (150.0 + wh).max(250.0 + nh) + 40.0;
-    save(
-        "hero.svg",
-        svg(width, height, &format!("{settings_win}{work_win}{narrow_win}")),
+    let (nx, ny) = (mx + w2 - 130.0, 190.0);
+    let (g3, w3, h3) = window(&buffer(&mut n, 48, 34), "hashgentic", nx, ny);
+    let mut x = excel();
+    let (ex, ey) = (90.0, my + h2 - 80.0);
+    let (g4, w4, h4) = window(&buffer(&mut x, 66, 19), "hashgentic  ~/reports", ex, ey);
+    let width = (nx + w3 + 90.0).max(ex + w4 + 90.0);
+    let height = (ey + h4 + 110.0).max(ny + h3 + 110.0).max(my + h2 + 110.0);
+    let body = format!(
+        "{}{}{}{}",
+        lift(&g1, -3.0, sx + w1 / 2.0, sy + h1 / 2.0),
+        lift(&g2, 0.0, 0.0, 0.0),
+        lift(&g3, 3.0, nx + w3 / 2.0, ny + h3 / 2.0),
+        lift(&g4, -2.0, ex + w4 / 2.0, ey + h4 / 2.0),
     );
+    save("hero.svg", svg(width, height, &body));
 
     // Single screens for the sections below.
     let one = |a: &mut App, w: u16, h: u16, title: &str, file: &str| {

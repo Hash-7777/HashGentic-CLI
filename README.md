@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/hero.svg" alt="HashGentic in three terminal windows: a run that has read two files and shows its change with a yes or no question, the settings screen behind it, and a narrow window where the run has finished, proven by the project's own tests" width="100%">
+<img src="docs/assets/hero.svg" alt="Four HashGentic terminal windows: the settings in the light Ivory theme, a run showing its change and asking Change this file?, a finished run proven by the project's tests, and an Excel task that made a workbook with 41 formulas and 0 errors" width="100%">
 
-# HashGentic
+# HashGentic CLI
 
 **A local-first coding agent for your terminal.**<br>
 It plans, asks before it changes anything, and proves the change with your own tests.
@@ -71,20 +71,20 @@ Every picture here is drawn from the real screen buffer by
 **Linux and macOS:**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/Hash-7777/HashGentic/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
 ```
 
 Both download the build for your system from the latest release, check its checksum,
 and put `hashgentic` on your path. Or build it yourself with Rust 1.85 or newer:
 
 ```bash
-cargo install --git https://github.com/Hash-7777/HashGentic
+cargo install --git https://github.com/Hash-7777/HashGentic-CLI
 ```
 
 Then, in any project folder:
