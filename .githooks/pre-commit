@@ -48,8 +48,9 @@ done <<< "$staged"
 
 # 3. Secret-shaped strings in added lines. Matched by pattern, never by a stored
 #    literal: writing a secret here to compare against would itself be the leak.
-#    Files whose job is to recognise key shapes are judged apart, per file.
-SHAPES_ALLOWED='^(\.githooks/pre-commit|src/guard/secrets\.rs)$'
+#    src/secrets.rs is judged apart: its whole job is to recognise key shapes,
+#    so its tests carry made-up keys. Every other file is checked.
+SHAPES_ALLOWED='^(\.githooks/pre-commit|src/secrets\.rs)$'
 check_file() {
   local file="$1" added
   echo "$file" | grep -qE "$SHAPES_ALLOWED" && return
