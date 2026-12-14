@@ -81,7 +81,9 @@ SHAPES
   fi
   # 4. Private network addresses: a public product has no LAN defaults.
   #    Loopback is fine; that is where a user's own local model server lives.
-  if ! echo "$file" | grep -qE '^src/guard/'; then
+  #    The files whose job is to REFUSE private addresses carry them as test
+  #    cases, so they are judged apart, by name.
+  if ! echo "$file" | grep -qE '^src/(web|denylist)\.rs$'; then
     if printf '%s' "$added" | grep -vE '^\+\s*(//|#|\*)' | grep -qE '\b(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3})\b'; then
       problem "$file adds a private LAN address. Make it a setting, not a default."
     fi
