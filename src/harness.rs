@@ -128,6 +128,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             schema: obj(json!({ "path": { "type": "string" }, "edits": { "type": "array", "items": { "type": "object" } } }), &["path", "edits"]) },
         ToolSpec { name: "recalculate_excel", description: "Work out every formula of a workbook with LibreOffice (when installed) and report the results and any errors like #REF!, #NAME? or #DIV/0!. Changes nothing. Use it after writing or editing formulas.".into(),
             schema: obj(json!({ "path": { "type": "string" } }), &["path"]) },
+        ToolSpec { name: "convert_file", description: "Make a copy of a document in another format with LibreOffice (when installed): Word, Excel or PowerPoint to PDF, Excel to CSV, older .doc or .ppt to .docx or .pptx, and so on. to: the new format, like pdf. The original is not changed.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "to": { "type": "string" }, "save_as": { "type": "string", "description": "optional path for the new file" } }), &["path", "to"]) },
         ToolSpec { name: "write_word", description: "Create a Word document (.docx). title (optional) and blocks: [{type: heading, level: 1-4, text} | {type: paragraph, text, align: left|center|right} | {type: bullets, items: [..]} | {type: numbered, items: [..]} | {type: table, rows: [[..]], header: true} | {type: page_break}]. Text may use **bold** and *italic*.".into(),
             schema: obj(json!({ "path": { "type": "string" }, "title": { "type": "string" }, "blocks": { "type": "array", "items": { "type": "object" } } }), &["path", "blocks"]) },
         ToolSpec { name: "write_powerpoint", description: "Create a PowerPoint deck (.pptx). title, style (light|dark), slides: [{title, subtitle, bullets: [..]}]. A slide without bullets is a title slide. Keep bullets short: 3 to 6 per slide.".into(),
@@ -921,7 +923,7 @@ impl Run {
                         (t, n)
                     })
                 } else if office::is_office(&path) {
-                    let r = office::read(&path);
+                    let r = office::read_any(&path).await;
                     if r.is_ok() {
                         self.ws.lock().expect("ws").mark_read(&path);
                     }
@@ -1198,6 +1200,21 @@ impl Run {
                 self.changed = true;
                 self.audit(&format!("moved {sf} to {st}"));
                 Ok(format!("Moved {sf} to {st}."))
+            }
+            "convert_file" => {
+                let from = self.reachable(Self::arg(c, "path")).await?;
+                let to = Self::arg(c, "to").trim().trim_start_matches('.').to_lowercase();
+                let target = match Self::arg(c, "save_as") {
+                    "" => from.with_extension(&to),
+                    p => self.reachable(p).await?,
+                };
+                let shown = self.ws.lock().expect("ws").shown(&from);
+                let id = self.step_start(StepKind::Create, &format!("{shown} as .{to}"));
+                let r = office::convert(&from, &to).await;
+                self.step_end(id, if r.is_ok() { "converted" } else { "not converted" }, r.is_ok());
+                let (bytes, summary) = r?;
+                let pending = self.ws.lock().expect("ws").prepare_bytes(&target, bytes, summary)?;
+                Ok(self.apply(pending, Place::Inside).await)
             }
             "write_pdf" => {
                 let path = self.reachable(Self::arg(c, "path")).await?;

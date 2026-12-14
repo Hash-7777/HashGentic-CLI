@@ -4,6 +4,9 @@
 
 - No pretend model any more: the first start opens the model list, and a message sent
   before a model is picked waits and goes as soon as one is.
+- More formats: older and open office formats read through LibreOffice, ZIP listed, EPUB
+  read, and `convert_file` turns any office document into another format (Word to PDF,
+  Excel to CSV, .doc to .docx).
 - New tools: web search (free, or Tavily or Brave with a key), page and PDF fetching from
   public addresses only, PDFs read and made from styled pages, pictures shown to vision
   models (by `@` or by the agent), video read as frames with ffmpeg, pictures made with an

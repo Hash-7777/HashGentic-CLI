@@ -115,6 +115,19 @@ hashgentic
   The model list comes from each provider, so it is never out of date. `/model` asks
   only the providers you gave a key to; your conversation goes only to the one you picked.
 
+## Files it handles
+
+| Reads | Writes |
+|---|---|
+| any text or code, with line numbers | any text or code, by exact edits or whole files |
+| Word, Excel (every formula), PowerPoint, CSV | Word, Excel (formulas, formats, charts), PowerPoint, CSV |
+| PDF | PDF, laid out from a styled page |
+| older and open formats (.doc, .ppt, .rtf, .odt, .odp) through LibreOffice | any office format to any other through LibreOffice (to PDF, to CSV, .doc to .docx) |
+| pictures (png, jpg, gif, webp, bmp), shown to vision models | pictures, with an OpenAI key; charts and diagrams as SVG or by code |
+| video, as frames, when ffmpeg is installed | |
+| web pages and online PDFs | HTML, SVG, JSON, Markdown and every other text format |
+| ZIP (listed) and EPUB (read) | |
+
 ## Keys
 
 | Key | What it does |

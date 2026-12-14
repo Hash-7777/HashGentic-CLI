@@ -24,7 +24,15 @@ const MOST_COLS: usize = 40;
 pub fn is_office(path: &Path) -> bool {
     matches!(
         ext(path).as_str(),
-        "docx" | "xlsx" | "xlsm" | "xls" | "ods" | "pptx" | "csv" | "tsv"
+        "docx" | "xlsx" | "xlsm" | "xls" | "ods" | "pptx" | "csv" | "tsv" | "zip" | "epub"
+    ) || is_legacy(path)
+}
+
+/// Older and other office formats, read by converting a copy with LibreOffice.
+pub fn is_legacy(path: &Path) -> bool {
+    matches!(
+        ext(path).as_str(),
+        "doc" | "ppt" | "rtf" | "odt" | "odp" | "pages" | "key" | "wpd"
     )
 }
 
@@ -41,8 +49,108 @@ pub fn read(path: &Path) -> Result<String, String> {
         "xlsx" | "xlsm" | "xls" | "ods" => read_sheets(path),
         "pptx" => read_pptx(path),
         "csv" | "tsv" => std::fs::read_to_string(path).map_err(|e| e.to_string()),
+        "zip" => list_zip(path),
+        "epub" => read_epub(path),
         other => Err(format!(".{other} files are not read as documents")),
     }
+}
+
+/// Any office file, the older formats included (through LibreOffice).
+pub async fn read_any(path: &Path) -> Result<String, String> {
+    if !is_legacy(path) {
+        return read(path);
+    }
+    let to = if matches!(ext(path).as_str(), "ppt" | "odp" | "key") {
+        "pptx"
+    } else {
+        "docx"
+    };
+    let (bytes, _) = convert(path, to).await?;
+    let tmp = std::env::temp_dir().join(format!("hashgentic-read-{}.{to}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    let r = read(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    r
+}
+
+/// The entries of a ZIP file, with their sizes.
+fn list_zip(path: &Path) -> Result<String, String> {
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|_| "not a valid ZIP file".to_string())?;
+    let mut out = format!("{} entries:\n", z.len());
+    for i in 0..z.len().min(2000) {
+        if let Ok(e) = z.by_index(i) {
+            out.push_str(&format!("{}  ({})\n", e.name(), crate::tools::human(e.size())));
+        }
+    }
+    Ok(out)
+}
+
+/// An EPUB book's text, chapter by chapter, in reading order.
+fn read_epub(path: &Path) -> Result<String, String> {
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|_| "not a valid EPUB file".to_string())?;
+    let mut names: Vec<String> = (0..z.len())
+        .filter_map(|i| z.by_index(i).ok().map(|e| e.name().to_string()))
+        .filter(|n| n.ends_with(".xhtml") || n.ends_with(".html") || n.ends_with(".htm"))
+        .collect();
+    names.sort();
+    let mut out = String::new();
+    for n in names {
+        let mut s = String::new();
+        if z.by_name(&n).map(|mut e| e.read_to_string(&mut s)).is_ok() {
+            out.push_str(&html2text::from_read(s.as_bytes(), 100).unwrap_or_default());
+            out.push('\n');
+        }
+    }
+    Ok(out)
+}
+
+/// A copy of `path` converted to the format `to` (pdf, docx, xlsx, pptx, csv,
+/// html, odt and so on) with LibreOffice; the original is not changed.
+pub async fn convert(path: &Path, to: &str) -> Result<(Vec<u8>, String), String> {
+    let to = to.trim().trim_start_matches('.').to_lowercase();
+    if to.is_empty() || !to.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("give the format to convert to, like pdf or docx".into());
+    }
+    let Some(office) = soffice() else {
+        return Err("converting files needs LibreOffice, which is not installed here".into());
+    };
+    let dir = std::env::temp_dir().join(format!("hashgentic-convert-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("out")).map_err(|e| e.to_string())?;
+    let name = path.file_name().ok_or("no file name")?;
+    let copy = dir.join(name);
+    std::fs::copy(path, &copy).map_err(|e| e.to_string())?;
+    let profile = format!("file://{}", dir.join("profile").to_string_lossy().replace('\\', "/"));
+    let run = tokio::process::Command::new(office)
+        .arg(format!("-env:UserInstallation={profile}"))
+        .args(["--headless", "--norestore", "--convert-to", &to, "--outdir"])
+        .arg(dir.join("out"))
+        .arg(&copy)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let ok = matches!(tokio::time::timeout(std::time::Duration::from_secs(180), run).await, Ok(Ok(s)) if s.success());
+    let made = std::fs::read_dir(dir.join("out"))
+        .ok()
+        .and_then(|mut d| d.next())
+        .and_then(|e| e.ok())
+        .map(|e| e.path());
+    let result = match (ok, made) {
+        (true, Some(p)) => std::fs::read(&p).map_err(|e| e.to_string()).map(|b| {
+            let summary = format!("{} converted to .{to}", name.to_string_lossy());
+            (b, summary)
+        }),
+        _ => Err(format!(
+            "LibreOffice could not convert {} to .{to}",
+            name.to_string_lossy()
+        )),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    result
 }
 
 fn zip_part(path: &Path, name: &str) -> Result<String, String> {
@@ -959,6 +1067,23 @@ mod tests {
         let d = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/office-tests");
         std::fs::create_dir_all(&d).unwrap();
         d.join(name)
+    }
+
+    #[tokio::test]
+    async fn converts_with_libreoffice_when_installed() {
+        if soffice().is_none() {
+            return;
+        }
+        let (bytes, _) =
+            write_docx(&json!({ "blocks": [{ "type": "heading", "level": 1, "text": "Converted" }] })).unwrap();
+        let p = scratch("convert.docx");
+        std::fs::write(&p, bytes).unwrap();
+        let (pdf, summary) = convert(&p, "pdf").await.unwrap();
+        assert!(pdf.starts_with(b"%PDF"), "{summary}");
+        let (odt, _) = convert(&p, "odt").await.unwrap();
+        let q = scratch("convert.odt");
+        std::fs::write(&q, odt).unwrap();
+        assert!(read_any(&q).await.unwrap().contains("Converted"));
     }
 
     #[test]
