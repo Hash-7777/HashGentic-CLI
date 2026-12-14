@@ -159,7 +159,7 @@ pub fn render(src: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'st
                 flush(&mut spans, &mut out, &mut item_lead, list_depth);
                 out.push(Line::from(vec![
                     Span::raw(" ".repeat(indent)),
-                    Span::styled("─".repeat(width.saturating_sub(indent * 2).min(40)), t.faint()),
+                    Span::styled(t.rule(width.saturating_sub(indent * 2).min(40)), t.faint()),
                 ]));
             }
             _ => {}
@@ -184,7 +184,7 @@ pub fn render(src: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{Palette, Theme};
+    use crate::theme::Theme;
 
     fn plain(lines: &[Line]) -> Vec<String> {
         lines.iter().map(|l| l.to_string()).collect()
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn renders_lists_code_and_paragraphs() {
-        let t = Theme { palette: Palette::Mono };
+        let t = Theme::mono();
         let out = plain(&render(
             "Hello **there**.\n\n- one\n- two\n\n```js\nlet a = 1;\n```",
             40,

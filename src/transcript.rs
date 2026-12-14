@@ -402,7 +402,7 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
                         ("Type my own answer".to_string(), String::new())
                     };
                     let on = i == *selected;
-                    let mark = if on { "›" } else { " " };
+                    let mark = if on { t.marks.prompt } else { ' ' };
                     let mut spans = vec![
                         pad(),
                         Span::styled(
@@ -427,7 +427,7 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
                 Line::from(vec![pad(), Span::styled(question.clone(), t.dim())]),
                 Line::from(vec![
                     pad(),
-                    Span::styled("› ", t.faint()),
+                    Span::styled(format!("{} ", t.marks.prompt), t.faint()),
                     Span::styled(a.clone(), t.text()),
                 ]),
             ],

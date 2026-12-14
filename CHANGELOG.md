@@ -17,5 +17,7 @@ run and changes no files.
 - `/settings`: six sections, saved to `~/.hashgentic/settings.toml`.
 - Full screen or terminal scroll, flicker-free frames, mouse wheel scrolling that never
   moves what you are reading.
+- Five themes (Gold, Ivory, Slate, Forest, Plain) and three styles of lines and marks.
+- Notch alerts on macOS when a run finishes or needs you.
 - Pictures of every screen at several widths as tests; README pictures drawn from the
   real screen.

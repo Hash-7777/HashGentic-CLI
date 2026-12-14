@@ -85,7 +85,7 @@ const NOTE_FOR: Duration = Duration::from_secs(4);
 
 impl App {
     pub fn new(settings: Settings, cwd: PathBuf, tx: UnboundedSender<Msg>) -> App {
-        let theme = Theme::detect(settings.word("look.colours") == "terminal");
+        let theme = Theme::new(settings.word("look.theme"), settings.word("look.marks"));
         let past = if settings.on("look.learn") {
             store::load()
         } else {
@@ -1040,6 +1040,7 @@ impl App {
                         answer: None,
                     });
                     crate::clipboard::bell();
+                    crate::notch::post(crate::notch::Alert::NeedsYou, self.settings.on("look.notch"));
                 }
             }
             AgentEvent::AskQuestion { id, question, choices } => {
@@ -1052,12 +1053,14 @@ impl App {
                     answer: None,
                 });
                 crate::clipboard::bell();
+                crate::notch::post(crate::notch::Alert::NeedsYou, self.settings.on("look.notch"));
             }
             AgentEvent::Usage { used, .. } => self.used = used,
             AgentEvent::Proven(t) => {
                 self.transcript.push(Kind::Proven(t));
             }
             AgentEvent::Done { elapsed } => {
+                crate::notch::post(crate::notch::Alert::Finished, self.settings.on("look.notch"));
                 self.transcript.push(Kind::Done { took: elapsed });
                 self.run = None;
                 self.after_edit();
@@ -1088,7 +1091,7 @@ impl App {
             if let Err(e) = self.settings.save() {
                 self.say(format!("settings not saved: {e}"));
             }
-            self.theme = Theme::detect(self.settings.word("look.colours") == "terminal");
+            self.theme = Theme::new(self.settings.word("look.theme"), self.settings.word("look.marks"));
         }
         self.overlay = Overlay::None;
     }
@@ -1154,8 +1157,8 @@ impl App {
                     self.past.clear();
                     self.say("past messages forgotten");
                 }
-                if key == "look.colours" {
-                    self.theme = Theme::detect(self.settings.word("look.colours") == "terminal");
+                if key == "look.theme" || key == "look.marks" {
+                    self.theme = Theme::new(self.settings.word("look.theme"), self.settings.word("look.marks"));
                 }
                 if key == "look.screen" {
                     self.say("screen changes on the next start");

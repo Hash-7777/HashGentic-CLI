@@ -79,7 +79,7 @@ async fn main() {
     };
     let mut settings = Settings::load();
     if args.no_color {
-        settings.set_index("look.colours", 1);
+        settings.set_index("look.theme", 4);
     }
     let full = if args.inline {
         false

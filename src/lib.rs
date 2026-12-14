@@ -7,6 +7,7 @@ pub mod composer;
 pub mod demo;
 pub mod md;
 pub mod menu;
+pub mod notch;
 pub mod predict;
 pub mod secrets;
 pub mod settings;

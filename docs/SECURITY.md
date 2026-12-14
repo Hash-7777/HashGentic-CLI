@@ -14,6 +14,7 @@ points at the code that makes it true.
 | `@` lists project files only: it does not follow links, and skips version control, build output and dependency folders. | `src/menu.rs` |
 | Past messages are kept only in `~/.hashgentic/messages.json`, readable by you only on Linux and macOS. A message that looks like it holds a key is never kept. Turning off **Learn from my messages** deletes the file. | `src/store.rs`, `src/secrets.rs`, `src/predict.rs` |
 | Settings are written whole through a temporary file, readable by you only on Linux and macOS. | `src/settings.rs` |
+| Notch alerts write one record (an icon and a title, never content) to `~/.hashnotch/activities.json` on macOS only, replacing only HashGentic's own record. Off in Look. | `src/notch.rs` |
 | Copy (`/copy`) goes through the terminal's own clipboard sequence; no helper program is started. | `src/clipboard.rs` |
 
 On Windows, the files in `~/.hashgentic/` take the permissions of your user folder.

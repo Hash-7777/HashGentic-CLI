@@ -65,7 +65,8 @@ Build it with Rust 1.85 or newer:
 cargo install --git https://github.com/Hash-7777/HashGentic
 ```
 
-Then, in any project folder:
+This puts the `hashgentic` command on your path (in `~/.cargo/bin`). Then, in any
+project folder:
 
 ```bash
 hashgentic
@@ -110,7 +111,16 @@ Type `/` and a few letters; the list narrows as you type.
 | How it works | fit to the model's size, prove with tests, a second look at big changes, helpers, project notes |
 | Permissions | permission level, sandbox, network for commands, audit log |
 | Context | when older steps are summed up, what is kept |
-| Look | full screen or terminal scroll, motion, colours, text prediction, key hints, mouse wheel |
+| Look | five themes, three styles of lines and marks, full screen or terminal scroll, motion, text prediction, key hints, mouse wheel, notch alerts |
+
+**Themes:** Gold, Ivory (for light terminals), Slate, Forest, and Plain in your
+terminal's own colours. **Lines and marks:** thin, double or plain ASCII. The font itself is
+your terminal's: choose it in your terminal's settings. Any monospaced font with
+box-drawing characters works.
+
+**Notch alerts:** on a Mac with a notch alert app that reads `~/.hashnotch/activities.json`,
+HashGentic posts a short alert when a run finishes or needs your yes. Only a title and an
+icon, never what you or the model wrote.
 
 The Look settings, the permission level and how thinking is shown work today. The rest
 are kept now and take effect with the real agent.

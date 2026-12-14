@@ -19,7 +19,8 @@ store.rs       past messages on disk
 secrets.rs     key shapes, so a key is never kept
 md.rs          formatted answers
 wrap.rs        wrapping and cutting by display width
-theme.rs       colours, with 256-colour and plain fallbacks
+theme.rs       themes and mark styles, with 256-colour and plain fallbacks
+notch.rs       short alerts for a Mac notch alert app
 clipboard.rs   copy and bell through the terminal
 ```
 

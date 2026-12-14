@@ -29,7 +29,7 @@ pub fn beat(app: &App) -> bool {
 fn rule(t: &Theme, width: u16) -> Line<'static> {
     Line::from(vec![
         Span::raw("  "),
-        Span::styled("─".repeat((width as usize).saturating_sub(4)), t.faint()),
+        Span::styled(t.rule((width as usize).saturating_sub(4)), t.faint()),
     ])
 }
 
@@ -51,8 +51,8 @@ fn meter(t: &Theme, used: u64, window: u64, cells: usize) -> Vec<Span<'static>> 
     let k = (frac * cells as f64).round() as usize;
     let style = if frac >= 0.8 { t.bad() } else { t.gold() };
     vec![
-        Span::styled("━".repeat(k), style),
-        Span::styled("─".repeat(cells - k), t.faint()),
+        Span::styled(t.marks.meter_on.to_string().repeat(k), style),
+        Span::styled(t.marks.meter_off.to_string().repeat(cells - k), t.faint()),
         Span::raw("  "),
         Span::styled(format!("{:>3}%", (frac * 100.0).round() as u64), t.dim()),
     ]
@@ -315,7 +315,7 @@ fn draw_bottom(
     let empty = app.composer.is_empty();
     for (i, r) in shown.iter().enumerate() {
         let lead = if i == 0 && first == 0 {
-            Span::styled("  ›  ", prompt_style)
+            Span::styled(format!("  {}  ", t.marks.prompt), prompt_style)
         } else {
             Span::raw("     ")
         };
@@ -406,7 +406,11 @@ fn draw_list(
     let name_w = items.iter().map(|(a, _)| w(a)).max().unwrap_or(0).min(48) + 4;
     for (i, (a, b)) in items.iter().enumerate().skip(first).take(shown) {
         let on = i == selected;
-        let mark = if on { "›  " } else { "   " };
+        let mark = if on {
+            format!("{}  ", t.marks.prompt)
+        } else {
+            "   ".to_string()
+        };
         let name = wrap::truncate(a, (area.width as usize).saturating_sub(20).max(10));
         let mut spans = vec![
             Span::raw("   "),
@@ -454,7 +458,7 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
     for (i, r) in rows.iter().enumerate() {
         let on = scr.in_rows && i == scr.row;
         let mark = if on {
-            Span::styled("› ", t.gold_bright())
+            Span::styled(format!("{} ", t.marks.prompt), t.gold_bright())
         } else {
             Span::raw("  ")
         };
@@ -483,7 +487,14 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
             t.dim()
         };
         left.push(Line::from(vec![
-            Span::styled(if cur { "›  " } else { "   " }, t.gold_bright()),
+            Span::styled(
+                if cur {
+                    format!("{}  ", t.marks.prompt)
+                } else {
+                    "   ".to_string()
+                },
+                t.gold_bright(),
+            ),
             Span::styled(s.to_string(), style),
         ]));
         left.push(Line::default());
@@ -497,7 +508,7 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
             let lw = l.width();
             spans.extend(l.spans);
             spans.push(Span::raw(" ".repeat(left_w.saturating_sub(lw))));
-            spans.push(Span::styled("│", t.faint()));
+            spans.push(Span::styled(t.marks.bar.to_string(), t.faint()));
             spans.push(Span::raw("   "));
         }
         if let Some(r) = right.get(i) {
