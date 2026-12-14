@@ -484,6 +484,38 @@ pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
 
 // ── Excel ─────────────────────────────────────────────────────────────────
 
+/// A number written as text, like "1200", "-3.5" or "1,250.00", as a number.
+/// Text a spreadsheet would keep as text is left alone: codes with leading
+/// zeros ("00123"), phone numbers, dates, words.
+pub fn as_number(t: &str) -> Option<f64> {
+    let s = t.trim();
+    if s.is_empty() || s.len() > 20 {
+        return None;
+    }
+    let body = s.strip_prefix('-').unwrap_or(s);
+    let digits: String = body.chars().filter(|c| *c != ',').collect();
+    let int = digits.split('.').next().unwrap_or("");
+    if int.len() > 1 && int.starts_with('0') {
+        return None;
+    }
+    // Thousands commas only in their proper places.
+    if body.contains(',') {
+        let whole = body.split('.').next().unwrap_or("");
+        let groups: Vec<&str> = whole.split(',').collect();
+        if groups[0].is_empty() || groups[0].len() > 3 || groups[1..].iter().any(|g| g.len() != 3) {
+            return None;
+        }
+    }
+    if digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && digits.chars().filter(|c| *c == '.').count() <= 1
+        && digits.chars().any(|c| c.is_ascii_digit())
+    {
+        s.replace(',', "").parse().ok()
+    } else {
+        None
+    }
+}
+
 /// `col` (0-based) as letters: 0 is A, 26 is AA.
 pub fn col_name(mut col: u32) -> String {
     let mut s = Vec::new();
@@ -618,6 +650,12 @@ pub fn write_xlsx(spec: &Value) -> Result<(Vec<u8>, String), String> {
                     (Value::Number(n), None) => ws.write_number(r, c, n.as_f64().unwrap_or(0.0)),
                     (Value::Bool(b), _) => ws.write_boolean(r, c, *b),
                     (Value::Null, _) => continue,
+                    (Value::String(t), Some(f)) if as_number(t).is_some() => {
+                        ws.write_number_with_format(r, c, as_number(t).expect("number"), f)
+                    }
+                    (Value::String(t), None) if as_number(t).is_some() => {
+                        ws.write_number(r, c, as_number(t).expect("number"))
+                    }
                     (Value::String(t), Some(f)) => ws.write_string_with_format(r, c, t, f),
                     (Value::String(t), None) => ws.write_string(r, c, t),
                     (other, _) => ws.write_string(r, c, other.to_string()),
@@ -704,6 +742,10 @@ pub fn edit_xlsx(path: &Path, edits: &Value) -> Result<(Vec<u8>, String), String
                 c.set_formula(&s[1..]);
                 formulas += 1;
             }
+            Value::String(s) if as_number(s).is_some() => {
+                c.set_value_number(as_number(s).expect("number"));
+                values += 1;
+            }
             Value::String(s) => {
                 c.set_value_string(s.clone());
                 values += 1;
@@ -733,6 +775,23 @@ pub fn edit_xlsx(path: &Path, edits: &Value) -> Result<(Vec<u8>, String), String
         buf.into_inner(),
         format!("Excel workbook edited: {values} values and {formulas} formulas set, formatting kept"),
     ))
+}
+
+/// Sets up a LibreOffice profile that works out every formula when a file
+/// is opened (by default it keeps the values saved in the file).
+fn force_recalculation(profile: &Path) -> Result<(), String> {
+    let user = profile.join("user");
+    std::fs::create_dir_all(&user).map_err(|e| e.to_string())?;
+    std::fs::write(
+        user.join("registrymodifications.xcu"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+<item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="ODFRecalcMode" oor:op="fuse"><value>0</value></prop></item>
+</oor:items>
+"#,
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// LibreOffice's program, when installed.
@@ -766,6 +825,7 @@ pub async fn recalculate(path: &Path) -> Result<String, String> {
     std::fs::create_dir_all(dir.join("out")).map_err(|e| e.to_string())?;
     let copy = dir.join("book.xlsx");
     std::fs::copy(path, &copy).map_err(|e| e.to_string())?;
+    force_recalculation(&dir.join("profile"))?;
     let profile = format!("file://{}", dir.join("profile").to_string_lossy().replace('\\', "/"));
     let run = tokio::process::Command::new(office)
         .arg(format!("-env:UserInstallation={profile}"))
@@ -816,10 +876,38 @@ pub async fn recalculate(path: &Path) -> Result<String, String> {
                     ));
                 }
             }
-            if out.is_empty() {
-                Ok("The workbook has no formulas.".into())
+            // Numbers kept as text count as zero in formulas: name them.
+            let mut text_numbers = Vec::new();
+            for name in original.sheet_names().to_vec() {
+                if let Ok(r) = original.worksheet_range(&name) {
+                    let (sr, sc) = r.start().unwrap_or((0, 0));
+                    for (ri, row) in r.rows().enumerate() {
+                        for (ci, cell) in row.iter().enumerate() {
+                            if let Data::String(t) = cell {
+                                if as_number(t).is_some() && text_numbers.len() < 40 {
+                                    text_numbers.push(format!(
+                                        "{name}!{}{}",
+                                        col_name(sc + ci as u32),
+                                        sr as usize + ri + 1
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let warn = if text_numbers.is_empty() {
+                String::new()
             } else {
-                Ok(format!("{errors} formulas give an error.\n{out}"))
+                format!(
+                    "WARNING: these cells hold numbers stored as text, which formulas count as 0: {}. Write them as numbers.\n",
+                    text_numbers.join(", ")
+                )
+            };
+            if out.is_empty() {
+                Ok(format!("{warn}The workbook has no formulas."))
+            } else {
+                Ok(format!("{warn}{errors} formulas give an error.\n{out}"))
             }
         }
         Ok(_) => Err("LibreOffice could not work out the workbook".into()),
@@ -1084,6 +1172,32 @@ mod tests {
         let q = scratch("convert.odt");
         std::fs::write(&q, odt).unwrap();
         assert!(read_any(&q).await.unwrap().contains("Converted"));
+    }
+
+    #[test]
+    fn numbers_written_as_text_become_numbers() {
+        assert_eq!(as_number("1200"), Some(1200.0));
+        assert_eq!(as_number("-3.5"), Some(-3.5));
+        assert_eq!(as_number("1,250.00"), Some(1250.0));
+        assert_eq!(as_number("00123"), None);
+        assert_eq!(as_number("0.5"), Some(0.5));
+        assert_eq!(as_number("12,34"), None);
+        assert_eq!(as_number("2026-12-15"), None);
+        assert_eq!(as_number("Rent"), None);
+    }
+
+    #[tokio::test]
+    async fn a_total_of_numbers_given_as_text_adds_up() {
+        if soffice().is_none() {
+            return;
+        }
+        let spec = json!({ "sheets": [{ "name": "Budget", "rows": [["Item", "Cost"], ["Rent", "1200"], ["Food", "400"], ["Travel", "150"], ["Total", "=SUM(B2:B4)"]] }] });
+        let (bytes, _) = write_xlsx(&spec).unwrap();
+        let p = scratch("budget.xlsx");
+        std::fs::write(&p, bytes).unwrap();
+        let report = recalculate(&p).await.unwrap();
+        assert!(report.contains("Budget!B5 = SUM(B2:B4)  ->  1750"), "{report}");
+        assert!(!report.contains("WARNING"), "{report}");
     }
 
     #[test]
