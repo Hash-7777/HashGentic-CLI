@@ -8,6 +8,7 @@ pub mod denylist;
 pub mod diff;
 pub mod guard;
 pub mod harness;
+pub mod headless;
 pub mod keys;
 pub mod md;
 pub mod media;

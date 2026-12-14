@@ -47,6 +47,24 @@ struct Args {
     /// Use the terminal's own colours only.
     #[arg(long)]
     no_color: bool,
+    /// Run one task without the screen and print the answer (headless).
+    #[arg(short = 'p', long = "print", value_name = "TASK")]
+    print: Option<String>,
+    /// The model for this run, like ollama/qwen2.5-coder:7b.
+    #[arg(short = 'm', long)]
+    model: Option<String>,
+    /// Headless: print every event as a JSON line.
+    #[arg(long, requires = "print")]
+    json: bool,
+    /// Headless: let it change project files without asking.
+    #[arg(long, requires = "print")]
+    allow_edits: bool,
+    /// Headless: let it change files and run commands without asking.
+    #[arg(long, requires = "print")]
+    auto: bool,
+    /// Headless: also print the thinking and every step.
+    #[arg(short = 'v', long, requires = "print")]
+    verbose: bool,
 }
 
 /// Restores the terminal. Safe to call more than once.
@@ -78,6 +96,20 @@ async fn main() {
         None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     };
     let mut settings = Settings::load();
+    if let Some(task) = args.print.clone() {
+        let opts = hashgentic::headless::Options {
+            prompt: task,
+            model: args.model.clone(),
+            json: args.json,
+            allow_edits: args.allow_edits,
+            auto: args.auto,
+            verbose: args.verbose,
+        };
+        std::process::exit(hashgentic::headless::run(opts, settings, cwd).await);
+    }
+    if let Some(m) = &args.model {
+        settings.model = m.clone();
+    }
     if args.no_color {
         settings.set_index("look.theme", 4);
     }

@@ -198,12 +198,21 @@ pub struct Request<'a> {
     pub keys: &'a Keys,
 }
 
+/// One client for every model request: connections and TLS sessions are
+/// reused, so a turn does not pay to connect again.
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("hashgentic/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .expect("http client")
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .pool_idle_timeout(Duration::from_secs(90))
+                .tcp_keepalive(Duration::from_secs(30))
+                .user_agent(concat!("hashgentic/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .expect("http client")
+        })
+        .clone()
 }
 
 /// Streams one model turn, calling `on` for every piece. Returns an error

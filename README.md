@@ -102,6 +102,18 @@ Then, in any project folder:
 hashgentic
 ```
 
+## Headless, for scripts
+
+```bash
+hashgentic -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --allow-edits
+```
+
+The answer goes to standard output, steps to standard error; `--json` prints every event
+as a JSON line. Nobody is there to answer a question, so by default anything that would be
+asked is refused and the agent is told why; `--allow-edits` lets it change project files,
+`--auto` also lets it run commands. The blocklist and the sandbox apply as always. Exit
+codes: 0 done, 1 stopped on an error, 2 could not start.
+
 ## Models
 
 - **On this computer:** start Ollama or LM Studio, then `/model` and pick one. Nothing

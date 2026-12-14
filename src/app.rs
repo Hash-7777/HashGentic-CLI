@@ -809,28 +809,9 @@ impl App {
     }
 
     fn run_config(&mut self) -> harness::Config {
-        let s = &self.settings;
-        harness::Config {
-            model: self.model.clone(),
-            keys: self.keys.clone(),
-            permission: s.permission(),
-            effort: s.word("thinking.effort").to_string(),
-            prove: s.on("harness.prove"),
-            notes: s.index("harness.notes") == 0,
-            plan_first: s.word("thinking.plan").to_string(),
-            questions: s.word("thinking.questions").to_string(),
-            window: s.window(),
-            audit: s.on("permissions.audit"),
-            sandbox: s.on("permissions.sandbox"),
-            network: s.word("permissions.network").to_string(),
-            compact_now: std::mem::take(&mut self.compact_next),
-            tidy_at: s
-                .word("context.tidy")
-                .trim_end_matches('%')
-                .parse::<f64>()
-                .unwrap_or(80.0)
-                / 100.0,
-        }
+        let mut c = harness::Config::from_settings(&self.settings, &self.model, &self.keys);
+        c.compact_now = std::mem::take(&mut self.compact_next);
+        c
     }
 
     /// Opens the model list and asks every provider in reach what it has.

@@ -4,6 +4,11 @@
 
 - No pretend model any more: the first start opens the model list, and a message sent
   before a model is picked waits and goes as soon as one is.
+- Headless runs: `hashgentic -p "task"` with `--model`, `--json`, `--allow-edits`, `--auto`
+  and `--verbose`, for scripts and other tools.
+- Faster turns: one connection to each model service is kept and reused.
+- Tool calls that local models write as a tool's name followed by its arguments are
+  understood too.
 - Context: the system prompt and tools are cached with Anthropic models; when the
   conversation fills up, the older turns are summed up by the model and the newest kept word
   for word (`/compact` does it on request); the model gets a short outline of the project.

@@ -30,6 +30,33 @@ const MOST_STEPS: usize = 60;
 const MOST_RESULT: usize = 24 * 1024;
 const COMMAND_TIME: Duration = Duration::from_secs(300);
 
+impl Config {
+    /// The run settings from the person's settings.
+    pub fn from_settings(s: &crate::settings::Settings, model: &str, keys: &Keys) -> Config {
+        Config {
+            model: model.to_string(),
+            keys: keys.clone(),
+            permission: s.permission(),
+            effort: s.word("thinking.effort").to_string(),
+            prove: s.on("harness.prove"),
+            notes: s.index("harness.notes") == 0,
+            plan_first: s.word("thinking.plan").to_string(),
+            questions: s.word("thinking.questions").to_string(),
+            window: s.window(),
+            audit: s.on("permissions.audit"),
+            sandbox: s.on("permissions.sandbox"),
+            network: s.word("permissions.network").to_string(),
+            compact_now: false,
+            tidy_at: s
+                .word("context.tidy")
+                .trim_end_matches('%')
+                .parse::<f64>()
+                .unwrap_or(80.0)
+                / 100.0,
+        }
+    }
+}
+
 /// What the person allowed for the rest of the session with "always".
 #[derive(Default)]
 pub struct Grants {
@@ -1355,6 +1382,60 @@ impl Run {
 /// Tool calls written as JSON in a model's text: `{"name": ..., "arguments": {...}}`,
 /// alone, in a code block or in `<tool_call>` tags. Only names in `known` count.
 pub fn text_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
+    let calls = json_calls(text, known);
+    if calls.is_empty() {
+        named_calls(text, known)
+    } else {
+        calls
+    }
+}
+
+/// Calls written as a tool's name on its own, then its arguments as JSON:
+/// `read_file {"path": "a.js"}`, `update_plan` followed by a list, and the like.
+fn named_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
+    let mut out = Vec::new();
+    for line_start in std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)) {
+        let line = text[line_start..].trim_start_matches(['`', ' ', '*']);
+        let Some(name) = known.iter().find(|n| {
+            line.starts_with(**n)
+                && line[n.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        }) else {
+            continue;
+        };
+        let after = &line[name.len()..];
+        let Some(open) = after.find(['{', '[']) else { continue };
+        // Only spaces, colons, brackets or a code fence may sit between the name and its arguments.
+        let between = &after[..open];
+        if !between
+            .chars()
+            .all(|c| c.is_whitespace() || matches!(c, ':' | '(' | '`' | '='))
+            && !between.trim().trim_matches('`').eq_ignore_ascii_case("json")
+        {
+            continue;
+        }
+        let mut stream = serde_json::Deserializer::from_str(&after[open..]).into_iter::<Value>();
+        let Some(Ok(v)) = stream.next() else { continue };
+        let args = match v {
+            Value::Array(items) => match *name {
+                "update_plan" => json!({ "items": items }),
+                "ask_user" => json!({ "choices": items }),
+                _ => continue,
+            },
+            other => model::object_args(other),
+        };
+        out.push(ToolCall {
+            id: format!("text_{}", out.len()),
+            name: name.to_string(),
+            args,
+        });
+    }
+    out
+}
+
+fn json_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
     let mut out = Vec::new();
     let mut i = 0;
     while let Some(rel) = text[i..].find('{') {
@@ -1459,6 +1540,16 @@ mod tests {
         assert_eq!(text_calls(t2, &known)[0].args["path"], "a");
         assert!(text_calls("{\"name\": \"rm_everything\"}", &known).is_empty());
         assert!(text_calls("use {braces} freely", &known).is_empty());
+        // A name on its own line, then its arguments.
+        let t3 = "I will read it first.\nread_file\n{\"path\": \"settings.js\"}";
+        assert_eq!(text_calls(t3, &known)[0].args["path"], "settings.js");
+        let plan = text_calls(
+            "update_plan\n[{\"text\": \"Edit\", \"state\": \"working\"}]",
+            &["update_plan"],
+        );
+        assert_eq!(plan[0].args["items"][0]["text"], "Edit");
+        // A name mentioned inside a sentence is not a call.
+        assert!(text_calls("Then read_file will show {it}", &known).is_empty());
     }
 
     #[test]
