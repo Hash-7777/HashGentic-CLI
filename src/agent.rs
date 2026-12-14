@@ -1,0 +1,128 @@
+//! What the agent tells the screen, and what the screen tells the agent.
+//!
+//! The screen only ever reads these events, so the pretend model used to build
+//! and test the screen and the real harness that follows speak the same
+//! language.
+
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    Read,
+    Search,
+    Change,
+    Create,
+    Run,
+    Check,
+}
+
+impl StepKind {
+    /// The word shown in front of the step while it runs and after.
+    pub fn verb(&self, done: bool) -> &'static str {
+        match (self, done) {
+            (StepKind::Read, false) => "reading",
+            (StepKind::Read, true) => "read",
+            (StepKind::Search, false) => "searching",
+            (StepKind::Search, true) => "searched",
+            (StepKind::Change, false) => "changing",
+            (StepKind::Change, true) => "changed",
+            (StepKind::Create, false) => "creating",
+            (StepKind::Create, true) => "created",
+            (StepKind::Run, false) => "running",
+            (StepKind::Run, true) => "ran",
+            (StepKind::Check, false) => "checking",
+            (StepKind::Check, true) => "checked",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffLine {
+    Context(usize, String),
+    Added(usize, String),
+    Removed(usize, String),
+    /// Lines left out between two parts of a change.
+    Gap(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanState {
+    Waiting,
+    Working,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanItem {
+    pub text: String,
+    pub state: PlanState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub label: String,
+    pub hint: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum AgentEvent {
+    ThinkingStart,
+    ThinkingDelta(String),
+    ThinkingEnd,
+    TextDelta(String),
+    TextEnd,
+    Plan(Vec<PlanItem>),
+    StepStart {
+        id: u64,
+        kind: StepKind,
+        target: String,
+    },
+    StepEnd {
+        id: u64,
+        detail: String,
+        ok: bool,
+    },
+    Diff {
+        path: String,
+        added: usize,
+        removed: usize,
+        lines: Vec<DiffLine>,
+    },
+    /// The agent waits for a yes before it changes something.
+    AskPermission {
+        id: u64,
+        action: String,
+        target: String,
+    },
+    /// The agent waits for an answer to a question.
+    AskQuestion {
+        id: u64,
+        question: String,
+        choices: Vec<Choice>,
+    },
+    Usage {
+        used: u64,
+        window: u64,
+    },
+    /// The run proved its change: the checks that ran and passed.
+    Proven(String),
+    Done {
+        elapsed: Duration,
+    },
+    Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Yes,
+    /// Yes, and do not ask again for this kind of change in this folder.
+    Always,
+    /// No, with what to do instead.
+    No(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Reply {
+    Permission(u64, Decision),
+    Answer(u64, String),
+}

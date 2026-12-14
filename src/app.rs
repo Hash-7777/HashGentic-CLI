@@ -1,0 +1,1268 @@
+//! The state of the whole screen, and how keys, commands and the agent's
+//! events change it. Drawing lives in `ui.rs`; this file never draws.
+
+use crate::agent::{AgentEvent, Decision, Reply};
+use crate::composer::Composer;
+use crate::demo;
+use crate::menu;
+use crate::predict;
+use crate::settings::{self, Permission, Settings};
+use crate::store;
+use crate::theme::Theme;
+use crate::transcript::{Kind, StepState, Transcript};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::task::AbortHandle;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Messages into the main loop from tasks the screen started.
+pub enum Msg {
+    Agent(u64, AgentEvent),
+    Shell { cell: usize, output: String, code: i32 },
+}
+
+pub enum Overlay {
+    None,
+    Settings(settings::Screen),
+    Rewind { selected: usize },
+    History { query: String, selected: usize },
+}
+
+struct RunHandle {
+    id: u64,
+    reply: UnboundedSender<Reply>,
+    abort: Vec<AbortHandle>,
+}
+
+pub struct App {
+    pub settings: Settings,
+    pub theme: Theme,
+    pub transcript: Transcript,
+    pub composer: Composer,
+    /// Past messages, newest first: history and prediction.
+    pub past: Vec<String>,
+    pub cwd: PathBuf,
+    pub model: String,
+    pub used: u64,
+    pub overlay: Overlay,
+    pub popup_selected: usize,
+    pub expand_thinking: bool,
+    /// Lines scrolled up from the bottom; 0 follows the conversation.
+    pub scroll: usize,
+    pub last_total: usize,
+    pub new_below: bool,
+    pub note: Option<(String, Instant)>,
+    pub quit: bool,
+    pub dirty: bool,
+    pub started: Instant,
+    pub last_passed: Option<String>,
+    /// Cells already printed into the terminal's own history (terminal scroll mode).
+    pub flushed: usize,
+
+    files: Option<Vec<String>>,
+    tx: UnboundedSender<Msg>,
+    run: Option<RunHandle>,
+    run_seq: u64,
+    queue: VecDeque<String>,
+    awaiting_reason: Option<u64>,
+    awaiting_answer: Option<u64>,
+    next_idea: Option<String>,
+    last_esc: Option<Instant>,
+    last_ctrl_c: Option<Instant>,
+    text_cell: Option<usize>,
+    thinking_cell: Option<usize>,
+    plan_cell: Option<usize>,
+    steps: HashMap<u64, usize>,
+    pub pace: demo::Pace,
+}
+
+/// A notice that disappears after a few seconds.
+const NOTE_FOR: Duration = Duration::from_secs(4);
+
+impl App {
+    pub fn new(settings: Settings, cwd: PathBuf, tx: UnboundedSender<Msg>) -> App {
+        let theme = Theme::detect(settings.word("look.colours") == "terminal");
+        let past = if settings.on("look.learn") {
+            store::load()
+        } else {
+            Vec::new()
+        };
+        let mut app = App {
+            theme,
+            transcript: Transcript::default(),
+            composer: Composer::default(),
+            past,
+            cwd,
+            model: demo::NAME.to_string(),
+            used: 0,
+            overlay: Overlay::None,
+            popup_selected: 0,
+            expand_thinking: false,
+            scroll: 0,
+            last_total: 0,
+            new_below: false,
+            note: None,
+            quit: false,
+            dirty: true,
+            started: Instant::now(),
+            last_passed: None,
+            flushed: 0,
+            files: None,
+            tx,
+            run: None,
+            run_seq: 0,
+            queue: VecDeque::new(),
+            awaiting_reason: None,
+            awaiting_answer: None,
+            next_idea: None,
+            last_esc: None,
+            last_ctrl_c: None,
+            text_cell: None,
+            thinking_cell: None,
+            plan_cell: None,
+            steps: HashMap::new(),
+            pace: demo::Pace::default(),
+            settings,
+        };
+        for u in std::mem::take(&mut app.settings.unknown) {
+            app.transcript.push(Kind::Notice(format!("Settings: {u}.")));
+        }
+        app
+    }
+
+    pub fn window(&self) -> u64 {
+        self.settings.window()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.run.is_some()
+    }
+
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn say(&mut self, text: impl Into<String>) {
+        self.note = Some((text.into(), Instant::now()));
+        self.dirty = true;
+    }
+
+    /// The short notice for the footer, while it is fresh.
+    pub fn current_note(&self) -> Option<&str> {
+        self.note
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < NOTE_FOR)
+            .map(|(s, _)| s.as_str())
+    }
+
+    /// Whether something on screen moves with time, so frames keep coming.
+    pub fn animating(&self) -> bool {
+        self.is_running()
+            || self.transcript.cells.iter().rev().take(4).any(|c| c.is_live())
+            || self.current_note().is_some()
+    }
+
+    pub fn motion(&self) -> bool {
+        self.settings.on("look.motion")
+    }
+
+    /// What the message box shows faint when it is empty.
+    pub fn placeholder(&self) -> &'static str {
+        if self.awaiting_reason.is_some() {
+            "say why not, or what to do instead"
+        } else if self.awaiting_answer.is_some() {
+            "type your answer"
+        } else if self.is_running() {
+            "type to queue a message"
+        } else {
+            "what next?"
+        }
+    }
+
+    pub fn waiting_question(&self) -> Option<usize> {
+        if self.awaiting_answer.is_some() {
+            return None;
+        }
+        self.transcript
+            .find_last(|k| matches!(k, Kind::Question { answer: None, .. }))
+    }
+
+    pub fn waiting_permission(&self) -> Option<usize> {
+        if self.awaiting_reason.is_some() {
+            return None;
+        }
+        self.transcript
+            .find_last(|k| matches!(k, Kind::Permission { answer: None, .. }))
+    }
+
+    // ── The list above the message box ────────────────────────────────────
+
+    pub fn popup(&mut self) -> Option<(char, Vec<(String, String)>)> {
+        if !matches!(self.overlay, Overlay::None) {
+            return None;
+        }
+        if self.composer.text.starts_with('/') && !self.composer.text.contains(char::is_whitespace) {
+            let q = &self.composer.text[1..];
+            let items = menu::filter_commands(q)
+                .iter()
+                .map(|c| (format!("/{}", c.name), c.help.to_string()))
+                .collect::<Vec<_>>();
+            return if items.is_empty() { None } else { Some(('/', items)) };
+        }
+        if let Some((_, q)) = self.composer.token_at_caret('@') {
+            if self.files.is_none() {
+                self.files = Some(menu::list_files(&self.cwd));
+            }
+            let files = self.files.as_ref().expect("listed");
+            let items: Vec<(String, String)> = menu::filter_files(files, &q, 8)
+                .into_iter()
+                .map(|f| (f, String::new()))
+                .collect();
+            return if items.is_empty() { None } else { Some(('@', items)) };
+        }
+        None
+    }
+
+    fn take_popup(&mut self, items: &[(String, String)], mark: char) {
+        let pick = items[self.popup_selected.min(items.len() - 1)].0.clone();
+        if mark == '/' {
+            self.composer.set(&format!("{pick} "));
+        } else if let Some((start, _)) = self.composer.token_at_caret('@') {
+            self.composer.replace_token(start, &format!("@{pick} "));
+        }
+        self.popup_selected = 0;
+    }
+
+    // ── Keys ──────────────────────────────────────────────────────────────
+
+    pub fn on_paste(&mut self, text: &str) {
+        if let Overlay::History { query, .. } = &mut self.overlay {
+            query.push_str(text.lines().next().unwrap_or(""));
+        } else if matches!(self.overlay, Overlay::None) {
+            self.composer.insert(text);
+            self.after_edit();
+        }
+        self.dirty = true;
+    }
+
+    pub fn on_mouse(&mut self, m: MouseEvent) {
+        if !self.settings.on("look.mouse") {
+            return;
+        }
+        match m.kind {
+            MouseEventKind::ScrollUp => self.scroll_by(3),
+            MouseEventKind::ScrollDown => self.scroll_by(-3),
+            _ => {}
+        }
+    }
+
+    pub fn scroll_by(&mut self, d: i64) {
+        let s = (self.scroll as i64 + d).max(0) as usize;
+        self.scroll = s;
+        if s == 0 {
+            self.new_below = false;
+        }
+        self.dirty = true;
+    }
+
+    pub fn on_key(&mut self, k: KeyEvent) {
+        if k.kind == KeyEventKind::Release {
+            return;
+        }
+        self.dirty = true;
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+
+        if ctrl && k.code == KeyCode::Char('c') {
+            self.ctrl_c();
+            return;
+        }
+        match &mut self.overlay {
+            Overlay::Settings(_) => return self.settings_key(k),
+            Overlay::Rewind { .. } => return self.rewind_key(k),
+            Overlay::History { .. } => return self.history_key(k),
+            Overlay::None => {}
+        }
+        if let Some(i) = self.waiting_question() {
+            if self.question_key(i, k) {
+                return;
+            }
+        }
+        if let Some(i) = self.waiting_permission() {
+            if self.permission_key(i, k) {
+                return;
+            }
+        }
+        if let Some((mark, items)) = self.popup() {
+            let n = items.len();
+            match k.code {
+                KeyCode::Up => {
+                    self.popup_selected = (self.popup_selected + n - 1) % n;
+                    return;
+                }
+                KeyCode::Down => {
+                    self.popup_selected = (self.popup_selected + 1) % n;
+                    return;
+                }
+                KeyCode::Tab => {
+                    self.take_popup(&items, mark);
+                    return;
+                }
+                KeyCode::Enter if mark == '@' => {
+                    self.take_popup(&items, mark);
+                    return;
+                }
+                KeyCode::Enter if mark == '/' && !shift && !alt => {
+                    let pick = items[self.popup_selected.min(n - 1)].0.clone();
+                    self.composer.take();
+                    self.popup_selected = 0;
+                    self.submit_text(pick);
+                    return;
+                }
+                KeyCode::Esc => {
+                    if mark == '/' {
+                        self.composer.take();
+                    } else if let Some((start, _)) = self.composer.token_at_caret('@') {
+                        self.composer.replace_token(start, "");
+                    }
+                    self.popup_selected = 0;
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        match k.code {
+            KeyCode::Esc => self.esc(),
+            KeyCode::BackTab => self.cycle_permission(),
+            KeyCode::Tab if shift => self.cycle_permission(),
+            KeyCode::Char('o') if ctrl => {
+                self.expand_thinking = !self.expand_thinking;
+                self.say(if self.expand_thinking {
+                    "showing all thinking"
+                } else {
+                    "thinking folded"
+                });
+            }
+            KeyCode::Char('r') if ctrl => {
+                self.overlay = Overlay::History {
+                    query: String::new(),
+                    selected: 0,
+                };
+            }
+            KeyCode::Char('l') if ctrl => {}
+            KeyCode::Char('d') if ctrl => {
+                if self.composer.is_empty() {
+                    self.quit = true;
+                } else {
+                    self.composer.delete();
+                }
+            }
+            KeyCode::PageUp => self.scroll_by(10),
+            KeyCode::PageDown => self.scroll_by(-10),
+            KeyCode::End if ctrl => self.scroll_by(-(self.scroll as i64)),
+            KeyCode::Home if ctrl => self.scroll_by(100_000),
+            KeyCode::Enter if shift || alt => self.composer.insert("\n"),
+            KeyCode::Char('j') if ctrl => self.composer.insert("\n"),
+            KeyCode::Enter => self.submit(),
+            KeyCode::Up => {
+                if self.composer.on_first_line() && (self.composer.is_empty() || self.composer.browsing_history()) {
+                    let past = self.past.clone();
+                    self.composer.history_prev(&past);
+                } else if self.composer.on_first_line() {
+                    self.scroll_by(1);
+                } else {
+                    self.composer.up();
+                }
+            }
+            KeyCode::Down => {
+                if self.composer.on_last_line() && self.composer.browsing_history() {
+                    let past = self.past.clone();
+                    self.composer.history_next(&past);
+                } else if self.composer.on_last_line() {
+                    self.scroll_by(-1);
+                } else {
+                    self.composer.down();
+                }
+            }
+            KeyCode::Tab => {
+                self.composer.accept_ghost();
+            }
+            KeyCode::Right if alt || ctrl => self.composer.word_right(),
+            KeyCode::Left if alt || ctrl => self.composer.word_left(),
+            KeyCode::Right => {
+                if !self.composer.accept_ghost() {
+                    self.composer.right();
+                }
+            }
+            KeyCode::Left => self.composer.left(),
+            KeyCode::Home => self.composer.home(),
+            KeyCode::End => {
+                if !self.composer.accept_ghost() {
+                    self.composer.end();
+                }
+            }
+            KeyCode::Char('a') if ctrl => self.composer.home(),
+            KeyCode::Char('e') if ctrl => self.composer.end(),
+            KeyCode::Char('u') if ctrl => self.composer.delete_to_line_start(),
+            KeyCode::Char('w') if ctrl => self.composer.delete_word(),
+            KeyCode::Backspace if alt || ctrl => self.composer.delete_word(),
+            KeyCode::Backspace => self.composer.backspace(),
+            KeyCode::Delete => self.composer.delete(),
+            KeyCode::Char('?') if self.composer.is_empty() => self.show_keys(),
+            KeyCode::Char(c) if !ctrl => {
+                let mut b = [0u8; 4];
+                self.composer.insert(c.encode_utf8(&mut b));
+            }
+            _ => return,
+        }
+        self.after_edit();
+    }
+
+    /// Refreshes the prediction after the text changed.
+    fn after_edit(&mut self) {
+        self.popup_selected = self.popup_selected.min(7);
+        if !self.settings.on("look.predict") {
+            self.composer.ghost.clear();
+            return;
+        }
+        if self.composer.is_empty() {
+            self.composer.ghost = self.next_idea.clone().unwrap_or_default();
+        } else if self.composer.caret == self.composer.text.len() {
+            self.composer.ghost = predict::complete(&self.past, &self.composer.text);
+        } else {
+            self.composer.ghost.clear();
+        }
+    }
+
+    fn ctrl_c(&mut self) {
+        if !matches!(self.overlay, Overlay::None) {
+            self.close_overlay();
+            return;
+        }
+        if self.is_running() {
+            self.stop("stopped");
+            return;
+        }
+        if !self.composer.is_empty() {
+            self.composer.take();
+            self.after_edit();
+            return;
+        }
+        if self
+            .last_ctrl_c
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(1500))
+        {
+            self.quit = true;
+        } else {
+            self.last_ctrl_c = Some(Instant::now());
+            self.say("press ctrl+c again to leave");
+        }
+    }
+
+    fn esc(&mut self) {
+        if self.awaiting_reason.is_some() || self.awaiting_answer.is_some() {
+            if self.awaiting_reason.is_some() {
+                let text = self.composer.take();
+                self.finish_reason(text);
+            } else {
+                self.awaiting_answer = None;
+                self.say("answer the question with its numbers");
+            }
+            return;
+        }
+        if self.is_running() {
+            self.stop("stopped, everything done so far is kept");
+            return;
+        }
+        if self.scroll > 0 {
+            self.scroll_by(-(self.scroll as i64));
+            return;
+        }
+        let double = self.last_esc.is_some_and(|t| t.elapsed() < Duration::from_millis(600));
+        self.last_esc = Some(Instant::now());
+        if double && self.composer.is_empty() {
+            self.open_rewind();
+        } else if !self.composer.is_empty() && double {
+            self.composer.take();
+            self.after_edit();
+        } else {
+            self.say(if self.composer.is_empty() {
+                "esc again to go back to an earlier message"
+            } else {
+                "esc again to clear"
+            });
+        }
+    }
+
+    fn cycle_permission(&mut self) {
+        let next = match self.settings.permission() {
+            Permission::AskBeforeChanges => Permission::AcceptEdits,
+            Permission::AcceptEdits => Permission::PlanOnly,
+            Permission::PlanOnly => Permission::Auto,
+            Permission::Auto => Permission::AskBeforeChanges,
+        };
+        self.settings.set_permission(next);
+        let _ = self.settings.save();
+        self.say(format!("now: {}", next.label()));
+    }
+
+    fn show_keys(&mut self) {
+        let rows = [
+            ("enter", "send, or queue while it works"),
+            ("shift+enter", "new line (also alt+enter, ctrl+j)"),
+            ("esc", "stop the run; twice to go back to an earlier message"),
+            (
+                "shift+tab",
+                "ask less or more: asks before changes, accepts edits, plan only, auto",
+            ),
+            ("ctrl+o", "read all thinking, or fold it"),
+            ("ctrl+r", "search past messages"),
+            ("up, down", "past messages; scroll at the edges"),
+            ("tab, right", "take the faint prediction"),
+            ("page up, down", "scroll; the mouse wheel too"),
+            ("ctrl+c", "stop, clear, or twice to leave"),
+            ("/", "commands"),
+            ("@", "add a file from the project"),
+            ("!", "run your own command, like !git status"),
+        ];
+        let mut list: Vec<(String, String)> = rows.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        list.push((String::new(), String::new()));
+        for c in menu::COMMANDS {
+            list.push((format!("/{}", c.name), c.help.to_string()));
+        }
+        self.transcript.push(Kind::Keys(list));
+        self.follow();
+    }
+
+    // ── Sending ───────────────────────────────────────────────────────────
+
+    fn submit(&mut self) {
+        let mut text = self.composer.take();
+        if text.trim().is_empty() {
+            if self.awaiting_reason.is_some() {
+                self.finish_reason(String::new());
+                return;
+            }
+            match self.next_idea.take() {
+                Some(idea) => text = idea,
+                None => return,
+            }
+        }
+        self.submit_text(text);
+        self.after_edit();
+    }
+
+    pub fn submit_text(&mut self, text: String) {
+        self.next_idea = None;
+        self.follow();
+        if self.awaiting_reason.is_some() {
+            self.finish_reason(text);
+            return;
+        }
+        if let Some(id) = self.awaiting_answer.take() {
+            self.answer(id, text);
+            return;
+        }
+        let trimmed = text.trim();
+        if let Some(cmd) = trimmed.strip_prefix('/') {
+            self.command(cmd.trim());
+            return;
+        }
+        if let Some(cmd) = trimmed.strip_prefix('!') {
+            self.shell(cmd.trim().to_string());
+            return;
+        }
+        store::remember(&mut self.past, trimmed, self.settings.on("look.learn"));
+        if self.is_running() {
+            self.queue.push_back(trimmed.to_string());
+            self.transcript.push(Kind::User {
+                text: trimmed.to_string(),
+                queued: true,
+            });
+            return;
+        }
+        self.transcript.push(Kind::User {
+            text: trimmed.to_string(),
+            queued: false,
+        });
+        self.start_run(trimmed.to_string());
+    }
+
+    fn follow(&mut self) {
+        self.scroll = 0;
+        self.new_below = false;
+    }
+
+    fn command(&mut self, cmd: &str) {
+        let (name, _arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
+        match name {
+            "help" | "keys" | "?" => self.show_keys(),
+            "settings" | "config" => self.overlay = Overlay::Settings(settings::Screen::default()),
+            "model" => self.overlay = Overlay::Settings(settings::Screen::open_at("Model")),
+            "thinking" => self.overlay = Overlay::Settings(settings::Screen::open_at("Thinking")),
+            "permissions" => self.overlay = Overlay::Settings(settings::Screen::open_at("Permissions")),
+            "plan" => {
+                let p = if self.settings.permission() == Permission::PlanOnly {
+                    Permission::AskBeforeChanges
+                } else {
+                    Permission::PlanOnly
+                };
+                self.settings.set_permission(p);
+                let _ = self.settings.save();
+                self.say(format!("now: {}", p.label()));
+            }
+            "context" => {
+                let pct = self.used as f64 * 100.0 / self.window() as f64;
+                let tidy = self.settings.word("context.tidy");
+                self.transcript.push(Kind::Notice(format!(
+                    "Context: {} of {} used ({pct:.0}%). Older steps are summed up at {tidy}.",
+                    short_count(self.used),
+                    short_count(self.window())
+                )));
+            }
+            "rewind" => self.open_rewind(),
+            "undo" => {
+                self.transcript.push(Kind::Notice(
+                    "Nothing to undo: the pretend model shows changes but writes no files.".into(),
+                ));
+            }
+            "copy" => match self.last_answer() {
+                Some(a) => {
+                    crate::clipboard::copy(&a);
+                    self.say("last answer copied");
+                }
+                None => self.say("no answer to copy yet"),
+            },
+            "history" => {
+                self.overlay = Overlay::History {
+                    query: String::new(),
+                    selected: 0,
+                }
+            }
+            "clear" | "new" => {
+                if self.is_running() {
+                    self.stop("stopped");
+                }
+                self.transcript = Transcript::default();
+                self.flushed = 0;
+                self.used = 0;
+                self.say("new conversation");
+            }
+            "status" => {
+                let rows = vec![
+                    ("version".to_string(), VERSION.to_string()),
+                    ("model".to_string(), self.model.clone()),
+                    ("folder".to_string(), self.cwd.display().to_string()),
+                    ("permission".to_string(), self.settings.permission().label().to_string()),
+                    ("settings".to_string(), settings::file().display().to_string()),
+                    (
+                        "system".to_string(),
+                        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+                    ),
+                ];
+                self.transcript.push(Kind::Keys(rows));
+            }
+            "quit" | "exit" | "q" => self.quit = true,
+            "" => self.show_keys(),
+            other => self.say(format!("no command /{other}: type / to see them all")),
+        }
+    }
+
+    fn last_answer(&self) -> Option<String> {
+        self.transcript.cells.iter().rev().find_map(|c| match &c.kind {
+            Kind::Answer { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    fn shell(&mut self, cmd: String) {
+        if cmd.is_empty() {
+            self.say("type a command after !, like !git status");
+            return;
+        }
+        let cell = self.transcript.push(Kind::Shell {
+            cmd: cmd.clone(),
+            output: String::new(),
+            code: None,
+        });
+        let tx = self.tx.clone();
+        let cwd = self.cwd.clone();
+        tokio::spawn(async move {
+            let (output, code) = crate::shell::run(&cmd, &cwd, Duration::from_secs(120)).await;
+            let _ = tx.send(Msg::Shell { cell, output, code });
+        });
+    }
+
+    // ── Runs ──────────────────────────────────────────────────────────────
+
+    fn start_run(&mut self, prompt: String) {
+        self.run_seq += 1;
+        let id = self.run_seq;
+        let (ev_tx, mut ev_rx) = unbounded_channel::<AgentEvent>();
+        let (reply_tx, reply_rx) = unbounded_channel::<Reply>();
+        let pace = self.pace;
+        let used = self.used;
+        let player = tokio::spawn(demo::run(prompt, ev_tx, reply_rx, pace, used));
+        let tx = self.tx.clone();
+        let forward = tokio::spawn(async move {
+            while let Some(e) = ev_rx.recv().await {
+                if tx.send(Msg::Agent(id, e)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.run = Some(RunHandle {
+            id,
+            reply: reply_tx,
+            abort: vec![player.abort_handle(), forward.abort_handle()],
+        });
+        self.text_cell = None;
+        self.thinking_cell = None;
+        self.plan_cell = None;
+        self.steps.clear();
+        self.started = Instant::now();
+    }
+
+    fn stop(&mut self, why: &str) {
+        if let Some(r) = self.run.take() {
+            for a in r.abort {
+                a.abort();
+            }
+        }
+        self.awaiting_answer = None;
+        self.awaiting_reason = None;
+        let now = Instant::now();
+        // Close whatever was still open, so nothing keeps moving.
+        for c in self.transcript.cells.iter_mut() {
+            let mut changed = true;
+            match &mut c.kind {
+                Kind::Thinking { started, took, .. } if took.is_none() => {
+                    *took = Some(now.saturating_duration_since(*started))
+                }
+                Kind::Answer { done, .. } if !*done => *done = true,
+                Kind::Step { state, .. } if matches!(state, StepState::Running) => {
+                    *state = StepState::Failed("stopped".into())
+                }
+                Kind::Permission { answer, .. } if answer.is_none() => *answer = Some("stopped".into()),
+                Kind::Question { answer, .. } if answer.is_none() => *answer = Some("stopped".into()),
+                _ => changed = false,
+            }
+            if changed {
+                c.touch();
+            }
+        }
+        self.transcript.push(Kind::Notice(why.to_string()));
+        self.say(why.to_string());
+        self.queue.clear();
+        for c in self.transcript.cells.iter_mut() {
+            if let Kind::User { queued, .. } = &mut c.kind {
+                if *queued {
+                    *queued = false;
+                    c.touch();
+                }
+            }
+        }
+    }
+
+    fn reply(&mut self, r: Reply) {
+        if let Some(run) = &self.run {
+            let _ = run.reply.send(r);
+        }
+    }
+
+    fn permission_key(&mut self, cell: usize, k: KeyEvent) -> bool {
+        let Kind::Permission { id, .. } = self.transcript.cells[cell].kind else {
+            return false;
+        };
+        let (answer, decision) = match k.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => ("allowed", Some(Decision::Yes)),
+            KeyCode::Char('a') | KeyCode::Char('A') => {
+                ("allowed, and not asked again in this folder", Some(Decision::Always))
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                self.awaiting_reason = Some(id);
+                self.composer.take();
+                self.say("say why not, then enter; or enter to just say no");
+                return true;
+            }
+            _ => return k.code != KeyCode::Char('c') || !k.modifiers.contains(KeyModifiers::CONTROL),
+        };
+        if let Kind::Permission { answer: a, .. } = &mut self.transcript.cells[cell].kind {
+            *a = Some(answer.to_string());
+        }
+        self.transcript.cells[cell].touch();
+        if let Some(d) = decision {
+            self.reply(Reply::Permission(id, d));
+        }
+        true
+    }
+
+    fn finish_reason(&mut self, text: String) {
+        let Some(id) = self.awaiting_reason.take() else { return };
+        if let Some(i) = self
+            .transcript
+            .find_last(|k| matches!(k, Kind::Permission { id: pid, answer: None, .. } if *pid == id))
+        {
+            let shown = if text.trim().is_empty() {
+                "not allowed".to_string()
+            } else {
+                format!("not allowed: {}", text.trim())
+            };
+            if let Kind::Permission { answer, .. } = &mut self.transcript.cells[i].kind {
+                *answer = Some(shown);
+            }
+            self.transcript.cells[i].touch();
+        }
+        self.reply(Reply::Permission(id, Decision::No(text)));
+    }
+
+    fn question_key(&mut self, cell: usize, k: KeyEvent) -> bool {
+        let (id, n, sel) = match &self.transcript.cells[cell].kind {
+            Kind::Question {
+                id, choices, selected, ..
+            } => (*id, choices.len() + 1, *selected),
+            _ => return false,
+        };
+        let pick = match k.code {
+            KeyCode::Up => {
+                self.set_selected(cell, (sel + n - 1) % n);
+                return true;
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                self.set_selected(cell, (sel + 1) % n);
+                return true;
+            }
+            KeyCode::Char(c) if c.is_ascii_digit() => {
+                let d = c.to_digit(10).unwrap_or(0) as usize;
+                if d == 0 || d > n {
+                    return true;
+                }
+                d - 1
+            }
+            KeyCode::Enter => sel,
+            KeyCode::Esc => {
+                self.answer(id, "You decide.".into());
+                return true;
+            }
+            _ => return true,
+        };
+        self.set_selected(cell, pick);
+        if pick == n - 1 {
+            self.awaiting_answer = Some(id);
+            self.say("type your answer, then enter");
+            return true;
+        }
+        let label = match &self.transcript.cells[cell].kind {
+            Kind::Question { choices, .. } => choices[pick].label.clone(),
+            _ => return true,
+        };
+        self.answer(id, label);
+        true
+    }
+
+    fn set_selected(&mut self, cell: usize, i: usize) {
+        if let Kind::Question { selected, .. } = &mut self.transcript.cells[cell].kind {
+            *selected = i;
+        }
+        self.transcript.cells[cell].touch();
+    }
+
+    fn answer(&mut self, id: u64, text: String) {
+        if let Some(i) = self
+            .transcript
+            .find_last(|k| matches!(k, Kind::Question { id: qid, answer: None, .. } if *qid == id))
+        {
+            if let Kind::Question { answer, .. } = &mut self.transcript.cells[i].kind {
+                *answer = Some(text.clone());
+            }
+            self.transcript.cells[i].touch();
+        }
+        self.reply(Reply::Answer(id, text));
+    }
+
+    /// Applies one event from a run. Events from a stopped run are ignored.
+    pub fn on_msg(&mut self, m: Msg) {
+        self.dirty = true;
+        match m {
+            Msg::Shell { cell, output, code } => {
+                if let Some(c) = self.transcript.cells.get_mut(cell) {
+                    if let Kind::Shell {
+                        output: o, code: cd, ..
+                    } = &mut c.kind
+                    {
+                        *o = output;
+                        *cd = Some(code);
+                    }
+                    c.touch();
+                }
+            }
+            Msg::Agent(id, e) => {
+                if self.run.as_ref().map(|r| r.id) != Some(id) {
+                    return;
+                }
+                self.on_agent(e);
+            }
+        }
+    }
+
+    fn on_agent(&mut self, e: AgentEvent) {
+        let now = Instant::now();
+        match e {
+            AgentEvent::ThinkingStart => {
+                self.text_cell = None;
+                self.thinking_cell = Some(self.transcript.push(Kind::Thinking {
+                    text: String::new(),
+                    started: now,
+                    took: None,
+                }));
+            }
+            AgentEvent::ThinkingDelta(d) => {
+                if let Some(i) = self.thinking_cell {
+                    if let Kind::Thinking { text, .. } = &mut self.transcript.cells[i].kind {
+                        text.push_str(&d);
+                    }
+                }
+            }
+            AgentEvent::ThinkingEnd => {
+                if let Some(i) = self.thinking_cell.take() {
+                    if let Kind::Thinking { started, took, .. } = &mut self.transcript.cells[i].kind {
+                        *took = Some(now.saturating_duration_since(*started));
+                    }
+                    self.transcript.cells[i].touch();
+                }
+            }
+            AgentEvent::TextDelta(d) => {
+                let i = match self.text_cell {
+                    Some(i) => i,
+                    None => {
+                        let i = self.transcript.push(Kind::Answer {
+                            text: String::new(),
+                            done: false,
+                        });
+                        self.text_cell = Some(i);
+                        i
+                    }
+                };
+                if let Kind::Answer { text, .. } = &mut self.transcript.cells[i].kind {
+                    text.push_str(&d);
+                }
+            }
+            AgentEvent::TextEnd => {
+                if let Some(i) = self.text_cell.take() {
+                    if let Kind::Answer { text, done } = &mut self.transcript.cells[i].kind {
+                        *done = true;
+                        if predict::invites(text) == predict::Invite::Offer {
+                            self.next_idea = Some(predict::YES.to_string());
+                        }
+                    }
+                    self.transcript.cells[i].touch();
+                }
+            }
+            AgentEvent::Plan(items) => match self.plan_cell {
+                Some(i) => {
+                    self.transcript.cells[i].kind = Kind::Plan(items);
+                    self.transcript.cells[i].touch();
+                }
+                None => self.plan_cell = Some(self.transcript.push(Kind::Plan(items))),
+            },
+            AgentEvent::StepStart { id, kind, target } => {
+                self.text_cell = None;
+                let i = self.transcript.push(Kind::Step {
+                    id,
+                    kind,
+                    target,
+                    state: StepState::Running,
+                });
+                self.steps.insert(id, i);
+            }
+            AgentEvent::StepEnd { id, detail, ok } => {
+                if let Some(&i) = self.steps.get(&id) {
+                    if let Kind::Step { state, .. } = &mut self.transcript.cells[i].kind {
+                        *state = if ok {
+                            StepState::Done(detail.clone())
+                        } else {
+                            StepState::Failed(detail.clone())
+                        };
+                    }
+                    self.transcript.cells[i].touch();
+                    if detail.contains("passed") {
+                        self.last_passed = Some(detail);
+                    }
+                }
+            }
+            AgentEvent::Diff {
+                path,
+                added,
+                removed,
+                lines,
+            } => {
+                self.text_cell = None;
+                self.transcript.push(Kind::Diff {
+                    path,
+                    added,
+                    removed,
+                    lines,
+                });
+            }
+            AgentEvent::AskPermission { id, action, target } => {
+                self.text_cell = None;
+                let p = self.settings.permission();
+                if matches!(p, Permission::AcceptEdits | Permission::Auto) {
+                    self.transcript.push(Kind::Permission {
+                        id,
+                        action,
+                        target,
+                        answer: Some(format!("allowed by {}", p.label())),
+                    });
+                    self.reply(Reply::Permission(id, Decision::Yes));
+                } else if p == Permission::PlanOnly {
+                    self.transcript.push(Kind::Permission {
+                        id,
+                        action,
+                        target,
+                        answer: Some("not changed: plan only".into()),
+                    });
+                    self.reply(Reply::Permission(
+                        id,
+                        Decision::No("plan only is on, so nothing is changed".into()),
+                    ));
+                } else {
+                    self.transcript.push(Kind::Permission {
+                        id,
+                        action,
+                        target,
+                        answer: None,
+                    });
+                    crate::clipboard::bell();
+                }
+            }
+            AgentEvent::AskQuestion { id, question, choices } => {
+                self.text_cell = None;
+                self.transcript.push(Kind::Question {
+                    id,
+                    question,
+                    choices,
+                    selected: 0,
+                    answer: None,
+                });
+                crate::clipboard::bell();
+            }
+            AgentEvent::Usage { used, .. } => self.used = used,
+            AgentEvent::Proven(t) => {
+                self.transcript.push(Kind::Proven(t));
+            }
+            AgentEvent::Done { elapsed } => {
+                self.transcript.push(Kind::Done { took: elapsed });
+                self.run = None;
+                self.after_edit();
+                if let Some(next) = self.queue.pop_front() {
+                    for c in self.transcript.cells.iter_mut() {
+                        if let Kind::User { text, queued } = &mut c.kind {
+                            if *queued && *text == next {
+                                *queued = false;
+                                c.touch();
+                                break;
+                            }
+                        }
+                    }
+                    self.start_run(next);
+                }
+            }
+            AgentEvent::Error(err) => {
+                self.transcript.push(Kind::Notice(format!("The run stopped: {err}")));
+                self.run = None;
+            }
+        }
+    }
+
+    // ── Overlays ──────────────────────────────────────────────────────────
+
+    fn close_overlay(&mut self) {
+        if matches!(self.overlay, Overlay::Settings(_)) {
+            if let Err(e) = self.settings.save() {
+                self.say(format!("settings not saved: {e}"));
+            }
+            self.theme = Theme::detect(self.settings.word("look.colours") == "terminal");
+        }
+        self.overlay = Overlay::None;
+    }
+
+    fn settings_key(&mut self, k: KeyEvent) {
+        let Overlay::Settings(scr) = &mut self.overlay else {
+            return;
+        };
+        let rows = scr.rows();
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.close_overlay(),
+            KeyCode::Up => {
+                if scr.in_rows {
+                    scr.row = scr.row.saturating_sub(1);
+                } else {
+                    scr.section = scr.section.saturating_sub(1);
+                    scr.row = 0;
+                }
+            }
+            KeyCode::Down => {
+                if scr.in_rows {
+                    scr.row = (scr.row + 1).min(rows.len().saturating_sub(1));
+                } else {
+                    scr.section = (scr.section + 1).min(settings::SECTIONS.len() - 1);
+                    scr.row = 0;
+                }
+            }
+            KeyCode::Tab | KeyCode::BackTab => scr.in_rows = !scr.in_rows,
+            KeyCode::Enter if !scr.in_rows => scr.in_rows = true,
+            KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Char('h')
+            | KeyCode::Char('l')
+            | KeyCode::Char(' ')
+            | KeyCode::Enter => {
+                if !scr.in_rows {
+                    if matches!(k.code, KeyCode::Right | KeyCode::Char('l')) {
+                        scr.in_rows = true;
+                    }
+                    return;
+                }
+                if matches!(k.code, KeyCode::Left | KeyCode::Char('h')) && scr.row == usize::MAX {
+                    return;
+                }
+                let Some(row) = rows.get(scr.row) else { return };
+                let dir = match k.code {
+                    KeyCode::Left | KeyCode::Char('h') => -1,
+                    KeyCode::Right | KeyCode::Char('l') => 1,
+                    _ => {
+                        // space and enter go round the choices
+                        let i = self.settings.index(row.key);
+                        if i + 1 >= row.choices.len() {
+                            -(i as i32)
+                        } else {
+                            1
+                        }
+                    }
+                };
+                let key = row.key;
+                self.settings.step(key, dir);
+                if key == "look.learn" && !self.settings.on("look.learn") {
+                    store::forget();
+                    self.past.clear();
+                    self.say("past messages forgotten");
+                }
+                if key == "look.colours" {
+                    self.theme = Theme::detect(self.settings.word("look.colours") == "terminal");
+                }
+                if key == "look.screen" {
+                    self.say("screen changes on the next start");
+                }
+                let _ = self.settings.save();
+            }
+            _ => {}
+        }
+    }
+
+    fn open_rewind(&mut self) {
+        if self.is_running() {
+            self.say("stop the run first (esc)");
+            return;
+        }
+        let n = self.user_messages().len();
+        if n == 0 {
+            self.say("no earlier message to go back to");
+            return;
+        }
+        self.overlay = Overlay::Rewind { selected: n - 1 };
+    }
+
+    /// Cell indexes and text of the messages sent so far, oldest first.
+    pub fn user_messages(&self) -> Vec<(usize, String)> {
+        self.transcript
+            .cells
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| match &c.kind {
+                Kind::User { text, .. } => Some((i, text.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn rewind_key(&mut self, k: KeyEvent) {
+        let msgs = self.user_messages();
+        let Overlay::Rewind { selected } = &mut self.overlay else {
+            return;
+        };
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Down => *selected = (*selected + 1).min(msgs.len().saturating_sub(1)),
+            KeyCode::Enter => {
+                let (cell, text) = msgs[*selected].clone();
+                self.transcript.cells.truncate(cell);
+                self.flushed = self.flushed.min(cell);
+                self.composer.set(&text);
+                self.overlay = Overlay::None;
+                self.say("back to this message: change it and send");
+            }
+            _ => {}
+        }
+    }
+
+    pub fn history_matches(&self, query: &str) -> Vec<String> {
+        let q = query.to_lowercase();
+        self.past
+            .iter()
+            .filter(|m| m.to_lowercase().contains(&q))
+            .take(12)
+            .cloned()
+            .collect()
+    }
+
+    fn history_key(&mut self, k: KeyEvent) {
+        let Overlay::History { query, selected } = &mut self.overlay else {
+            return;
+        };
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Down => *selected += 1,
+            KeyCode::Backspace => {
+                query.pop();
+                *selected = 0;
+            }
+            KeyCode::Char('r') if k.modifiers.contains(KeyModifiers::CONTROL) => *selected += 1,
+            KeyCode::Char(c) => {
+                query.push(c);
+                *selected = 0;
+            }
+            KeyCode::Enter => {
+                let q = query.clone();
+                let sel = *selected;
+                let found = self.history_matches(&q);
+                if let Some(m) = found.get(sel.min(found.len().saturating_sub(1))) {
+                    self.composer.set(m);
+                }
+                self.overlay = Overlay::None;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 18200 as "18.2k".
+pub fn short_count(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}m", n as f64 / 1_000_000.0)
+    } else if n >= 10_000 {
+        format!("{}k", n / 1000)
+    } else if n >= 1000 {
+        format!("{:.1}k", n as f64 / 1000.0)
+    } else {
+        n.to_string()
+    }
+}

@@ -1,0 +1,586 @@
+//! The conversation as a list of cells, each drawn into lines for the current
+//! width. Finished cells keep their lines until the width or the view changes,
+//! so scrolling a long conversation only copies lines that are already made.
+
+use crate::agent::{Choice, DiffLine, PlanItem, PlanState, StepKind};
+use crate::md;
+use crate::settings::ThinkingShow;
+use crate::theme::Theme;
+use crate::wrap::{self, width as w};
+use ratatui::text::{Line, Span};
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub enum StepState {
+    Running,
+    Done(String),
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Kind {
+    User {
+        text: String,
+        queued: bool,
+    },
+    Thinking {
+        text: String,
+        started: Instant,
+        took: Option<Duration>,
+    },
+    Answer {
+        text: String,
+        done: bool,
+    },
+    Plan(Vec<PlanItem>),
+    Step {
+        id: u64,
+        kind: StepKind,
+        target: String,
+        state: StepState,
+    },
+    Diff {
+        path: String,
+        added: usize,
+        removed: usize,
+        lines: Vec<DiffLine>,
+    },
+    Permission {
+        id: u64,
+        action: String,
+        target: String,
+        answer: Option<String>,
+    },
+    Question {
+        id: u64,
+        question: String,
+        choices: Vec<Choice>,
+        selected: usize,
+        answer: Option<String>,
+    },
+    Proven(String),
+    Shell {
+        cmd: String,
+        output: String,
+        code: Option<i32>,
+    },
+    Notice(String),
+    Keys(Vec<(String, String)>),
+    Done {
+        took: Duration,
+    },
+}
+
+pub struct Cell {
+    pub kind: Kind,
+    version: u64,
+    cache: RefCell<Option<(ViewKey, u64, Vec<Line<'static>>)>>,
+}
+
+/// Everything besides the cell itself that changes how it is drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ViewKey {
+    pub width: u16,
+    pub show: ThinkingShow,
+    pub fold: bool,
+    pub expand: bool,
+}
+
+pub struct View<'a> {
+    pub key: ViewKey,
+    pub theme: &'a Theme,
+    pub now: Instant,
+    /// A slow beat (on, off) used to breathe what is working, when motion is on.
+    pub beat: bool,
+}
+
+impl Cell {
+    pub fn new(kind: Kind) -> Self {
+        Cell {
+            kind,
+            version: 0,
+            cache: RefCell::new(None),
+        }
+    }
+
+    /// Call after changing `kind` so the cell is drawn again.
+    pub fn touch(&mut self) {
+        self.version += 1;
+    }
+
+    /// Whether this cell is still changing over time and must not be cached.
+    pub fn is_live(&self) -> bool {
+        match &self.kind {
+            Kind::Thinking { took, .. } => took.is_none(),
+            Kind::Answer { done, .. } => !done,
+            Kind::Step {
+                state: StepState::Running,
+                ..
+            } => true,
+            Kind::Permission { answer, .. } => answer.is_none(),
+            Kind::Question { answer, .. } => answer.is_none(),
+            Kind::Shell { code, .. } => code.is_none(),
+            _ => false,
+        }
+    }
+
+    pub fn lines(&self, v: &View) -> Vec<Line<'static>> {
+        if !self.is_live() {
+            if let Some((key, ver, lines)) = &*self.cache.borrow() {
+                if *key == v.key && *ver == self.version {
+                    return lines.clone();
+                }
+            }
+        }
+        let lines = draw(&self.kind, v);
+        if !self.is_live() {
+            *self.cache.borrow_mut() = Some((v.key, self.version, lines.clone()));
+        }
+        lines
+    }
+}
+
+/// The left margin of the conversation for a width.
+pub fn indent(width: u16) -> usize {
+    if width < 60 {
+        2
+    } else {
+        5
+    }
+}
+
+fn secs(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 {
+        format!("{s}s")
+    } else {
+        format!("{}m {}s", s / 60, s % 60)
+    }
+}
+
+/// `left` and `right` on one row, `right` pushed to the end when it fits.
+fn row_lr(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: usize) -> Line<'static> {
+    let lw: usize = left.iter().map(|s| w(&s.content)).sum();
+    let rw: usize = right.iter().map(|s| w(&s.content)).sum();
+    if lw + rw + 3 <= width {
+        left.push(Span::raw(" ".repeat(width - lw - rw)));
+        left.extend(right);
+    }
+    Line::from(left)
+}
+
+fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
+    let t = v.theme;
+    let width = v.key.width as usize;
+    let ind = indent(v.key.width);
+    let pad = || Span::raw(" ".repeat(ind));
+    let right_edge = width.saturating_sub(2);
+    match kind {
+        Kind::User { text, queued } => {
+            let mut style = t.strong();
+            if *queued {
+                style = t.dim();
+            }
+            let mut out = wrap::wrap_spans(&[Span::styled(text.clone(), style)], width.saturating_sub(2), None, ind);
+            if *queued {
+                out.push(Line::from(vec![
+                    pad(),
+                    Span::styled("queued, sent when this run ends", t.faint()),
+                ]));
+            }
+            out
+        }
+        Kind::Thinking { text, started, took } => {
+            let live = took.is_none();
+            let elapsed = took.unwrap_or_else(|| v.now.saturating_duration_since(*started));
+            let show = v.key.show;
+            let folded = !live && v.key.fold && !v.key.expand;
+            if folded || show == ThinkingShow::Hidden && !v.key.expand {
+                let label = if live { "thinking  " } else { "thought for " };
+                let st = if live && v.beat {
+                    t.dim()
+                } else if live {
+                    t.gold()
+                } else {
+                    t.dim()
+                };
+                return vec![row_lr(
+                    vec![pad(), Span::styled(label, st), Span::styled(secs(elapsed), t.dim())],
+                    if text.is_empty() {
+                        vec![]
+                    } else {
+                        vec![Span::styled("ctrl+o  read it", t.faint())]
+                    },
+                    right_edge,
+                )];
+            }
+            let head = if live {
+                let st = if v.beat { t.dim() } else { t.gold() };
+                Span::styled("thinking  ", st)
+            } else {
+                Span::styled("thought for ", t.dim())
+            };
+            let hint = if v.key.expand {
+                "ctrl+o  fold"
+            } else {
+                "ctrl+o  read it all"
+            };
+            let mut out = vec![row_lr(
+                vec![pad(), head, Span::styled(secs(elapsed), t.dim())],
+                vec![Span::styled(hint, t.faint())],
+                right_edge,
+            )];
+            if text.trim().is_empty() {
+                return out;
+            }
+            out.push(Line::default());
+            let mut body = wrap::wrap_spans(
+                &[Span::styled(text.trim().to_string(), t.thinking())],
+                width.saturating_sub(4),
+                None,
+                ind + 2,
+            );
+            let limit = match (show, v.key.expand) {
+                (_, true) | (ThinkingShow::Full, _) => usize::MAX,
+                (ThinkingShow::Short, _) => 2,
+                _ => 6,
+            };
+            if body.len() > limit {
+                let cut = body.len() - limit;
+                body.drain(..cut);
+            }
+            if live {
+                if let Some(last) = body.last_mut() {
+                    last.spans
+                        .push(Span::styled(if v.beat { " " } else { "_" }, t.gold_bright()));
+                }
+            }
+            out.extend(body);
+            out
+        }
+        Kind::Answer { text, .. } => md::render(text, width.saturating_sub(2), ind, t),
+        Kind::Plan(items) => {
+            let mut out = vec![Line::from(vec![pad(), Span::styled("plan", t.dim())])];
+            for it in items {
+                let (mark, text_style) = match it.state {
+                    PlanState::Done => (t.ok(), t.text()),
+                    PlanState::Working => (t.gold_bright(), t.strong()),
+                    PlanState::Waiting => (t.faint(), t.faint()),
+                };
+                let mut row = wrap::wrap_spans(
+                    &[Span::styled(it.text.clone(), text_style)],
+                    width.saturating_sub(2),
+                    Some(vec![pad(), Span::raw("  "), Span::styled("#", mark), Span::raw("  ")]),
+                    ind + 5,
+                );
+                out.append(&mut row);
+            }
+            out
+        }
+        Kind::Step {
+            kind, target, state, ..
+        } => {
+            let (verb, vs, detail, ds) = match state {
+                StepState::Running => (
+                    kind.verb(false),
+                    if v.beat { t.dim() } else { t.gold() },
+                    String::new(),
+                    t.dim(),
+                ),
+                StepState::Done(d) => (kind.verb(true), t.dim(), d.clone(), detail_style(t, d)),
+                StepState::Failed(d) => (kind.verb(true), t.bad(), d.clone(), t.bad()),
+            };
+            let target_style = if matches!(kind, StepKind::Change | StepKind::Create) {
+                t.strong()
+            } else {
+                t.text()
+            };
+            let col = ind + 11;
+            let avail = width.saturating_sub(col + 2 + w(&detail) + 3).max(10);
+            let tgt = wrap::truncate_left(target, avail);
+            let mut spans = vec![
+                pad(),
+                Span::styled(format!("{verb:<11}"), vs),
+                Span::styled(tgt.clone(), target_style),
+            ];
+            if !detail.is_empty() {
+                let used = col + w(&tgt);
+                let at = (ind + 60).min(right_edge).max(used + 2);
+                let gap = at.saturating_sub(used + w(&detail));
+                spans.push(Span::raw(" ".repeat(gap.max(2))));
+                spans.extend(detail_spans(t, &detail, ds));
+            }
+            vec![Line::from(spans)]
+        }
+        Kind::Diff { lines, .. } => {
+            let din = if width < 60 { ind } else { ind + 4 };
+            let block = width.saturating_sub(din + 2).clamp(20, 96);
+            let mut out = Vec::new();
+            for l in lines {
+                let (n, sign, text, style) = match l {
+                    DiffLine::Context(n, s) => (*n, ' ', s.as_str(), t.dim()),
+                    DiffLine::Added(n, s) => (*n, '+', s.as_str(), t.added()),
+                    DiffLine::Removed(n, s) => (*n, '-', s.as_str(), t.removed()),
+                    DiffLine::Gap(k) => {
+                        out.push(Line::from(vec![
+                            Span::raw(" ".repeat(din)),
+                            Span::styled(format!("   ...  {k} lines"), t.faint()),
+                        ]));
+                        continue;
+                    }
+                };
+                let head = if width < 60 {
+                    format!("{n:>4} {sign} ")
+                } else {
+                    format!(" {n:>4}  {sign}  ")
+                };
+                let rows = wrap::wrap_str(text, block.saturating_sub(w(&head)).max(8));
+                for (i, r) in rows.iter().enumerate() {
+                    let lead = if i == 0 { head.clone() } else { " ".repeat(w(&head)) };
+                    let body = format!("{lead}{r}");
+                    let fill = block.saturating_sub(w(&body));
+                    out.push(Line::from(vec![
+                        Span::raw(" ".repeat(din)),
+                        Span::styled(format!("{body}{}", " ".repeat(fill)), style),
+                    ]));
+                }
+            }
+            out
+        }
+        Kind::Permission {
+            action, target, answer, ..
+        } => match answer {
+            None => {
+                let mut first = vec![pad(), Span::styled(action.clone(), t.gold_bright())];
+                if width >= 100 {
+                    first.push(Span::raw("     "));
+                    first.extend(keys_line(t));
+                    vec![
+                        Line::from(first),
+                        Line::from(vec![pad(), Span::styled(target.clone(), t.faint())]),
+                    ]
+                } else {
+                    first.push(Span::raw("  "));
+                    first.push(Span::styled(target.clone(), t.faint()));
+                    let mut l2 = vec![pad()];
+                    if width < 70 {
+                        l2.extend(keys_short(t));
+                    } else {
+                        l2.extend(keys_line(t));
+                    }
+                    vec![Line::from(first), Line::default(), Line::from(l2)]
+                }
+            }
+            Some(a) => vec![Line::from(vec![
+                pad(),
+                Span::styled(a.clone(), t.dim()),
+                Span::raw("  "),
+                Span::styled(target.clone(), t.faint()),
+            ])],
+        },
+        Kind::Question {
+            question,
+            choices,
+            selected,
+            answer,
+            ..
+        } => match answer {
+            None => {
+                let mut out = wrap::wrap_spans(
+                    &[Span::styled(question.clone(), t.gold_bright())],
+                    width.saturating_sub(2),
+                    None,
+                    ind,
+                );
+                out.push(Line::default());
+                let n = choices.len() + 1;
+                for i in 0..n {
+                    let (label, hint) = if i < choices.len() {
+                        (choices[i].label.clone(), choices[i].hint.clone())
+                    } else {
+                        ("Type my own answer".to_string(), String::new())
+                    };
+                    let on = i == *selected;
+                    let mark = if on { "›" } else { " " };
+                    let mut spans = vec![
+                        pad(),
+                        Span::styled(
+                            format!("{mark} {}  ", i + 1),
+                            if on { t.gold_bright() } else { t.dim() },
+                        ),
+                        Span::styled(format!("{label:<26}"), if on { t.gold_bright() } else { t.text() }),
+                    ];
+                    if !hint.is_empty() && width >= 70 {
+                        spans.push(Span::styled(hint, t.dim()));
+                    }
+                    out.push(Line::from(spans));
+                }
+                out.push(Line::default());
+                out.push(Line::from(vec![
+                    pad(),
+                    Span::styled(format!("1-{n} pick    enter go    esc let it decide"), t.faint()),
+                ]));
+                out
+            }
+            Some(a) => vec![
+                Line::from(vec![pad(), Span::styled(question.clone(), t.dim())]),
+                Line::from(vec![
+                    pad(),
+                    Span::styled("› ", t.faint()),
+                    Span::styled(a.clone(), t.text()),
+                ]),
+            ],
+        },
+        Kind::Proven(text) => vec![Line::from(vec![
+            pad(),
+            Span::styled("[ proven ]", t.gold()),
+            Span::raw("   "),
+            Span::styled(text.clone(), t.dim()),
+        ])],
+        Kind::Shell { cmd, output, code } => {
+            let mut out = vec![Line::from(vec![
+                pad(),
+                Span::styled("! ", t.gold()),
+                Span::styled(cmd.clone(), t.text()),
+            ])];
+            let rows: Vec<&str> = output.trim_end().lines().collect();
+            let keep = 14;
+            let shown = rows.len().min(keep);
+            for r in &rows[..shown] {
+                for piece in wrap::wrap_str(r, width.saturating_sub(ind + 4).max(8)) {
+                    out.push(Line::from(vec![
+                        Span::raw(" ".repeat(ind + 2)),
+                        Span::styled(piece, t.dim()),
+                    ]));
+                }
+            }
+            if rows.len() > keep {
+                out.push(Line::from(vec![
+                    Span::raw(" ".repeat(ind + 2)),
+                    Span::styled(format!("... {} more lines", rows.len() - keep), t.faint()),
+                ]));
+            }
+            match code {
+                None => out.push(Line::from(vec![
+                    Span::raw(" ".repeat(ind + 2)),
+                    Span::styled("running", t.gold()),
+                ])),
+                Some(0) => {}
+                Some(c) => out.push(Line::from(vec![
+                    Span::raw(" ".repeat(ind + 2)),
+                    Span::styled(format!("ended with code {c}"), t.bad()),
+                ])),
+            }
+            out
+        }
+        Kind::Notice(text) => wrap::wrap_spans(
+            &[Span::styled(text.clone(), t.dim())],
+            width.saturating_sub(2),
+            None,
+            ind,
+        ),
+        Kind::Keys(rows) => {
+            let kw = rows.iter().map(|(k, _)| w(k)).max().unwrap_or(0) + 4;
+            rows.iter()
+                .map(|(k, d)| {
+                    if k.is_empty() {
+                        Line::from(vec![pad(), Span::styled(d.clone(), t.dim())])
+                    } else {
+                        Line::from(vec![
+                            pad(),
+                            Span::styled(format!("{k:<kw$}"), t.gold()),
+                            Span::styled(d.clone(), t.text()),
+                        ])
+                    }
+                })
+                .collect()
+        }
+        Kind::Done { took } => vec![Line::from(vec![
+            pad(),
+            Span::styled(format!("done in {}", secs(*took)), t.faint()),
+        ])],
+    }
+}
+
+fn keys_line(t: &Theme) -> Vec<Span<'static>> {
+    vec![
+        Span::styled("y", t.gold_bright()),
+        Span::styled("  yes", t.text()),
+        Span::raw("      "),
+        Span::styled("a", t.dim()),
+        Span::styled("  yes, always here", t.text()),
+        Span::raw("      "),
+        Span::styled("n", t.dim()),
+        Span::styled("  no, and say why", t.text()),
+    ]
+}
+
+fn keys_short(t: &Theme) -> Vec<Span<'static>> {
+    vec![
+        Span::styled("y", t.gold_bright()),
+        Span::styled(" yes    ", t.text()),
+        Span::styled("a", t.dim()),
+        Span::styled(" always    ", t.text()),
+        Span::styled("n", t.dim()),
+        Span::styled(" no", t.text()),
+    ]
+}
+
+fn detail_style(t: &Theme, d: &str) -> ratatui::style::Style {
+    if d.contains("passed") {
+        t.ok()
+    } else if d.contains("failed") {
+        t.bad()
+    } else {
+        t.dim()
+    }
+}
+
+/// A step's detail; "+3 -1" is drawn in green and red.
+fn detail_spans(t: &Theme, d: &str, style: ratatui::style::Style) -> Vec<Span<'static>> {
+    let parts: Vec<&str> = d.split(' ').collect();
+    if parts.len() == 2 && parts[0].starts_with('+') && parts[1].starts_with('-') {
+        return vec![
+            Span::styled(parts[0].to_string(), t.ok()),
+            Span::raw("  "),
+            Span::styled(parts[1].to_string(), t.bad()),
+        ];
+    }
+    vec![Span::styled(d.to_string(), style)]
+}
+
+/// The whole conversation.
+#[derive(Default)]
+pub struct Transcript {
+    pub cells: Vec<Cell>,
+}
+
+impl Transcript {
+    pub fn push(&mut self, kind: Kind) -> usize {
+        self.cells.push(Cell::new(kind));
+        self.cells.len() - 1
+    }
+
+    /// All lines, one blank line between cells.
+    pub fn lines(&self, v: &View) -> Vec<Line<'static>> {
+        self.lines_from(0, v)
+    }
+
+    /// Lines of the cells from `from` on.
+    pub fn lines_from(&self, from: usize, v: &View) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        for (i, c) in self.cells.iter().enumerate().skip(from) {
+            if i > from {
+                out.push(Line::default());
+            }
+            out.extend(c.lines(v));
+        }
+        out
+    }
+
+    /// The last cell of a kind that is still waiting or running, if any.
+    pub fn find_last<F: Fn(&Kind) -> bool>(&self, f: F) -> Option<usize> {
+        self.cells.iter().rposition(|c| f(&c.kind))
+    }
+}

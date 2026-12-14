@@ -1,0 +1,267 @@
+//! The `hashgentic` command: sets up the terminal, runs the loop that turns
+//! keys and agent events into frames, and puts the terminal back as it was on
+//! every way out, a crash included.
+
+use clap::Parser;
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, EventStream,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use crossterm::terminal::{
+    self, BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+};
+use crossterm::{execute, queue};
+use futures::StreamExt;
+use hashgentic::app::{App, Msg};
+use hashgentic::settings::Settings;
+use hashgentic::transcript::View;
+use hashgentic::ui;
+use ratatui::backend::CrosstermBackend;
+use ratatui::text::Line;
+use ratatui::widgets::{Paragraph, Widget};
+use ratatui::{Terminal, TerminalOptions, Viewport};
+use std::io::{stdout, Stdout, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::unbounded_channel;
+
+#[derive(Parser)]
+#[command(
+    name = "hashgentic",
+    version,
+    about = "A local-first coding agent for your terminal."
+)]
+struct Args {
+    /// A first message to send as soon as it starts.
+    prompt: Option<String>,
+    /// The project folder to work in (the current folder when left out).
+    #[arg(short = 'C', long = "cd")]
+    folder: Option<PathBuf>,
+    /// Keep the conversation in the terminal's own scroll history.
+    #[arg(long, conflicts_with = "full_screen")]
+    inline: bool,
+    /// Use the whole window, scrolling inside it.
+    #[arg(long)]
+    full_screen: bool,
+    /// Use the terminal's own colours only.
+    #[arg(long)]
+    no_color: bool,
+}
+
+/// Restores the terminal. Safe to call more than once.
+fn restore(full: bool) {
+    let mut out = stdout();
+    let _ = execute!(
+        out,
+        PopKeyboardEnhancementFlags,
+        DisableBracketedPaste,
+        DisableMouseCapture
+    );
+    if full {
+        let _ = execute!(out, LeaveAlternateScreen);
+    }
+    let _ = terminal::disable_raw_mode();
+    let _ = execute!(out, crossterm::cursor::Show);
+    let _ = out.flush();
+}
+
+#[tokio::main]
+async fn main() {
+    let args = Args::parse();
+    let cwd = match args.folder.clone().map(|p| p.canonicalize()) {
+        Some(Ok(p)) => p,
+        Some(Err(e)) => {
+            eprintln!("hashgentic: cannot open that folder: {e}");
+            std::process::exit(2);
+        }
+        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    };
+    let mut settings = Settings::load();
+    if args.no_color {
+        settings.set_index("look.colours", 1);
+    }
+    let full = if args.inline {
+        false
+    } else if args.full_screen {
+        true
+    } else {
+        settings.full_screen()
+    };
+
+    FULL_NOW.store(full, Ordering::Relaxed);
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore(FULL_NOW.load(Ordering::Relaxed));
+        hook(info);
+    }));
+
+    let code = match run(args, settings, cwd, full).await {
+        Ok(()) => 0,
+        Err(e) => {
+            restore(FULL_NOW.load(Ordering::Relaxed));
+            eprintln!("hashgentic: {e}");
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::io::Result<()> {
+    terminal::enable_raw_mode()?;
+    let mut out = stdout();
+    if full {
+        execute!(out, EnterAlternateScreen)?;
+    }
+    execute!(out, EnableBracketedPaste)?;
+    if settings.on("look.mouse") && full {
+        execute!(out, EnableMouseCapture)?;
+    }
+    if terminal::supports_keyboard_enhancement().unwrap_or(false) {
+        // Lets shift+enter be told apart from enter where the terminal can say so.
+        let _ = execute!(
+            out,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        );
+    }
+
+    let (tx, mut rx) = unbounded_channel::<Msg>();
+    let mut app = App::new(settings, cwd, tx);
+    let mut full = full;
+    let mut term = if full {
+        Terminal::new(CrosstermBackend::new(stdout()))?
+    } else {
+        let (_, h) = terminal::size()?;
+        match Terminal::with_options(
+            CrosstermBackend::new(stdout()),
+            TerminalOptions {
+                viewport: Viewport::Inline(h.clamp(8, 16)),
+            },
+        ) {
+            Ok(t) => t,
+            Err(_) => {
+                // This terminal cannot say where its cursor is, which terminal
+                // scroll needs. Full screen works everywhere.
+                full = true;
+                FULL_NOW.store(true, Ordering::Relaxed);
+                execute!(stdout(), EnterAlternateScreen)?;
+                if app.settings.on("look.mouse") {
+                    execute!(stdout(), EnableMouseCapture)?;
+                }
+                app.say("this terminal cannot keep the conversation in its history, so full screen is used");
+                Terminal::new(CrosstermBackend::new(stdout()))?
+            }
+        }
+    };
+    if !full {
+        let header = ui::header_lines(&app, term.size()?.width);
+        insert_lines(&mut term, header)?;
+    }
+    if let Some(p) = args.prompt {
+        app.submit_text(p);
+    }
+
+    let mut events = EventStream::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(33));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_frame = Instant::now() - Duration::from_secs(1);
+    let result = loop {
+        // Live parts (the timer, the beat) need a frame a few times a second;
+        // everything else is drawn only when something changed.
+        let due = app.dirty || (app.animating() && last_frame.elapsed() >= Duration::from_millis(100));
+        if due {
+            if !full {
+                flush_finished(&mut term, &mut app)?;
+            }
+            frame(&mut term, &mut app, full)?;
+            app.dirty = false;
+            last_frame = Instant::now();
+        }
+        if app.quit {
+            break Ok(());
+        }
+        tokio::select! {
+            ev = events.next() => match ev {
+                Some(Ok(Event::Key(k))) => app.on_key(k),
+                Some(Ok(Event::Paste(s))) => app.on_paste(&s),
+                Some(Ok(Event::Mouse(m))) => app.on_mouse(m),
+                Some(Ok(Event::Resize(_, _))) => {
+                    if !full {
+                        term.autoresize()?;
+                    }
+                    app.dirty = true;
+                }
+                Some(Ok(_)) => {}
+                Some(Err(e)) => break Err(e),
+                None => break Ok(()),
+            },
+            Some(m) = rx.recv() => {
+                app.on_msg(m);
+                // Take everything already waiting, so a fast stream costs one frame.
+                while let Ok(m) = rx.try_recv() {
+                    app.on_msg(m);
+                }
+            }
+            _ = tick.tick() => {}
+        }
+    };
+    restore(full);
+    if !full {
+        println!();
+    }
+    result
+}
+
+/// Whether the screen is in full screen now, for the crash handler.
+static FULL_NOW: AtomicBool = AtomicBool::new(true);
+
+/// One frame, sent to the terminal as a single update so it never flickers.
+fn frame(term: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App, full: bool) -> std::io::Result<()> {
+    queue!(term.backend_mut(), BeginSynchronizedUpdate)?;
+    if full {
+        term.draw(|f| ui::draw(f, app))?;
+    } else {
+        term.draw(|f| ui::draw_inline(f, app))?;
+    }
+    execute!(term.backend_mut(), EndSynchronizedUpdate)?;
+    Ok(())
+}
+
+/// Terminal scroll mode: cells that will not change again are printed into
+/// the terminal's own history, above the live area, once each.
+fn flush_finished(term: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) -> std::io::Result<()> {
+    let width = term.size()?.width;
+    let first_live = app
+        .transcript
+        .cells
+        .iter()
+        .position(|c| c.is_live())
+        .unwrap_or(app.transcript.cells.len());
+    if app.flushed >= first_live {
+        return Ok(());
+    }
+    let key = ui::view_key(app, width);
+    let view = View {
+        key,
+        theme: &app.theme,
+        now: Instant::now(),
+        beat: false,
+    };
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for c in &app.transcript.cells[app.flushed..first_live] {
+        lines.push(Line::default());
+        lines.extend(c.lines(&view));
+    }
+    app.flushed = first_live;
+    insert_lines(term, lines)
+}
+
+fn insert_lines(term: &mut Terminal<CrosstermBackend<Stdout>>, lines: Vec<Line<'static>>) -> std::io::Result<()> {
+    let n = lines.len() as u16;
+    if n == 0 {
+        return Ok(());
+    }
+    term.insert_before(n, |buf| {
+        Paragraph::new(lines).render(buf.area, buf);
+    })
+}

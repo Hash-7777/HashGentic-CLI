@@ -1,0 +1,225 @@
+//! Pictures of every screen at several widths. A change to how anything is
+//! drawn shows up here as a changed picture, to be looked at before it is
+//! accepted.
+
+use hashgentic::agent::{Choice, DiffLine, PlanItem, PlanState, StepKind};
+use hashgentic::app::{App, Overlay};
+use hashgentic::settings::{Screen, Settings};
+use hashgentic::transcript::{Kind, StepState};
+use hashgentic::ui;
+use ratatui::backend::TestBackend;
+use ratatui::Terminal;
+use std::path::PathBuf;
+use std::sync::Once;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::unbounded_channel;
+
+static HOME: Once = Once::new();
+
+fn app() -> App {
+    // Settings and past messages are read from a scratch folder, never the real one.
+    HOME.call_once(|| {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-home");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("HASHGENTIC_HOME", &dir);
+        std::env::set_var("COLORTERM", "truecolor");
+    });
+    let (tx, _rx) = unbounded_channel();
+    let mut a = App::new(Settings::default(), PathBuf::from("/work/shop"), tx);
+    a.used = 18_200;
+    a
+}
+
+fn shot(app: &mut App, w: u16, h: u16) -> String {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    t.draw(|f| ui::draw(f, app)).unwrap();
+    format!("{}", t.backend())
+}
+
+fn plan() -> Vec<PlanItem> {
+    vec![
+        PlanItem {
+            text: "Read the settings page and its tests".into(),
+            state: PlanState::Done,
+        },
+        PlanItem {
+            text: "Add the switch and save the choice".into(),
+            state: PlanState::Working,
+        },
+        PlanItem {
+            text: "Run the tests".into(),
+            state: PlanState::Waiting,
+        },
+    ]
+}
+
+fn working(a: &mut App) {
+    let tr = &mut a.transcript;
+    tr.push(Kind::User {
+        text: "add a dark mode switch to the settings page and make the tests pass".into(),
+        queued: false,
+    });
+    tr.push(Kind::Thinking {
+        text: "The theme is fixed to 'light' on line 41. The app already saves other choices in store, so I will reuse that.".into(),
+        started: Instant::now(),
+        took: Some(Duration::from_secs(6)),
+    });
+    tr.push(Kind::Plan(plan()));
+    tr.push(Kind::Step {
+        id: 1,
+        kind: StepKind::Read,
+        target: "src/settings.js".into(),
+        state: StepState::Done("142 lines".into()),
+    });
+    tr.push(Kind::Step {
+        id: 2,
+        kind: StepKind::Read,
+        target: "test/settings.test.js".into(),
+        state: StepState::Done("58 lines".into()),
+    });
+    tr.push(Kind::Diff {
+        path: "src/settings.js".into(),
+        added: 2,
+        removed: 1,
+        lines: vec![
+            DiffLine::Removed(41, "  const theme = 'light';".into()),
+            DiffLine::Added(41, "  const theme = store.get('theme') ?? 'light';".into()),
+            DiffLine::Added(42, "  row('Dark mode', toggle(theme === 'dark', save));".into()),
+        ],
+    });
+    tr.push(Kind::Permission {
+        id: 3,
+        action: "Change this file?".into(),
+        target: "src/settings.js".into(),
+        answer: None,
+    });
+}
+
+#[test]
+fn welcome() {
+    let mut a = app();
+    insta::assert_snapshot!(shot(&mut a, 100, 20));
+}
+
+#[test]
+fn working_wide() {
+    let mut a = app();
+    working(&mut a);
+    insta::assert_snapshot!(shot(&mut a, 110, 40));
+}
+
+#[test]
+fn working_medium() {
+    let mut a = app();
+    working(&mut a);
+    insta::assert_snapshot!(shot(&mut a, 72, 44));
+}
+
+#[test]
+fn working_narrow() {
+    let mut a = app();
+    working(&mut a);
+    insta::assert_snapshot!(shot(&mut a, 46, 50));
+}
+
+#[test]
+fn thinking_open() {
+    let mut a = app();
+    working(&mut a);
+    a.expand_thinking = true;
+    insta::assert_snapshot!(shot(&mut a, 100, 44));
+}
+
+#[test]
+fn finished_run() {
+    let mut a = app();
+    let tr = &mut a.transcript;
+    tr.push(Kind::User {
+        text: "how are settings kept?".into(),
+        queued: false,
+    });
+    tr.push(Kind::Step {
+        id: 1,
+        kind: StepKind::Search,
+        target: "store.set".into(),
+        state: StepState::Done("3 places".into()),
+    });
+    tr.push(Kind::Answer {
+        text: "Settings are kept by **store**.\n\n- `store.get(key)` reads a value.\n- `store.set(key, value)` writes it.\n\n```js\nconst theme = store.get('theme');\n```\n\nWant me to show where the file lives?".into(),
+        done: true,
+    });
+    tr.push(Kind::Proven("npm test passed after the change".into()));
+    tr.push(Kind::Done {
+        took: Duration::from_secs(7),
+    });
+    insta::assert_snapshot!(shot(&mut a, 90, 34));
+}
+
+#[test]
+fn question() {
+    let mut a = app();
+    a.transcript.push(Kind::Question {
+        id: 7,
+        question: "Where should the dark mode choice be kept?".into(),
+        choices: vec![
+            Choice {
+                label: "On this computer only".into(),
+                hint: "simple, nothing to sign in to".into(),
+            },
+            Choice {
+                label: "In the person's account".into(),
+                hint: "the same choice on every device".into(),
+            },
+        ],
+        selected: 0,
+        answer: None,
+    });
+    insta::assert_snapshot!(shot(&mut a, 90, 22));
+}
+
+#[test]
+fn settings_wide() {
+    let mut a = app();
+    a.overlay = Overlay::Settings(Screen::open_at("Thinking"));
+    insta::assert_snapshot!(shot(&mut a, 110, 30));
+}
+
+#[test]
+fn settings_narrow() {
+    let mut a = app();
+    a.overlay = Overlay::Settings(Screen::open_at("Look"));
+    insta::assert_snapshot!(shot(&mut a, 64, 34));
+}
+
+#[test]
+fn command_list() {
+    let mut a = app();
+    a.composer.set("/s");
+    insta::assert_snapshot!(shot(&mut a, 90, 24));
+}
+
+#[test]
+fn prediction_shows_faint_after_the_caret() {
+    let mut a = app();
+    a.past = vec!["add a dark mode switch to the settings page".into()];
+    a.composer.set("add a dark");
+    a.composer.ghost = hashgentic::predict::complete(&a.past, "add a dark");
+    let s = shot(&mut a, 90, 16);
+    assert!(s.contains("add a dark mode switch to the"), "{s}");
+}
+
+#[test]
+fn never_wider_than_the_window() {
+    for w in [30u16, 40, 52, 64, 80, 100, 140] {
+        let mut a = app();
+        working(&mut a);
+        let s = shot(&mut a, w, 40);
+        for line in s.lines() {
+            let inner = line.trim_start_matches('"').trim_end_matches('"');
+            assert!(
+                unicode_width::UnicodeWidthStr::width(inner) <= w as usize,
+                "width {w}: {line}"
+            );
+        }
+    }
+}

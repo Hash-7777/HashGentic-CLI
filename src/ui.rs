@@ -1,0 +1,560 @@
+//! Drawing. Reads the state in `App` and puts it on the screen; changes
+//! nothing but the scroll position it has to keep in range.
+
+use crate::app::{short_count, App, Overlay};
+use crate::settings::{self, Settings, SECTIONS};
+use crate::theme::Theme;
+use crate::transcript::{indent, View, ViewKey};
+use crate::wrap::{self, width as w};
+use ratatui::layout::{Position, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
+use ratatui::Frame;
+use std::time::Instant;
+
+/// The view settings for drawing the conversation at `width`.
+pub fn view_key(app: &App, width: u16) -> ViewKey {
+    ViewKey {
+        width,
+        show: app.settings.thinking_show(),
+        fold: app.settings.on("thinking.fold"),
+        expand: app.expand_thinking,
+    }
+}
+
+pub fn beat(app: &App) -> bool {
+    app.motion() && app.is_running() && (Instant::now().duration_since(app.started).as_millis() / 700) % 2 == 1
+}
+
+fn rule(t: &Theme, width: u16) -> Line<'static> {
+    Line::from(vec![
+        Span::raw("  "),
+        Span::styled("─".repeat((width as usize).saturating_sub(4)), t.faint()),
+    ])
+}
+
+/// A row with `left` at the start and `right` ending two cells from the edge,
+/// dropping `right` when the two would touch.
+fn lr(mut left: Vec<Span<'static>>, right: Vec<Span<'static>>, width: u16) -> Line<'static> {
+    let lw: usize = left.iter().map(|s| w(&s.content)).sum();
+    let rw: usize = right.iter().map(|s| w(&s.content)).sum();
+    let width = width as usize;
+    if lw + rw + 4 <= width {
+        left.push(Span::raw(" ".repeat(width - lw - rw - 2)));
+        left.extend(right);
+    }
+    Line::from(left)
+}
+
+fn meter(t: &Theme, used: u64, window: u64, cells: usize) -> Vec<Span<'static>> {
+    let frac = (used as f64 / window.max(1) as f64).clamp(0.0, 1.0);
+    let k = (frac * cells as f64).round() as usize;
+    let style = if frac >= 0.8 { t.bad() } else { t.gold() };
+    vec![
+        Span::styled("━".repeat(k), style),
+        Span::styled("─".repeat(cells - k), t.faint()),
+        Span::raw("  "),
+        Span::styled(format!("{:>3}%", (frac * 100.0).round() as u64), t.dim()),
+    ]
+}
+
+/// The two header rows and the rule under them.
+pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let left = vec![
+        Span::raw("  "),
+        Span::styled("#", t.gold_bright()),
+        Span::raw("  "),
+        Span::styled("HashGentic", t.strong()),
+    ];
+    let mut right: Vec<Span<'static>> = Vec::new();
+    let wide = width >= 96;
+    let mid = width >= 64;
+    if mid {
+        right.push(Span::styled(app.model.clone(), t.dim()));
+    }
+    if wide {
+        right.push(Span::styled("   on this computer", t.faint()));
+    }
+    if app.settings.on("context.bar") {
+        if mid {
+            right.push(Span::raw("      "));
+            right.push(Span::styled("context  ", t.dim()));
+        } else {
+            right.push(Span::raw("  "));
+        }
+        right.extend(meter(t, app.used, app.window(), if wide { 16 } else { 8 }));
+    }
+    let folder = app.cwd.display().to_string();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let folder = if !home.is_empty() && folder.starts_with(&home) {
+        format!("~{}", &folder[home.len()..])
+    } else {
+        folder
+    };
+    let perm = app.settings.permission();
+    let perm_style = if perm == settings::Permission::AskBeforeChanges {
+        t.dim()
+    } else {
+        t.gold()
+    };
+    let perm_text = perm.label().to_string();
+    let room = (width as usize).saturating_sub(w(&perm_text) + 12);
+    vec![
+        lr(left, right, width),
+        lr(
+            vec![
+                Span::raw("     "),
+                Span::styled(wrap::truncate_left(&folder, room.max(8)), t.dim()),
+            ],
+            vec![Span::styled(perm_text, perm_style)],
+            width,
+        ),
+        rule(t, width),
+    ]
+}
+
+/// Full screen: the header, the conversation, the message box.
+pub fn draw(f: &mut Frame, app: &mut App) {
+    let area = f.area();
+    if area.width < 20 || area.height < 8 {
+        f.render_widget(Paragraph::new("HashGentic needs a larger window."), area);
+        return;
+    }
+    let header = header_lines(app, area.width);
+    let header_h = header.len() as u16 + 1;
+    f.render_widget(
+        Paragraph::new(header),
+        Rect {
+            height: header_h,
+            ..area
+        },
+    );
+    draw_body(f, app, area, header_h, 0);
+}
+
+/// Terminal scroll: what is still changing, and the message box. Finished
+/// parts are already in the terminal's own history above this area.
+pub fn draw_inline(f: &mut Frame, app: &mut App) {
+    let area = f.area();
+    if area.width < 20 || area.height < 6 {
+        return;
+    }
+    let from = app.flushed;
+    draw_body(f, app, area, 0, from);
+}
+
+fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usize) {
+    let t = app.theme;
+
+    if let Overlay::Settings(_) = app.overlay {
+        let body = Rect {
+            y: area.y + header_h,
+            height: area.height - header_h,
+            ..area
+        };
+        draw_settings(f, app, body);
+        return;
+    }
+
+    // Bottom: rule, message box, keys line.
+    let text_w = (area.width as usize).saturating_sub(9).max(8);
+    let (rows, caret) = app.composer.layout(text_w);
+    let box_h = rows.len().clamp(1, 8) as u16;
+    let bottom_h = box_h + 4;
+    let mid = Rect {
+        y: area.y + header_h,
+        height: area.height.saturating_sub(header_h + bottom_h),
+        ..area
+    };
+    let bottom = Rect {
+        y: mid.y + mid.height,
+        height: bottom_h,
+        ..area
+    };
+
+    draw_conversation(f, app, mid, from);
+    let caret_pos = draw_bottom(f, app, bottom, &rows, caret, box_h);
+    let popup = if matches!(app.overlay, Overlay::None) {
+        app.popup()
+    } else {
+        None
+    };
+
+    match &app.overlay {
+        Overlay::Rewind { selected } => {
+            let msgs = app.user_messages();
+            let items: Vec<(String, String)> = msgs
+                .iter()
+                .map(|(_, s)| (s.lines().next().unwrap_or("").to_string(), String::new()))
+                .collect();
+            draw_list(
+                f,
+                &t,
+                mid,
+                "go back to",
+                &items,
+                *selected,
+                "enter go back here    esc stay",
+            );
+        }
+        Overlay::History { query, selected } => {
+            let found = app.history_matches(query);
+            let items: Vec<(String, String)> = found.iter().map(|s| (s.clone(), String::new())).collect();
+            let title = format!("search past messages: {query}");
+            draw_list(
+                f,
+                &t,
+                mid,
+                &title,
+                &items,
+                (*selected).min(items.len().saturating_sub(1)),
+                "type to search    enter use it    esc close",
+            );
+        }
+        _ => {
+            if let Some((mark, items)) = popup {
+                let title = if mark == '/' { "commands" } else { "files" };
+                let sel = app.popup_selected.min(items.len() - 1);
+                draw_list(f, &t, mid, title, &items, sel, "tab or enter take    esc close");
+            }
+            if let Some(p) = caret_pos {
+                f.set_cursor_position(p);
+            }
+        }
+    }
+}
+
+fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect, from: usize) {
+    let view = View {
+        key: view_key(app, area.width),
+        theme: &app.theme,
+        now: Instant::now(),
+        beat: beat(app),
+    };
+    let mut lines = app.transcript.lines_from(from, &view);
+    if lines.is_empty() && app.transcript.cells.is_empty() {
+        lines = welcome(app, area.width);
+    }
+    let total = lines.len();
+    let h = area.height as usize;
+    // Keep the view still while new lines arrive below a scrolled-up view.
+    if app.scroll > 0 && total > app.last_total {
+        app.scroll += total - app.last_total;
+        app.new_below = true;
+    }
+    app.last_total = total;
+    let max_scroll = total.saturating_sub(h);
+    if app.scroll > max_scroll {
+        app.scroll = max_scroll;
+    }
+    let end = total - app.scroll;
+    let start = end.saturating_sub(h);
+    let visible: Vec<Line> = lines[start..end].to_vec();
+    // Bottom-anchored: a short conversation sits right above the message box.
+    let pad = h.saturating_sub(visible.len()) as u16;
+    let at = Rect {
+        y: area.y + pad,
+        height: area.height - pad,
+        ..area
+    };
+    f.render_widget(Paragraph::new(visible), at);
+}
+
+fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let ind = " ".repeat(indent(width));
+    let mut out = vec![
+        Line::from(vec![
+            Span::raw(ind.clone()),
+            Span::styled("Tell me what to build or fix in this folder.", t.text()),
+        ]),
+        Line::default(),
+        Line::from(vec![
+            Span::raw(ind.clone()),
+            Span::styled("@", t.gold()),
+            Span::styled(" adds a file    ", t.dim()),
+            Span::styled("/", t.gold()),
+            Span::styled(" commands    ", t.dim()),
+            Span::styled("!", t.gold()),
+            Span::styled(" runs your own command    ", t.dim()),
+            Span::styled("?", t.gold()),
+            Span::styled(" keys", t.dim()),
+        ]),
+    ];
+    if app.model == crate::demo::NAME {
+        out.push(Line::default());
+        out.push(Line::from(vec![
+            Span::raw(ind),
+            Span::styled(
+                "This build runs a pretend model: it shows how a run looks and changes no files.",
+                t.faint(),
+            ),
+        ]));
+    }
+    out
+}
+
+fn draw_bottom(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    rows: &[String],
+    caret: (usize, usize),
+    box_h: u16,
+) -> Option<Position> {
+    let t = &app.theme;
+    let mut lines = vec![rule(t, area.width), Line::default()];
+    // Show the rows around the caret when the message is taller than the box.
+    let first = caret
+        .0
+        .saturating_sub(box_h as usize - 1)
+        .min(rows.len().saturating_sub(box_h as usize));
+    let shown = &rows[first..(first + box_h as usize).min(rows.len())];
+    let prompt_style = if app.is_running() { t.dim() } else { t.gold() };
+    let empty = app.composer.is_empty();
+    for (i, r) in shown.iter().enumerate() {
+        let lead = if i == 0 && first == 0 {
+            Span::styled("  ›  ", prompt_style)
+        } else {
+            Span::raw("     ")
+        };
+        let mut spans = vec![lead];
+        if empty {
+            if app.composer.ghost.is_empty() {
+                spans.push(Span::styled(app.placeholder(), t.faint()));
+            } else {
+                spans.push(Span::styled(app.composer.ghost.clone(), t.faint()));
+                spans.push(Span::styled("   enter sends it", t.faint()));
+            }
+        } else {
+            spans.push(Span::styled(r.clone(), t.text()));
+            if first + i == caret.0 && !app.composer.ghost.is_empty() && app.composer.caret == app.composer.text.len() {
+                spans.push(Span::styled(app.composer.ghost.clone(), t.faint()));
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    lines.push(Line::default());
+    lines.push(keys_line(app, area.width));
+    f.render_widget(Paragraph::new(lines), area);
+    let cy = area.y + 2 + (caret.0 - first) as u16;
+    let cx = area.x + 5 + caret.1 as u16;
+    if cx < area.x + area.width {
+        Some(Position { x: cx, y: cy })
+    } else {
+        None
+    }
+}
+
+fn keys_line(app: &App, width: u16) -> Line<'static> {
+    let t = &app.theme;
+    if !app.settings.on("look.hints") {
+        return Line::default();
+    }
+    let left = if app.waiting_permission().is_some() {
+        "y  yes      a  always here      n  no".to_string()
+    } else if app.waiting_question().is_some() {
+        "1-9  pick      enter  go      esc  let it decide".to_string()
+    } else if app.is_running() {
+        "esc  stop      enter  queue a message      ctrl+o  thinking".to_string()
+    } else if width < 70 {
+        "?  keys    /  commands".to_string()
+    } else {
+        "shift+tab  ask less      /  commands      @  files      ?  keys".to_string()
+    };
+    let right = if let Some(n) = app.current_note() {
+        Span::styled(n.to_string(), t.gold())
+    } else if app.new_below && app.scroll > 0 {
+        Span::styled(format!("{} lines below   esc to jump", app.scroll), t.gold())
+    } else if app.queued() > 0 {
+        Span::styled(format!("{} queued", app.queued()), t.dim())
+    } else if let Some(p) = &app.last_passed {
+        Span::styled(format!("{p} last run"), t.faint())
+    } else {
+        Span::styled(format!("{} tokens", short_count(app.used)), t.faint())
+    };
+    lr(
+        vec![Span::raw("     "), Span::styled(left, t.faint())],
+        vec![right],
+        width,
+    )
+}
+
+/// A list drawn over the bottom of `area`, just above the message box.
+fn draw_list(
+    f: &mut Frame,
+    t: &Theme,
+    area: Rect,
+    title: &str,
+    items: &[(String, String)],
+    selected: usize,
+    hint: &str,
+) {
+    let shown = items.len().min(10);
+    let h = (shown as u16 + 4).min(area.height);
+    let r = Rect {
+        y: area.y + area.height - h,
+        height: h,
+        ..area
+    };
+    let first = selected.saturating_sub(shown.saturating_sub(1));
+    let mut lines = vec![
+        Line::from(vec![Span::raw("     "), Span::styled(title.to_string(), t.dim())]),
+        Line::default(),
+    ];
+    let name_w = items.iter().map(|(a, _)| w(a)).max().unwrap_or(0).min(48) + 4;
+    for (i, (a, b)) in items.iter().enumerate().skip(first).take(shown) {
+        let on = i == selected;
+        let mark = if on { "›  " } else { "   " };
+        let name = wrap::truncate(a, (area.width as usize).saturating_sub(20).max(10));
+        let mut spans = vec![
+            Span::raw("   "),
+            Span::styled(mark, t.gold_bright()),
+            Span::styled(format!("{name:<name_w$}"), if on { t.gold_bright() } else { t.text() }),
+        ];
+        if !b.is_empty() && area.width > 60 {
+            spans.push(Span::styled(b.clone(), t.dim()));
+        }
+        let line = Line::from(spans);
+        lines.push(if on { line.style(t.selected_row()) } else { line });
+    }
+    if items.is_empty() {
+        lines.push(Line::from(vec![
+            Span::raw("     "),
+            Span::styled("nothing found", t.faint()),
+        ]));
+    }
+    lines.push(Line::from(vec![
+        Span::raw("     "),
+        Span::styled(hint.to_string(), t.faint()),
+    ]));
+    f.render_widget(Clear, r);
+    f.render_widget(Paragraph::new(lines).style(ratatui::style::Style::default()), r);
+}
+
+/// The settings screen: sections on the left, one setting per line on the right.
+fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
+    let Overlay::Settings(scr) = &app.overlay else { return };
+    let t = &app.theme;
+    let narrow = area.width < 84;
+    let left_w = if narrow { 0 } else { 24 };
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let rows = scr.rows();
+    let mut right: Vec<Line<'static>> = Vec::new();
+    let title = if narrow {
+        format!("‹ {} ›", SECTIONS[scr.section])
+    } else {
+        SECTIONS[scr.section].to_string()
+    };
+    right.push(Line::from(Span::styled(title, t.strong())));
+    right.push(Line::default());
+    let label_w = 24;
+    let avail = (area.width as usize).saturating_sub(left_w + 5 + label_w + 4);
+    for (i, r) in rows.iter().enumerate() {
+        let on = scr.in_rows && i == scr.row;
+        let mark = if on {
+            Span::styled("› ", t.gold_bright())
+        } else {
+            Span::raw("  ")
+        };
+        let label = Span::styled(format!("{:<label_w$}", r.label), if on { t.strong() } else { t.text() });
+        let mut spans = vec![mark, label];
+        spans.extend(choices(t, &app.settings, r, avail));
+        right.push(Line::from(spans));
+        if on {
+            for h in wrap::wrap_str(r.help, avail.max(20)) {
+                right.push(Line::from(vec![
+                    Span::raw(" ".repeat(2 + label_w)),
+                    Span::styled(h, t.faint()),
+                ]));
+            }
+        }
+        right.push(Line::default());
+    }
+    let mut left: Vec<Line<'static>> = vec![Line::from(Span::styled("SETTINGS", t.dim())), Line::default()];
+    for (i, s) in SECTIONS.iter().enumerate() {
+        let cur = i == scr.section;
+        let style = if cur && !scr.in_rows {
+            t.gold_bright()
+        } else if cur {
+            t.gold()
+        } else {
+            t.dim()
+        };
+        left.push(Line::from(vec![
+            Span::styled(if cur { "›  " } else { "   " }, t.gold_bright()),
+            Span::styled(s.to_string(), style),
+        ]));
+        left.push(Line::default());
+    }
+    let body_h = (area.height as usize).saturating_sub(4);
+    let n = left.len().max(right.len()).min(body_h);
+    for i in 0..n {
+        let mut spans = vec![Span::raw("     ")];
+        if !narrow {
+            let l = left.get(i).cloned().unwrap_or_default();
+            let lw = l.width();
+            spans.extend(l.spans);
+            spans.push(Span::raw(" ".repeat(left_w.saturating_sub(lw))));
+            spans.push(Span::styled("│", t.faint()));
+            spans.push(Span::raw("   "));
+        }
+        if let Some(r) = right.get(i) {
+            spans.extend(r.spans.clone());
+        }
+        lines.push(Line::from(spans));
+    }
+    let used = lines.len() as u16;
+    let footer = vec![
+        rule(t, area.width),
+        Line::default(),
+        lr(
+            vec![
+                Span::raw("     "),
+                Span::styled("↑↓ move    ←→ change    tab sections    esc back", t.faint()),
+            ],
+            vec![Span::styled(settings::file_shown(), t.faint())],
+            area.width,
+        ),
+    ];
+    f.render_widget(
+        Paragraph::new(lines),
+        Rect {
+            height: used.min(area.height),
+            ..area
+        },
+    );
+    let fy = area.y + area.height.saturating_sub(3);
+    f.render_widget(
+        Paragraph::new(footer),
+        Rect {
+            y: fy,
+            height: 3,
+            ..area
+        },
+    );
+}
+
+fn choices(t: &Theme, s: &Settings, r: &settings::Row, avail: usize) -> Vec<Span<'static>> {
+    let cur = s.index(r.key);
+    let all_w: usize = r.choices.iter().map(|c| w(c) + 4).sum::<usize>() + 3 * r.choices.len().saturating_sub(1);
+    if all_w > avail {
+        // Too narrow for every choice: show the chosen one with arrows.
+        return vec![
+            Span::styled("‹ ", t.faint()),
+            Span::styled(format!("[ {} ]", r.choices[cur]), t.gold_bright()),
+            Span::styled(" ›", t.faint()),
+        ];
+    }
+    let mut out = Vec::new();
+    for (i, c) in r.choices.iter().enumerate() {
+        if i == cur {
+            out.push(Span::styled(format!("[ {c} ]"), t.gold_bright()));
+        } else {
+            out.push(Span::styled(format!("  {c}  "), t.dim()));
+        }
+        out.push(Span::raw("   "));
+    }
+    out
+}

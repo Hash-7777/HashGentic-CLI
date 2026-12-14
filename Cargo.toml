@@ -1,0 +1,35 @@
+[package]
+name = "hashgentic"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "A local-first coding agent for your terminal: it plans, edits your files under your permission, and proves the change with your own tests."
+license = "MIT"
+readme = "README.md"
+keywords = ["agent", "terminal", "coding-agent", "tui", "local-first"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "hashgentic"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.29"
+crossterm = { version = "0.28", features = ["event-stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+clap = { version = "4", features = ["derive"] }
+unicode-width = "0.2"
+unicode-segmentation = "1"
+pulldown-cmark = { version = "0.12", default-features = false }
+
+[dev-dependencies]
+insta = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

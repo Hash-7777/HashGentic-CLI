@@ -1,0 +1,343 @@
+//! Every setting a person can tune, the screen that tunes them, and the file
+//! that keeps them: `~/.hashgentic/settings.toml` (or `$HASHGENTIC_HOME`).
+//!
+//! Each setting is a row with a fixed list of choices. The file stores the
+//! chosen word, so it stays readable and editable by hand; a word the app does
+//! not know falls back to the default and is named in a notice.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub struct Row {
+    pub section: &'static str,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub choices: &'static [&'static str],
+    pub default: usize,
+    pub help: &'static str,
+}
+
+pub const SECTIONS: &[&str] = &["Model", "Thinking", "How it works", "Permissions", "Context", "Look"];
+
+/// The rows, in the order they are shown.
+pub const ROWS: &[Row] = &[
+    Row { section: "Model", key: "model.name", label: "Model", choices: &["pretend model"], default: 0,
+          help: "The pretend model plays a scripted run so every screen can be tried. Real models are the next step." },
+    Row { section: "Model", key: "model.backup", label: "Backup model", choices: &["none"], default: 0,
+          help: "Used when the main model cannot be reached. Comes with real models." },
+    Row { section: "Model", key: "model.window", label: "Context size", choices: &["32k", "64k", "128k", "256k"], default: 2,
+          help: "How much of the conversation the model can hold at once." },
+    Row { section: "Model", key: "model.care", label: "Speed or care", choices: &["fast", "balanced", "careful"], default: 1,
+          help: "Careful reads more before it changes anything." },
+
+    Row { section: "Thinking", key: "thinking.effort", label: "Thinking effort", choices: &["off", "low", "medium", "high", "max"], default: 3,
+          help: "Higher thinks longer before it acts: slower, more careful." },
+    Row { section: "Thinking", key: "thinking.show", label: "Show thinking", choices: &["hidden", "short", "live", "full"], default: 2,
+          help: "How much of the thinking you see while it works. ctrl+o always opens all of it." },
+    Row { section: "Thinking", key: "thinking.fold", label: "Fold when done", choices: &["on", "off"], default: 0,
+          help: "Folds finished thinking to one line, so the conversation stays short." },
+    Row { section: "Thinking", key: "thinking.plan", label: "Plan first", choices: &["never", "big asks", "always"], default: 1,
+          help: "Writes a plan before a request with several parts." },
+    Row { section: "Thinking", key: "thinking.questions", label: "Ask me questions", choices: &["rarely", "when unsure", "often"], default: 1,
+          help: "Asks with ready answers when a choice is yours to make." },
+
+    Row { section: "How it works", key: "harness.fit", label: "Fit to the model", choices: &["auto", "light", "focused", "full"], default: 0,
+          help: "Auto: light under 5B, focused to 15B, full above." },
+    Row { section: "How it works", key: "harness.prove", label: "Prove with tests", choices: &["on", "off"], default: 0,
+          help: "Runs your tests after a change before a run may end." },
+    Row { section: "How it works", key: "harness.review", label: "Second look", choices: &["off", "big changes", "always"], default: 1,
+          help: "A fresh read of larger changes before they are reported done." },
+    Row { section: "How it works", key: "harness.helpers", label: "Helpers", choices: &["off", "on"], default: 0,
+          help: "Lets a strong model start helpers for parts of a big task." },
+    Row { section: "How it works", key: "harness.notes", label: "Project notes", choices: &["read AGENTS.md", "ignore"], default: 0,
+          help: "Reads the project's notes for agents when a conversation starts." },
+
+    Row { section: "Permissions", key: "permissions.level", label: "Permission level", choices: &["ask before changes", "accept edits", "plan only", "auto"], default: 0,
+          help: "shift+tab changes it while you work. Auto still asks before anything outside the project." },
+    Row { section: "Permissions", key: "permissions.sandbox", label: "Sandbox", choices: &["on", "off"], default: 0,
+          help: "Runs the agent's commands fenced into the project. Arrives with the real agent." },
+    Row { section: "Permissions", key: "permissions.network", label: "Network for commands", choices: &["off", "ask", "on"], default: 0,
+          help: "Whether commands the agent runs may reach the internet." },
+    Row { section: "Permissions", key: "permissions.audit", label: "Audit log", choices: &["on", "off"], default: 0,
+          help: "Writes every decision to ~/.hashgentic/audit.log on this computer." },
+
+    Row { section: "Context", key: "context.tidy", label: "Tidy up at", choices: &["60%", "70%", "80%", "90%"], default: 2,
+          help: "When the context is this full, older steps are summed up to make room." },
+    Row { section: "Context", key: "context.keep", label: "Keep after tidy", choices: &["plan and files", "recent steps"], default: 0,
+          help: "What is kept word for word when older steps are summed up." },
+    Row { section: "Context", key: "context.bar", label: "Context bar", choices: &["on", "off"], default: 0,
+          help: "Shows how full the context is in the top line." },
+
+    Row { section: "Look", key: "look.screen", label: "Screen", choices: &["full screen", "terminal scroll"], default: 0,
+          help: "Full screen scrolls inside the app. Terminal scroll leaves the conversation in your terminal's history. Takes effect on the next start." },
+    Row { section: "Look", key: "look.motion", label: "Motion", choices: &["on", "off"], default: 0,
+          help: "The gentle beat on what is working, and the live caret. Off keeps everything still." },
+    Row { section: "Look", key: "look.colours", label: "Colours", choices: &["gold", "terminal"], default: 0,
+          help: "Terminal uses your terminal's own colours only." },
+    Row { section: "Look", key: "look.predict", label: "Text prediction", choices: &["on", "off"], default: 0,
+          help: "Finishes what you type from your own past messages. tab or right arrow takes it." },
+    Row { section: "Look", key: "look.learn", label: "Learn from my messages", choices: &["on", "off"], default: 0,
+          help: "Keeps your past messages on this computer for prediction and history. Never a message that holds a key." },
+    Row { section: "Look", key: "look.hints", label: "Key hints", choices: &["on", "off"], default: 0,
+          help: "The line of keys under the message box." },
+    Row { section: "Look", key: "look.mouse", label: "Mouse wheel", choices: &["on", "off"], default: 0,
+          help: "Scrolls with the wheel. Off leaves the mouse to your terminal for selecting text." },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThinkingShow {
+    Hidden,
+    Short,
+    Live,
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    AskBeforeChanges,
+    AcceptEdits,
+    PlanOnly,
+    Auto,
+}
+
+impl Permission {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Permission::AskBeforeChanges => "asks before changes",
+            Permission::AcceptEdits => "accepts edits",
+            Permission::PlanOnly => "plan only",
+            Permission::Auto => "auto",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Settings {
+    /// Chosen index per row key.
+    values: BTreeMap<&'static str, usize>,
+    /// Words in the file that are not a known choice, kept to report once.
+    pub unknown: Vec<String>,
+}
+
+pub fn home() -> PathBuf {
+    if let Some(h) = std::env::var_os("HASHGENTIC_HOME") {
+        return PathBuf::from(h);
+    }
+    let base = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join(".hashgentic")
+}
+
+pub fn file() -> PathBuf {
+    home().join("settings.toml")
+}
+
+/// The settings file as it is shown: the same on every system and machine.
+pub fn file_shown() -> String {
+    if std::env::var_os("HASHGENTIC_HOME").is_some() {
+        "$HASHGENTIC_HOME/settings.toml".to_string()
+    } else {
+        "~/.hashgentic/settings.toml".to_string()
+    }
+}
+
+impl Settings {
+    pub fn row(key: &str) -> &'static Row {
+        ROWS.iter().find(|r| r.key == key).expect("known setting")
+    }
+
+    pub fn index(&self, key: &str) -> usize {
+        let r = Self::row(key);
+        self.values.get(r.key).copied().unwrap_or(r.default)
+    }
+
+    pub fn word(&self, key: &str) -> &'static str {
+        let r = Self::row(key);
+        r.choices[self.index(key).min(r.choices.len() - 1)]
+    }
+
+    pub fn set_index(&mut self, key: &str, i: usize) {
+        let r = Self::row(key);
+        self.values.insert(r.key, i.min(r.choices.len() - 1));
+    }
+
+    /// Moves a setting one choice left or right, stopping at the ends.
+    pub fn step(&mut self, key: &str, dir: i32) {
+        let r = Self::row(key);
+        let i = self.index(key) as i32 + dir;
+        self.set_index(key, i.clamp(0, r.choices.len() as i32 - 1) as usize);
+    }
+
+    pub fn on(&self, key: &str) -> bool {
+        self.word(key) == "on"
+    }
+
+    pub fn thinking_show(&self) -> ThinkingShow {
+        match self.word("thinking.show") {
+            "hidden" => ThinkingShow::Hidden,
+            "short" => ThinkingShow::Short,
+            "full" => ThinkingShow::Full,
+            _ => ThinkingShow::Live,
+        }
+    }
+
+    pub fn permission(&self) -> Permission {
+        match self.index("permissions.level") {
+            1 => Permission::AcceptEdits,
+            2 => Permission::PlanOnly,
+            3 => Permission::Auto,
+            _ => Permission::AskBeforeChanges,
+        }
+    }
+
+    pub fn set_permission(&mut self, p: Permission) {
+        let i = match p {
+            Permission::AskBeforeChanges => 0,
+            Permission::AcceptEdits => 1,
+            Permission::PlanOnly => 2,
+            Permission::Auto => 3,
+        };
+        self.set_index("permissions.level", i);
+    }
+
+    pub fn full_screen(&self) -> bool {
+        self.index("look.screen") == 0
+    }
+
+    pub fn window(&self) -> u64 {
+        match self.word("model.window") {
+            "32k" => 32_000,
+            "64k" => 64_000,
+            "256k" => 256_000,
+            _ => 128_000,
+        }
+    }
+
+    /// Reads settings from TOML text. Unknown words fall back to the default.
+    pub fn from_toml(text: &str) -> Settings {
+        let mut s = Settings::default();
+        let Ok(table) = text.parse::<toml::Table>() else {
+            s.unknown
+                .push("the settings file could not be read, so defaults are used".into());
+            return s;
+        };
+        for r in ROWS {
+            let (sec, name) = r.key.split_once('.').expect("key has a section");
+            let Some(v) = table.get(sec).and_then(|t| t.get(name)).and_then(|v| v.as_str()) else {
+                continue;
+            };
+            match r.choices.iter().position(|c| *c == v) {
+                Some(i) => {
+                    s.values.insert(r.key, i);
+                }
+                None => s.unknown.push(format!(
+                    "{} = \"{v}\" is not a choice, so \"{}\" is used",
+                    r.key, r.choices[r.default]
+                )),
+            }
+        }
+        s
+    }
+
+    pub fn to_toml(&self) -> String {
+        let mut out = String::from("# HashGentic settings. Change them here or with /settings.\n");
+        let mut last = "";
+        for r in ROWS {
+            let (sec, name) = r.key.split_once('.').expect("key has a section");
+            if sec != last {
+                out.push_str(&format!("\n[{sec}]\n"));
+                last = sec;
+            }
+            out.push_str(&format!("{name} = \"{}\"\n", self.word(r.key)));
+        }
+        out
+    }
+
+    pub fn load() -> Settings {
+        match std::fs::read_to_string(file()) {
+            Ok(t) => Settings::from_toml(&t),
+            Err(_) => Settings::default(),
+        }
+    }
+
+    /// Writes the file whole, through a temporary file, readable by its owner only.
+    pub fn save(&self) -> std::io::Result<()> {
+        let dir = home();
+        std::fs::create_dir_all(&dir)?;
+        let tmp = dir.join("settings.toml.tmp");
+        std::fs::write(&tmp, self.to_toml())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(tmp, file())
+    }
+}
+
+/// Where the settings screen is: which section, which row, and whether the
+/// cursor is in the section list or the rows.
+#[derive(Clone, Debug, Default)]
+pub struct Screen {
+    pub section: usize,
+    pub row: usize,
+    pub in_rows: bool,
+}
+
+impl Screen {
+    pub fn open_at(section: &str) -> Screen {
+        Screen {
+            section: SECTIONS.iter().position(|s| *s == section).unwrap_or(0),
+            row: 0,
+            in_rows: true,
+        }
+    }
+
+    pub fn rows(&self) -> Vec<&'static Row> {
+        ROWS.iter().filter(|r| r.section == SECTIONS[self.section]).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_and_reads_back_every_setting() {
+        let mut s = Settings::default();
+        s.set_index("thinking.effort", 4);
+        s.set_index("look.screen", 1);
+        let back = Settings::from_toml(&s.to_toml());
+        assert_eq!(back.word("thinking.effort"), "max");
+        assert!(!back.full_screen());
+        assert!(back.unknown.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_word_falls_back_and_is_named() {
+        let s = Settings::from_toml("[thinking]\neffort = \"extreme\"\n");
+        assert_eq!(s.word("thinking.effort"), "high");
+        assert_eq!(s.unknown.len(), 1);
+    }
+
+    #[test]
+    fn stepping_stops_at_the_ends() {
+        let mut s = Settings::default();
+        s.step("thinking.fold", -1);
+        assert_eq!(s.word("thinking.fold"), "on");
+        s.step("thinking.fold", 5);
+        assert_eq!(s.word("thinking.fold"), "off");
+    }
+
+    #[test]
+    fn every_section_has_rows_and_every_default_is_a_choice() {
+        for sec in SECTIONS {
+            assert!(ROWS.iter().any(|r| r.section == *sec), "{sec} has no rows");
+        }
+        for r in ROWS {
+            assert!(r.default < r.choices.len(), "{}", r.key);
+        }
+    }
+}
