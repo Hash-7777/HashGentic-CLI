@@ -36,6 +36,8 @@ It plans, asks before it changes anything, and proves the change with your own t
   formula shown; makes workbooks with real formulas, number formats and charts; edits a
   workbook's cells while keeping its formatting; checks every formula's result with
   LibreOffice when it is installed; and writes documents and decks.
+- **Works anywhere you say.** Name any folder and it works there too: the first time, it
+  asks once; after that the folder is part of the workspace, sandbox included.
 - **Careful with your files.** It changes a file only after reading it, refuses one that
   changed since, never touches private or system places, and `/undo` puts the last run's
   changes back.

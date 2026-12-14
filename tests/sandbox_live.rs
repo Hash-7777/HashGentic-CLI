@@ -18,7 +18,12 @@ async fn run(name: &str, line: &str, net: Net) -> Option<(i32, String)> {
         eprintln!("no working sandbox on this machine; skipped");
         return None;
     }
-    let out = command(line, &root(name), net).unwrap().output().await.unwrap();
+    let r = root(name);
+    let out = command(line, std::slice::from_ref(&r), &r, net)
+        .unwrap()
+        .output()
+        .await
+        .unwrap();
     Some((
         out.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&out.stdout).to_string(),
@@ -66,7 +71,7 @@ async fn git_hooks_stay_closed() {
     if !available() {
         return;
     }
-    let out = command("echo x > .git/hooks/pre-commit", &r, Net::Off)
+    let out = command("echo x > .git/hooks/pre-commit", std::slice::from_ref(&r), &r, Net::Off)
         .unwrap()
         .status()
         .await

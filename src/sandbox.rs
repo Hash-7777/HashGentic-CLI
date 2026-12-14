@@ -158,10 +158,9 @@ fn temp_dirs() -> Vec<String> {
 }
 
 /// The macOS profile for a command working in `root`.
-pub fn macos_profile(home: &Path, root: &Path, net: Net) -> String {
+pub fn macos_profile(home: &Path, roots: &[PathBuf], net: Net) -> String {
     let home = home.to_string_lossy();
     let home = home.trim_end_matches('/');
-    let root = root.to_string_lossy();
     let under = |rel: &str| format!("{home}/{rel}");
     let mut private: Vec<String> = PRIVATE_DIRS
         .iter()
@@ -171,29 +170,36 @@ pub fn macos_profile(home: &Path, root: &Path, net: Net) -> String {
     private.push("(subpath \"/Library/Keychains\")".into());
     private.push("(regex #\"/id_(rsa|dsa|ecdsa|ed25519)[^/]*$\")".into());
 
-    let mut writable: Vec<String> = vec![format!("(subpath {})", quoted(&root))];
+    let mut writable: Vec<String> = roots
+        .iter()
+        .map(|r| format!("(subpath {})", quoted(&r.to_string_lossy())))
+        .collect();
     writable.extend(temp_dirs().iter().map(|t| format!("(subpath {})", quoted(t))));
     writable.extend(CACHES.iter().map(|c| format!("(subpath {})", quoted(&under(c)))));
     writable.push("(literal \"/dev/null\")".into());
     writable.push("(literal \"/dev/tty\")".into());
     writable.push("(regex #\"^/dev/(fd/|ttys|pty)\")".into());
 
-    let closed_in_root = [format!("{root}/.git/hooks"), format!("{root}/.git/config")];
+    let mut closed: Vec<String> = Vec::new();
+    for r in roots {
+        let r = r.to_string_lossy();
+        closed.push(format!("(subpath {})", quoted(&format!("{r}/.git/hooks"))));
+        closed.push(format!("(literal {})", quoted(&format!("{r}/.git/config"))));
+    }
     format!(
         "(version 1)\n(allow default)\n\
          (deny file-read* file-write*\n  {})\n\
          (deny file-write*\n  (require-not (require-any\n    {})))\n\
-         (deny file-write*\n  (subpath {})\n  (literal {}))\n{}",
+         (deny file-write*\n  {})\n{}",
         private.join("\n  "),
         writable.join("\n    "),
-        quoted(&closed_in_root[0]),
-        quoted(&closed_in_root[1]),
+        closed.join("\n  "),
         if net == Net::Off { "(deny network*)\n" } else { "" }
     )
 }
 
 /// The bubblewrap arguments for a command working in `root` (before `sh -c`).
-pub fn bwrap_args(home: &Path, root: &Path, net: Net) -> Vec<String> {
+pub fn bwrap_args(home: &Path, roots: &[PathBuf], cwd: &Path, net: Net) -> Vec<String> {
     let mut a: Vec<String> = [
         "--ro-bind",
         "/",
@@ -220,9 +226,11 @@ pub fn bwrap_args(home: &Path, root: &Path, net: Net) -> Vec<String> {
     for c in CACHES {
         bind("--bind", &home.join(c));
     }
-    bind("--bind", root);
-    bind("--ro-bind", &root.join(".git/hooks"));
-    bind("--ro-bind", &root.join(".git/config"));
+    for root in roots {
+        bind("--bind", root);
+        bind("--ro-bind", &root.join(".git/hooks"));
+        bind("--ro-bind", &root.join(".git/config"));
+    }
     for d in PRIVATE_DIRS {
         let p = home.join(d);
         if p.is_dir() {
@@ -242,25 +250,30 @@ pub fn bwrap_args(home: &Path, root: &Path, net: Net) -> Vec<String> {
     if net == Net::Off {
         a.push("--unshare-net".into());
     }
-    a.extend(["--chdir".to_string(), root.to_string_lossy().to_string()]);
+    a.extend(["--chdir".to_string(), cwd.to_string_lossy().to_string()]);
     a
 }
 
 /// A command that runs `line` in `root` inside the sandbox, or `None` when
 /// this system has none.
-pub fn command(line: &str, root: &Path, net: Net) -> Option<tokio::process::Command> {
+pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<tokio::process::Command> {
     let tool = tool()?;
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .map(|r| r.canonicalize().unwrap_or_else(|_| r.clone()))
+        .collect();
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     let mut c = tokio::process::Command::new(&tool);
     if cfg!(target_os = "macos") {
         c.arg("-p")
-            .arg(macos_profile(&home, &root, net))
+            .arg(macos_profile(&home, &roots, net))
             .args(["/bin/sh", "-c", line]);
     } else {
-        c.args(bwrap_args(&home, &root, net)).args(["/bin/sh", "-c", line]);
+        c.args(bwrap_args(&home, &roots, &cwd, net))
+            .args(["/bin/sh", "-c", line]);
     }
-    c.current_dir(&root);
+    c.current_dir(&cwd);
     Some(c)
 }
 
@@ -310,13 +323,13 @@ mod tests {
 
     #[test]
     fn the_profile_closes_private_places_and_opens_only_the_project_for_writing() {
-        let p = macos_profile(Path::new("/Users/x"), Path::new("/Users/x/proj"), Net::Off);
+        let p = macos_profile(Path::new("/Users/x"), &[PathBuf::from("/Users/x/proj")], Net::Off);
         assert!(p.contains("(subpath \"/Users/x/.ssh\")"));
         assert!(p.contains("(literal \"/Users/x/.zshrc\")"));
         assert!(p.contains("(subpath \"/Users/x/proj\")"));
         assert!(p.contains("/Users/x/proj/.git/hooks"));
         assert!(p.contains("(deny network*)"));
-        assert!(!macos_profile(Path::new("/Users/x"), Path::new("/p"), Net::On).contains("network"));
+        assert!(!macos_profile(Path::new("/Users/x"), &[PathBuf::from("/p")], Net::On).contains("network"));
     }
 
     #[test]
@@ -341,7 +354,7 @@ mod tests {
         }
 
         async fn run(root: &Path, line: &str, net: Net) -> i32 {
-            let mut c = command(line, root, net).expect("sandbox on macOS");
+            let mut c = command(line, &[root.to_path_buf()], root, net).expect("sandbox on macOS");
             c.stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
@@ -359,6 +372,27 @@ mod tests {
                 run(&root, &format!("echo no > '{}'", outside.display()), Net::Off).await,
                 0
             );
+            assert!(!outside.exists());
+        }
+
+        #[tokio::test]
+        async fn every_allowed_folder_is_writable_and_nothing_else() {
+            let a = scratch("multi-a");
+            let b = scratch("multi-b");
+            let outside = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/sandbox-multi-outside.txt");
+            let _ = std::fs::remove_file(&outside);
+            let line = format!("echo 1 > '{}/x' && echo 2 > '{}/y'", a.display(), b.display());
+            let mut c = command(&line, &[a.clone(), b.clone()], &a, Net::Off).unwrap();
+            assert!(c.status().await.unwrap().success());
+            assert!(a.join("x").exists() && b.join("y").exists());
+            let mut c = command(
+                &format!("echo 3 > '{}'", outside.display()),
+                &[a.clone(), b.clone()],
+                &a,
+                Net::Off,
+            )
+            .unwrap();
+            assert!(!c.status().await.unwrap().success());
             assert!(!outside.exists());
         }
 

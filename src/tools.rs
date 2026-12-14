@@ -75,7 +75,11 @@ impl Undo {
 }
 
 pub struct Workspace {
+    /// The folder HashGentic started in.
     pub root: PathBuf,
+    /// Every folder the agent may work in: the start folder, and each one the
+    /// person allowed during the session.
+    pub roots: Vec<PathBuf>,
     /// Files read in this conversation: size and time last changed when read.
     reads: HashMap<PathBuf, (u64, Option<SystemTime>)>,
     pub undo: Arc<Mutex<Undo>>,
@@ -119,6 +123,7 @@ impl Workspace {
     pub fn new(root: PathBuf, undo: Arc<Mutex<Undo>>) -> Workspace {
         let root = root.canonicalize().unwrap_or(root);
         Workspace {
+            roots: vec![root.clone()],
             root,
             reads: HashMap::new(),
             undo,
@@ -150,12 +155,36 @@ impl Workspace {
                 return Err(format!("{p} is a private or system location, which is never opened"));
             }
         }
-        let place = if real.starts_with(&self.root) {
+        let place = if self.roots.iter().any(|r| real.starts_with(r)) {
             Place::Inside
         } else {
             Place::Outside
         };
         Ok((real, place))
+    }
+
+    /// The folder to ask about for a path outside the workspace: the path
+    /// itself when it is a folder, otherwise the folder it is in.
+    pub fn folder_of(path: &Path) -> PathBuf {
+        if path.is_dir() {
+            path.to_path_buf()
+        } else {
+            path.parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| path.to_path_buf())
+        }
+    }
+
+    /// Adds a folder the person allowed. Refused for private and system places.
+    pub fn add_root(&mut self, dir: &Path) -> Result<(), String> {
+        let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
+        if denylist::is_path_denied(&dir.to_string_lossy()) || dir.parent().is_none() {
+            return Err(format!("{} is a private or system location", dir.display()));
+        }
+        if !self.roots.iter().any(|r| dir.starts_with(r)) {
+            self.roots.push(dir);
+        }
+        Ok(())
     }
 
     pub fn shown(&self, path: &Path) -> String {
@@ -234,8 +263,8 @@ impl Workspace {
     }
 
     /// Project files whose path matches `pattern` (`*` within a name, `**` across folders).
-    pub fn find_files(&self, pattern: &str) -> String {
-        let files = crate::menu::list_files(&self.root);
+    pub fn find_files(&self, pattern: &str, under: Option<&Path>) -> String {
+        let files = crate::menu::list_files(under.unwrap_or(&self.root));
         let hits: Vec<&String> = files.iter().filter(|f| glob(pattern, f)).take(MOST_HITS).collect();
         if hits.is_empty() {
             return format!("no file matches {pattern}");
@@ -245,15 +274,19 @@ impl Workspace {
 
     /// Lines containing `query` in project files (under `under` when given).
     pub fn search(&self, query: &str, under: Option<&Path>, case: bool) -> String {
-        let files = crate::menu::list_files(&self.root);
+        // A file given as the place searches that file; a folder, everything under it.
+        let (base, only) = match under {
+            Some(u) if u.is_file() => (u.parent().unwrap_or(u).to_path_buf(), Some(u.to_path_buf())),
+            Some(u) => (u.to_path_buf(), None),
+            None => (self.root.clone(), None),
+        };
+        let files = crate::menu::list_files(&base);
         let q = if case { query.to_string() } else { query.to_lowercase() };
         let mut out = Vec::new();
         for f in files {
-            let full = self.root.join(&f);
-            if let Some(u) = under {
-                if !full.starts_with(u) {
-                    continue;
-                }
+            let full = base.join(&f);
+            if only.as_ref().is_some_and(|o| *o != full) {
+                continue;
             }
             let Ok(meta) = std::fs::metadata(&full) else { continue };
             if meta.len() > 2 * 1024 * 1024 {
@@ -512,6 +545,25 @@ mod tests {
         ws.read_file(&p, 1, 10).unwrap();
         let c = ws.prepare_edit(&p, "one\ntwo", "1\n2", false).unwrap();
         assert_eq!(String::from_utf8(c.after).unwrap(), "1\r\n2\r\n");
+    }
+
+    #[test]
+    fn a_folder_the_person_allowed_joins_the_workspace() {
+        let root = scratch("roots-a");
+        let other = scratch("roots-b");
+        std::fs::write(other.join("notes.txt"), "hello there").unwrap();
+        let mut ws = Workspace::new(root, Default::default());
+        let target = other.join("notes.txt").to_string_lossy().to_string();
+        assert_eq!(ws.resolve(&target).unwrap().1, Place::Outside);
+        ws.add_root(&Workspace::folder_of(&other.join("notes.txt"))).unwrap();
+        assert_eq!(ws.resolve(&target).unwrap().1, Place::Inside);
+        assert!(ws.search("hello", Some(&other), false).contains("notes.txt:1"));
+        assert!(ws.find_files("*.txt", Some(&other)).contains("notes.txt"));
+        // Private places can never be added.
+        let home = std::env::var("HOME").unwrap();
+        assert!(
+            ws.add_root(Path::new(&format!("{home}/.ssh"))).is_err() || !Path::new(&format!("{home}/.ssh")).exists()
+        );
     }
 
     #[test]

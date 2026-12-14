@@ -4,6 +4,8 @@
 
 - No pretend model any more: the first start opens the model list, and a message sent
   before a model is picked waits and goes as soon as one is.
+- Work in any folder: the agent asks once for a folder outside the project, then works there
+  like in the project, sandbox included; commands can run in any allowed folder.
 - Any model: `/endpoint <name> <url> [key]` adds any OpenAI-style server, any model id can
   be typed into the list, and models used before come first.
 

@@ -37,7 +37,6 @@ pub struct Grants {
     pub commands: HashSet<String>,
     /// Programs allowed the internet for the rest of the session.
     pub network: HashSet<String>,
-    pub outside_reads: bool,
 }
 
 #[derive(Clone)]
@@ -71,6 +70,8 @@ pub struct Run {
     changed: bool,
     tests_after_change: bool,
     proof_tries: u32,
+    /// The folder the next command runs in, when not the start folder.
+    cwd: Option<PathBuf>,
 }
 
 /// The tools the model is given.
@@ -82,15 +83,15 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ToolSpec { name: "list_dir", description: "List a folder: names, sizes, folders end with /.".into(),
             schema: obj(json!({ "path": { "type": "string", "description": "folder, . for the project" } }), &["path"]) },
         ToolSpec { name: "find_files", description: "Find project files by path pattern: * within a name, ** across folders. Example: src/**/*.ts".into(),
-            schema: obj(json!({ "pattern": { "type": "string" } }), &["pattern"]) },
+            schema: obj(json!({ "pattern": { "type": "string" }, "path": { "type": "string", "description": "optional folder to look in, by default the project" } }), &["pattern"]) },
         ToolSpec { name: "search_text", description: "Find lines containing some text in project files. Returns file:line: text.".into(),
             schema: obj(json!({ "text": { "type": "string" }, "path": { "type": "string", "description": "optional folder to search in" }, "case_sensitive": { "type": "boolean" } }), &["text"]) },
         ToolSpec { name: "edit_file", description: "Replace exact text in a file you have read. old_text must match the file exactly once, spaces included; give a few lines around the change so it is unique, or set replace_all.".into(),
             schema: obj(json!({ "path": { "type": "string" }, "old_text": { "type": "string" }, "new_text": { "type": "string" }, "replace_all": { "type": "boolean" } }), &["path", "old_text", "new_text"]) },
         ToolSpec { name: "write_file", description: "Create a text file, or replace a whole file you have read. Prefer edit_file for changes to an existing file.".into(),
             schema: obj(json!({ "path": { "type": "string" }, "content": { "type": "string" } }), &["path", "content"]) },
-        ToolSpec { name: "run_command", description: "Run a command in the project folder with the system shell, for tests, builds, git and the like. Output and exit code come back. Ends after 5 minutes.".into(),
-            schema: obj(json!({ "command": { "type": "string" } }), &["command"]) },
+        ToolSpec { name: "run_command", description: "Run a command with the system shell, for tests, builds, git and the like, in the project folder or in another folder given as cwd. Output and exit code come back. Ends after 5 minutes.".into(),
+            schema: obj(json!({ "command": { "type": "string" }, "cwd": { "type": "string", "description": "optional folder to run in" } }), &["command"]) },
         ToolSpec { name: "update_plan", description: "Show the plan for a request with several parts, and update it as parts are done. Each item: text and state (waiting, working, done).".into(),
             schema: obj(json!({ "items": { "type": "array", "items": { "type": "object", "properties": { "text": { "type": "string" }, "state": { "type": "string", "enum": ["waiting", "working", "done"] } }, "required": ["text", "state"] } } }), &["items"]) },
         ToolSpec { name: "ask_user", description: "Ask the person a question when a choice is theirs to make. Give 2 to 4 short choices; they can always type their own answer.".into(),
@@ -116,6 +117,7 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
          Project folder: {}\nSystem: {os}, commands run with {shell}.\n\n\
          How you work:\n\
          - Do what was asked, and only that. No extra features, files or clean-ups that were not asked for.\n\
+         - You can work in any folder the person names, not only the project: use its full path (~ works). The first time a new folder is used, the person is asked once.\n\
          - Look before you change: find and read the files that matter first. A file can only be edited after you read it.\n\
          - Make small, exact edits with edit_file. Keep the file's style, indentation and line endings.\n\
          - For a request with several parts, keep a plan with update_plan and mark each part as it is done.\n\
@@ -276,6 +278,7 @@ impl Run {
             changed: false,
             tests_after_change: false,
             proof_tries: 0,
+            cwd: None,
         })
     }
 
@@ -548,17 +551,35 @@ impl Run {
         });
     }
 
-    /// Resolves a path for reading, asking when it is outside the project.
-    async fn readable(&mut self, p: &str) -> Result<PathBuf, String> {
-        let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
-        if place == Place::Outside && !self.grants.lock().expect("grants").outside_reads {
-            match self.ask("Read outside the project?", &path.display().to_string()).await {
-                Decision::Yes => {}
-                Decision::Always => self.grants.lock().expect("grants").outside_reads = true,
-                Decision::No(why) => return Err(format!("the person said no to reading {p}{}", reason(&why))),
+    /// Asks once to work in the folder holding `path`; after a yes, that
+    /// folder is part of the workspace for the rest of the session.
+    async fn allow_folder(&mut self, path: &Path) -> Result<(), String> {
+        let folder = Workspace::folder_of(path);
+        match self.ask("Work in this folder?", &folder.display().to_string()).await {
+            Decision::Yes | Decision::Always => {
+                self.ws.lock().expect("ws").add_root(&folder)?;
+                self.audit(&format!("added folder {}", folder.display()));
+                Ok(())
             }
+            Decision::No(why) => Err(format!(
+                "the person said no to working in {}{}",
+                folder.display(),
+                reason(&why)
+            )),
+        }
+    }
+
+    /// Resolves a path, asking once for a folder outside the workspace.
+    async fn reachable(&mut self, p: &str) -> Result<PathBuf, String> {
+        let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
+        if place == Place::Outside {
+            self.allow_folder(&path).await?;
         }
         Ok(path)
+    }
+
+    async fn readable(&mut self, p: &str) -> Result<PathBuf, String> {
+        self.reachable(p).await
     }
 
     /// The permission decision for a change, asking when the level says so.
@@ -670,7 +691,10 @@ impl Run {
                 Decision::No(why) => return Err(format!("the person said no to running it{}", reason(&why))),
             }
         }
-        let root = self.ws.lock().expect("ws").root.clone();
+        let (root, roots) = {
+            let ws = self.ws.lock().expect("ws");
+            (self.cwd.clone().unwrap_or_else(|| ws.root.clone()), ws.roots.clone())
+        };
         let net = match self.cfg.network.as_str() {
             "on" => crate::sandbox::Net::On,
             "ask" if fenced && crate::sandbox::wants_network(cmd) => {
@@ -690,7 +714,7 @@ impl Run {
             _ => crate::sandbox::Net::Off,
         };
         let id = self.step_start(StepKind::Run, cmd);
-        let (out, code) = match crate::sandbox::command(cmd, &root, net).filter(|_| fenced) {
+        let (out, code) = match crate::sandbox::command(cmd, &roots, &root, net).filter(|_| fenced) {
             Some(mut c) => {
                 c.current_dir(&root);
                 crate::shell::run_prepared(c, COMMAND_TIME).await
@@ -775,8 +799,12 @@ impl Run {
             }
             "find_files" => {
                 let pat = Self::arg(c, "pattern");
+                let under = match Self::arg(c, "path") {
+                    "" => None,
+                    p => Some(self.reachable(p).await?),
+                };
                 let id = self.step_start(StepKind::Search, pat);
-                let r = self.ws.lock().expect("ws").find_files(pat);
+                let r = self.ws.lock().expect("ws").find_files(pat, under.as_deref());
                 let n = if r.starts_with("no file") { 0 } else { r.lines().count() };
                 self.step_end(id, &format!("{n} files"), true);
                 Ok(r)
@@ -796,7 +824,8 @@ impl Run {
             }
             "edit_file" | "write_file" => {
                 let p = Self::arg(c, "path");
-                let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
+                let path = self.reachable(p).await?;
+                let place = Place::Inside;
                 let pending = {
                     let ws = self.ws.lock().expect("ws");
                     if c.name == "edit_file" {
@@ -810,7 +839,8 @@ impl Run {
             }
             "write_excel" | "write_word" | "write_powerpoint" | "edit_excel" => {
                 let p = Self::arg(c, "path");
-                let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
+                let path = self.reachable(p).await?;
+                let place = Place::Inside;
                 let want = match c.name.as_str() {
                     "write_word" => "docx",
                     "write_powerpoint" => "pptx",
@@ -846,7 +876,19 @@ impl Run {
             }
             "run_command" => {
                 let cmd = Self::arg(c, "command").to_string();
-                let (out, code) = self.command(&cmd, false).await?;
+                let cwd = match Self::arg(c, "cwd") {
+                    "" => None,
+                    d => Some(self.reachable(d).await?),
+                };
+                if let Some(d) = &cwd {
+                    if !d.is_dir() {
+                        return Err(format!("{} is not a folder", d.display()));
+                    }
+                }
+                self.cwd = cwd;
+                let r = self.command(&cmd, false).await;
+                self.cwd = None;
+                let (out, code) = r?;
                 Ok(format!("exit code {code}\n{}", cut(&out, MOST_RESULT - 100)))
             }
             "update_plan" => {
