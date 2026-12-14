@@ -389,11 +389,25 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
         if name.is_empty() {
             continue;
         }
-        let args = serde_json::from_str(&args).unwrap_or_else(|_| json!({ "_unreadable": args }));
+        let args = object_args(serde_json::from_str(&args).unwrap_or_else(|_| json!({ "_unreadable": args })));
         let id = if id.is_empty() { format!("call_{n}") } else { id };
         on(Piece::Call(ToolCall { id, name, args }));
     }
     Ok(())
+}
+
+/// Tool arguments as a JSON object, whatever shape the model sent: a string
+/// holding JSON is read, anything else that is not an object is wrapped.
+pub fn object_args(v: Value) -> Value {
+    match v {
+        Value::Object(_) => v,
+        Value::String(s) => match serde_json::from_str::<Value>(&s) {
+            Ok(inner @ Value::Object(_)) => inner,
+            _ => json!({ "_unreadable": s }),
+        },
+        Value::Null => json!({}),
+        other => json!({ "_unreadable": other.to_string() }),
+    }
 }
 
 // ── Anthropic ─────────────────────────────────────────────────────────────

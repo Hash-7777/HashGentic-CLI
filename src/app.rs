@@ -1265,8 +1265,8 @@ impl App {
                 }
             }
             AgentEvent::Error(err) => {
+                // The run sends Done after this, which ends it.
                 self.transcript.push(Kind::Notice(format!("The run stopped: {err}")));
-                self.run = None;
             }
         }
     }
