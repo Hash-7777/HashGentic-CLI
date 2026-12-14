@@ -436,6 +436,139 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// Deletes a file the agent read, keeping its bytes so /undo can bring it back.
+    pub fn delete(&mut self, path: &Path) -> Result<(), String> {
+        if !path.is_file() {
+            return Err(format!("{} is not a file (folders are not deleted)", self.shown(path)));
+        }
+        self.may_change(path)?;
+        let before = std::fs::read(path).map_err(|e| e.to_string())?;
+        self.undo.lock().expect("undo").keep(path, Some(before));
+        std::fs::remove_file(path).map_err(|e| format!("cannot delete {}: {e}", self.shown(path)))?;
+        self.reads.remove(path);
+        Ok(())
+    }
+
+    /// Moves or renames a file; refuses to replace an existing one. Undo puts it back.
+    pub fn move_file(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        if !from.is_file() {
+            return Err(format!("{} is not a file", self.shown(from)));
+        }
+        if to.exists() {
+            return Err(format!(
+                "{} already exists; delete it first if replacing it is meant",
+                self.shown(to)
+            ));
+        }
+        let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
+        {
+            let mut u = self.undo.lock().expect("undo");
+            u.keep(to, None);
+            u.keep(from, Some(bytes));
+        }
+        if let Some(d) = to.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(from, to).map_err(|e| format!("cannot move: {e}"))?;
+        self.reads.remove(from);
+        Ok(())
+    }
+
+    /// Project files whose names are close to `name`, best first.
+    pub fn fuzzy(&self, name: &str, under: Option<&Path>) -> String {
+        let files = crate::menu::list_files(under.unwrap_or(&self.root));
+        let hits = crate::menu::filter_files(&files, name, 20);
+        if hits.is_empty() {
+            format!("no file name is close to {name}")
+        } else {
+            hits.join("\n")
+        }
+    }
+
+    /// Where `name` is defined and every place it is used, by file and line.
+    pub fn uses_of(&self, name: &str, under: Option<&Path>) -> String {
+        if name.trim().is_empty() || name.contains(char::is_whitespace) {
+            return "give one name, like getNightlyRate".into();
+        }
+        let base = under.unwrap_or(&self.root).to_path_buf();
+        let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        let defs = [
+            "fn ",
+            "function ",
+            "def ",
+            "class ",
+            "struct ",
+            "enum ",
+            "trait ",
+            "interface ",
+            "type ",
+            "const ",
+            "let ",
+            "var ",
+            "static ",
+            "mod ",
+            "impl ",
+        ];
+        let (mut found_defs, mut found_uses) = (Vec::new(), Vec::new());
+        for f in crate::menu::list_files(&base) {
+            let full = base.join(&f);
+            let Ok(meta) = std::fs::metadata(&full) else { continue };
+            if meta.len() > 2 * 1024 * 1024 {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&full) else { continue };
+            if bytes.iter().take(4000).any(|b| *b == 0) {
+                continue;
+            }
+            for (i, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+                let mut from = 0;
+                let mut whole = false;
+                while let Some(at) = line[from..].find(name) {
+                    let s = from + at;
+                    let e = s + name.len();
+                    let before_ok = line[..s].chars().last().is_none_or(|c| !is_ident(c));
+                    let after_ok = line[e..].chars().next().is_none_or(|c| !is_ident(c));
+                    if before_ok && after_ok {
+                        whole = true;
+                        break;
+                    }
+                    from = e;
+                }
+                if !whole {
+                    continue;
+                }
+                let t = line.trim();
+                let entry = format!("{f}:{}: {}", i + 1, t.chars().take(160).collect::<String>());
+                let is_def = defs.iter().any(|d| {
+                    t.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .windows(2)
+                        .any(|w| format!("{} ", w[0]) == *d && w[1].trim_start_matches('*').starts_with(name))
+                }) || t.starts_with(&format!("{name}(")) && t.ends_with('{');
+                if is_def {
+                    found_defs.push(entry);
+                } else {
+                    found_uses.push(entry);
+                }
+                if found_uses.len() > 300 {
+                    break;
+                }
+            }
+        }
+        if found_defs.is_empty() && found_uses.is_empty() {
+            return format!("{name} is not used in these files");
+        }
+        format!(
+            "Defined ({}):\n{}\n\nUsed ({}):\n{}",
+            found_defs.len(),
+            found_defs.join("\n"),
+            found_uses.len(),
+            found_uses.iter().take(200).cloned().collect::<Vec<_>>().join("\n")
+        )
+    }
+}
+
 pub fn human(n: u64) -> String {
     match n {
         0..=1023 => format!("{n} B"),
@@ -560,10 +693,45 @@ mod tests {
         assert!(ws.search("hello", Some(&other), false).contains("notes.txt:1"));
         assert!(ws.find_files("*.txt", Some(&other)).contains("notes.txt"));
         // Private places can never be added.
-        let home = std::env::var("HOME").unwrap();
-        assert!(
-            ws.add_root(Path::new(&format!("{home}/.ssh"))).is_err() || !Path::new(&format!("{home}/.ssh")).exists()
-        );
+        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+            let ssh = Path::new(&home).join(".ssh");
+            assert!(ws.add_root(&ssh).is_err() || !ssh.exists());
+        }
+    }
+
+    #[test]
+    fn delete_and_move_can_be_undone() {
+        let root = scratch("del-move");
+        std::fs::write(root.join("a.txt"), "A").unwrap();
+        std::fs::write(root.join("b.txt"), "B").unwrap();
+        let mut ws = Workspace::new(root.clone(), Default::default());
+        let (a, _) = ws.resolve("a.txt").unwrap();
+        let (b, _) = ws.resolve("b.txt").unwrap();
+        assert!(ws.delete(&a).is_err(), "a file not read is not deleted");
+        ws.read_file(&a, 1, 5).unwrap();
+        ws.delete(&a).unwrap();
+        ws.move_file(&b, &root.join("sub/c.txt")).unwrap();
+        assert!(!a.exists() && !b.exists() && root.join("sub/c.txt").exists());
+        ws.undo.lock().unwrap().undo_last().unwrap();
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), "A");
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "B");
+        assert!(!root.join("sub/c.txt").exists());
+    }
+
+    #[test]
+    fn finds_where_a_name_is_defined_and_used() {
+        let root = scratch("uses");
+        std::fs::write(root.join("lib.js"), "function nightlyRate(n) {\n  return n * 2;\n}\n").unwrap();
+        std::fs::write(
+            root.join("app.js"),
+            "const total = nightlyRate(3);\nconst nightlyRates = [];\n",
+        )
+        .unwrap();
+        let ws = Workspace::new(root, Default::default());
+        let r = ws.uses_of("nightlyRate", None);
+        assert!(r.contains("Defined (1):\nlib.js:1:"), "{r}");
+        assert!(r.contains("app.js:1:"), "{r}");
+        assert!(!r.contains("app.js:2:"), "a longer name is not a use: {r}");
     }
 
     #[test]

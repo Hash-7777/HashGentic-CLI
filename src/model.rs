@@ -163,6 +163,8 @@ pub enum Msg {
         name: String,
         content: String,
     },
+    /// Pictures for the model to see: attached by the person or opened by a tool.
+    Images(Vec<crate::media::Picture>),
 }
 
 pub struct ToolSpec {
@@ -296,6 +298,15 @@ fn openai_messages(system: &str, messages: &[Msg]) -> Vec<Value> {
             }
             Msg::Tool { id, name, content } => {
                 out.push(json!({ "role": "tool", "tool_call_id": id, "name": name, "content": content }))
+            }
+            Msg::Images(pics) => {
+                let mut parts = vec![
+                    json!({ "type": "text", "text": pics.iter().map(|p| p.note.as_str()).collect::<Vec<_>>().join("; ") }),
+                ];
+                for p in pics {
+                    parts.push(json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", p.media_type, p.data) } }));
+                }
+                out.push(json!({ "role": "user", "content": parts }));
             }
         }
     }
@@ -470,6 +481,25 @@ fn anthropic_messages(messages: &[Msg]) -> Vec<Value> {
                     content.push(json!({ "type": "text", "text": "(no text)" }));
                 }
                 out.push(json!({ "role": "assistant", "content": content }));
+            }
+            Msg::Images(pics) => {
+                let mut blocks: Vec<Value> = Vec::new();
+                for p in pics {
+                    blocks.push(json!({ "type": "image", "source": { "type": "base64", "media_type": p.media_type, "data": p.data } }));
+                }
+                blocks.push(json!({ "type": "text", "text": pics.iter().map(|p| p.note.as_str()).collect::<Vec<_>>().join("; ") }));
+                // Pictures join the user message before them, so turns keep alternating.
+                if let Some(last) = out.last_mut() {
+                    if last["role"] == "user" {
+                        if last["content"].is_string() {
+                            let t = last["content"].take();
+                            last["content"] = json!([{ "type": "text", "text": t }]);
+                        }
+                        last["content"].as_array_mut().expect("array").extend(blocks);
+                        continue;
+                    }
+                }
+                out.push(json!({ "role": "user", "content": blocks }));
             }
             Msg::Tool { id, content, .. } => {
                 let block = json!({ "type": "tool_result", "tool_use_id": id, "content": content });

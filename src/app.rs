@@ -963,7 +963,8 @@ impl App {
             )));
             return;
         };
-        if crate::model::provider(provider).is_none() || provider == "ollama" || provider == "lmstudio" {
+        let search = provider == "tavily" || provider == "brave";
+        if !search && (crate::model::provider(provider).is_none() || provider == "ollama" || provider == "lmstudio") {
             self.say(format!("{provider} is not a cloud provider HashGentic knows"));
             return;
         }

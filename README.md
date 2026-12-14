@@ -32,6 +32,15 @@ It plans, asks before it changes anything, and proves the change with your own t
   folds to one line. `ctrl+o` opens all of it, any time.
 - **Questions with ready answers.** When a choice is yours, it asks with numbered answers,
   and typing your own is always the last one.
+- **Searches and reads the web.** Free web search out of the box (or Tavily or Brave with
+  your key), and any public page or PDF read as text, a part at a time.
+- **Sees pictures and video.** Screenshots, photos and diagrams are shown to vision models;
+  name one with `@` or let it open them. Videos are read as frames when ffmpeg is
+  installed. It can also make pictures with your OpenAI key.
+- **Makes PDFs.** It writes a styled page and HashGentic lays it out into a PDF; it reads
+  PDFs too.
+- **Remembers.** Facts you want kept everywhere, and lessons about each project for the
+  next conversation, on this computer only.
 - **Word, Excel and PowerPoint.** It reads documents, workbooks and decks, with every
   formula shown; makes workbooks with real formulas, number formats and charts; edits a
   workbook's cells while keeping its formatting; checks every formula's result with

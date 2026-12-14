@@ -4,6 +4,14 @@
 
 - No pretend model any more: the first start opens the model list, and a message sent
   before a model is picked waits and goes as soon as one is.
+- New tools: web search (free, or Tavily or Brave with a key), page and PDF fetching from
+  public addresses only, PDFs read and made from styled pages, pictures shown to vision
+  models (by `@` or by the agent), video read as frames with ffmpeg, pictures made with an
+  OpenAI key, delete and move with undo, fuzzy file finding, where a name is defined and
+  used, facts kept across conversations, and lessons kept per project.
+- Prompt safety: web content and fetched files are marked as data, keys in them hidden,
+  and takeover tricks flagged with a warning; unknown addresses are asked about before
+  fetching.
 - Work in any folder: the agent asks once for a folder outside the project, then works there
   like in the project, sandbox included; commands can run in any allowed folder.
 - Any model: `/endpoint <name> <url> [key]` adds any OpenAI-style server, any model id can

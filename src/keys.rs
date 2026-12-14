@@ -35,7 +35,7 @@ impl Keys {
                 }
             }
         }
-        for (id, ..) in crate::model::CLOUD {
+        for id in crate::model::CLOUD.iter().map(|c| c.0).chain(["tavily", "brave"]) {
             if let Ok(v) = std::env::var(env_name(id)) {
                 if !v.trim().is_empty() {
                     map.entry(id.to_string()).or_insert_with(|| v.trim().to_string());
