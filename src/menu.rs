@@ -45,6 +45,10 @@ pub const COMMANDS: &[Command] = &[
         help: "how full the context is",
     },
     Command {
+        name: "compact",
+        help: "sum up older turns to make room",
+    },
+    Command {
         name: "rewind",
         help: "go back to an earlier message",
     },

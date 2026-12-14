@@ -55,6 +55,8 @@ pub struct Config {
     pub tidy_at: f64,
     pub audit: bool,
     pub sandbox: bool,
+    /// Sum up the older turns before the next model turn (/compact).
+    pub compact_now: bool,
     /// "off", "ask" or "on".
     pub network: String,
 }
@@ -193,6 +195,7 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
             }
         }
     }
+    s.push_str(&project_map(root));
     let lessons = crate::memory::lessons(root);
     if !lessons.trim().is_empty() {
         s.push_str(&format!(
@@ -483,7 +486,7 @@ impl Run {
 
     /// One model turn. Returns whether the model asked for tools (so another turn follows).
     async fn turn(&mut self, system: &str, specs: &[ToolSpec]) -> Result<bool, String> {
-        self.tidy_context();
+        self.tidy_context(system).await;
         let mut text = String::new();
         let mut calls: Vec<ToolCall> = Vec::new();
         let mut blocks: Vec<Value> = Vec::new();
@@ -592,15 +595,43 @@ impl Run {
         Ok(true)
     }
 
-    /// Makes room when the conversation nears the tidy-up point: the oldest
-    /// tool results are shortened first, newest kept whole.
-    fn tidy_context(&mut self) {
+    /// Makes room when the conversation nears the tidy-up point: the older
+    /// part is summed up by the model into one message, and the newest turns
+    /// are kept word for word. When summing up fails, older tool results are
+    /// shortened instead.
+    async fn tidy_context(&mut self, system: &str) {
         let size: usize = self.history.iter().map(msg_len).sum();
         let limit = (self.cfg.window as f64 * self.cfg.tidy_at * 3.5) as usize;
-        if size <= limit {
+        if size <= limit && !self.cfg.compact_now {
             return;
         }
-        let mut over = size - limit;
+        self.cfg.compact_now = false;
+        // Cut where a person's message starts, so no tool result loses its call.
+        let starts: Vec<usize> = self
+            .history
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| matches!(m, Msg::User(_)))
+            .map(|(i, _)| i)
+            .collect();
+        let cut = starts.iter().rev().nth(1).copied().unwrap_or(0);
+        if cut > 0 {
+            if let Some(summary) = self.summarise(system, cut).await {
+                let rest = self.history.split_off(cut);
+                self.history = vec![Msg::User(format!(
+                    "Summary of the conversation so far (older turns were summed up to make room):\n{summary}"
+                ))];
+                self.history.push(Msg::Assistant {
+                    text: "Understood. I will go on from there.".into(),
+                    calls: vec![],
+                    thinking: vec![],
+                });
+                self.history.extend(rest);
+                self.audit("summed up older turns to make room");
+                return;
+            }
+        }
+        let mut over = size.saturating_sub(limit);
         let n = self.history.len();
         for m in self.history.iter_mut().take(n.saturating_sub(6)) {
             if over == 0 {
@@ -614,6 +645,46 @@ impl Run {
                 }
             }
         }
+    }
+
+    /// The model's own summary of the first `upto` messages.
+    async fn summarise(&mut self, system: &str, upto: usize) -> Option<String> {
+        let mut msgs: Vec<Msg> = self.history[..upto]
+            .iter()
+            .filter(|m| !matches!(m, Msg::Images(_)))
+            .cloned()
+            .collect();
+        msgs.push(Msg::User(
+            "Sum up the conversation above for yourself, to continue the work with less text: what was asked, \
+             what was decided, which files were read or changed and how, what ran and with what result, and \
+             what is still open. Keep paths, names, numbers and errors exact. Plain text, no greeting."
+                .into(),
+        ));
+        let id = self.step_start(StepKind::Check, "summing up older turns");
+        let mut text = String::new();
+        let req = model::Request {
+            provider: &self.provider,
+            model: &self.model_id,
+            system,
+            messages: &msgs,
+            tools: &[],
+            effort: "off",
+            keys: &self.cfg.keys,
+        };
+        let ok = model::stream(&req, |p| {
+            if let Piece::Text(t) = p {
+                text.push_str(&t);
+            }
+        })
+        .await
+        .is_ok();
+        let text = text.trim().to_string();
+        self.step_end(
+            id,
+            if ok && !text.is_empty() { "done" } else { "not done" },
+            ok && !text.is_empty(),
+        );
+        (ok && !text.is_empty()).then_some(text)
     }
 
     fn arg<'a>(c: &'a ToolCall, k: &str) -> &'a str {
@@ -1311,6 +1382,31 @@ pub fn text_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
             }
             _ => i = at + 1,
         }
+    }
+    out
+}
+
+/// A short outline of the project: its folders with their file counts, and
+/// the files at the top that say what it is.
+fn project_map(root: &Path) -> String {
+    let files = crate::menu::list_files(root);
+    if files.is_empty() {
+        return String::new();
+    }
+    let mut folders: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut top: Vec<&str> = Vec::new();
+    for f in &files {
+        match f.split_once('/') {
+            Some((d, _)) => *folders.entry(d.to_string()).or_default() += 1,
+            None => top.push(f),
+        }
+    }
+    let mut out = format!("\n\nThe project at a glance ({} files):\n", files.len());
+    for (d, n) in folders.iter().take(40) {
+        out.push_str(&format!("  {d}/  ({n} files)\n"));
+    }
+    for f in top.iter().take(40) {
+        out.push_str(&format!("  {f}\n"));
     }
     out
 }

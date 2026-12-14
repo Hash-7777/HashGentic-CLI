@@ -464,6 +464,19 @@ pub fn object_args(v: Value) -> Value {
 
 // ── Anthropic ─────────────────────────────────────────────────────────────
 
+/// Marks the end of the conversation so far for caching: the next turn reads
+/// everything before it from the cache.
+fn cache_last(messages: &mut [Value]) {
+    let Some(last) = messages.last_mut() else { return };
+    if last["content"].is_string() {
+        let t = last["content"].take();
+        last["content"] = json!([{ "type": "text", "text": t }]);
+    }
+    if let Some(block) = last["content"].as_array_mut().and_then(|a| a.last_mut()) {
+        block["cache_control"] = json!({ "type": "ephemeral" });
+    }
+}
+
 fn anthropic_messages(messages: &[Msg]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for m in messages {
@@ -526,19 +539,27 @@ async fn stream_anthropic(req: &Request<'_>, on: &mut impl FnMut(Piece), with_th
         "max" => 32000,
         _ => 0,
     };
+    let mut messages = anthropic_messages(req.messages);
+    cache_last(&mut messages);
     let mut body = json!({
         "model": req.model,
         "max_tokens": 32000 + budget,
-        "system": req.system,
-        "messages": anthropic_messages(req.messages),
+        // The system prompt and the tools rarely change: cached, they are
+        // read again at a fraction of the cost and time.
+        "system": [{ "type": "text", "text": req.system, "cache_control": { "type": "ephemeral" } }],
+        "messages": messages,
         "stream": true,
     });
     if !req.tools.is_empty() {
-        body["tools"] = req
+        let mut tools: Vec<Value> = req
             .tools
             .iter()
             .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
             .collect();
+        if let Some(last) = tools.last_mut() {
+            last["cache_control"] = json!({ "type": "ephemeral" });
+        }
+        body["tools"] = Value::Array(tools);
     }
     if with_thinking && budget > 0 {
         body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
@@ -755,6 +776,14 @@ mod tests {
         let (p, m) = split("ollama/qwen3-coder:30b").unwrap();
         assert_eq!((p.id.as_str(), m.as_str()), ("ollama", "qwen3-coder:30b"));
         assert!(split("nobody/x").is_none());
+    }
+
+    #[test]
+    fn the_end_of_the_conversation_is_marked_for_the_cache() {
+        let mut m = anthropic_messages(&[Msg::User("hello".into())]);
+        cache_last(&mut m);
+        assert_eq!(m[0]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(m[0]["content"][0]["text"], "hello");
     }
 
     #[test]

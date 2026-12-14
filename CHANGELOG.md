@@ -4,6 +4,9 @@
 
 - No pretend model any more: the first start opens the model list, and a message sent
   before a model is picked waits and goes as soon as one is.
+- Context: the system prompt and tools are cached with Anthropic models; when the
+  conversation fills up, the older turns are summed up by the model and the newest kept word
+  for word (`/compact` does it on request); the model gets a short outline of the project.
 - More formats: older and open office formats read through LibreOffice, ZIP listed, EPUB
   read, and `convert_file` turns any office document into another format (Word to PDF,
   Excel to CSV, .doc to .docx).

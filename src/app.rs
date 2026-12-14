@@ -102,6 +102,8 @@ pub struct App {
     pub recent_models: Vec<String>,
     /// A message waiting for a model to be picked.
     pending: Option<String>,
+    /// /compact was asked for: sum up older turns at the next run.
+    compact_next: bool,
     pub keys: Keys,
     ws: Arc<Mutex<Workspace>>,
     grants: Arc<Mutex<Grants>>,
@@ -158,6 +160,7 @@ impl App {
             history: Vec::new(),
             recent_models: crate::store::load_recent_models(),
             pending: None,
+            compact_next: false,
             keys: Keys::load(),
             ws,
             grants: Arc::new(Mutex::new(Grants::default())),
@@ -666,6 +669,10 @@ impl App {
                 )));
             }
             "rewind" => self.open_rewind(),
+            "compact" => {
+                self.compact_next = true;
+                self.say("older turns are summed up at the start of the next message");
+            }
             "undo" => {
                 if self.is_running() {
                     self.say("stop the run first (esc)");
@@ -801,7 +808,7 @@ impl App {
         self.started = Instant::now();
     }
 
-    fn run_config(&self) -> harness::Config {
+    fn run_config(&mut self) -> harness::Config {
         let s = &self.settings;
         harness::Config {
             model: self.model.clone(),
@@ -816,6 +823,7 @@ impl App {
             audit: s.on("permissions.audit"),
             sandbox: s.on("permissions.sandbox"),
             network: s.word("permissions.network").to_string(),
+            compact_now: std::mem::take(&mut self.compact_next),
             tidy_at: s
                 .word("context.tidy")
                 .trim_end_matches('%')
