@@ -15,6 +15,7 @@ pub mod model;
 pub mod notch;
 pub mod office;
 pub mod predict;
+pub mod sandbox;
 pub mod secrets;
 pub mod settings;
 pub mod shell;

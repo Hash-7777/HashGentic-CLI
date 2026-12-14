@@ -17,6 +17,7 @@ at the code that makes it true.
 | **Audit log.** Every permission question and answer, every command with its exit code, every written file and every command the blocklist refused is a line in `~/.hashgentic/audit.log`. File contents never are, and anything shaped like a key is hidden. | `src/harness.rs` (`audit`) |
 | **Where requests go.** A local model is reached only at its own address on this computer. `/model` asks the local servers and only the cloud providers you gave a key to for their model lists; a conversation goes only to the model you picked. | `src/model.rs` |
 | **Keys.** Read from the environment or from `~/.hashgentic/keys.toml`, written by `/key`, readable by you only on Linux and macOS. They are never shown, never kept in message history, and sent only to their own provider. | `src/keys.rs`, `src/model.rs` |
+| **The sandbox.** The agent's commands (tests included) run inside the system sandbox on macOS (`sandbox-exec`) and inside bubblewrap on Linux when it is installed. They can write only inside the project, the temporary folders and the build caches (`~/.cargo`, `~/.npm`, `~/.cache` and the like); `.git/hooks` and `.git/config` stay closed; private places (keys, credentials, keychains, browser and mail data, shell start-up files, HashGentic's own folder) are neither read nor written; the network is closed unless **Network for commands** is on, or is ask and you allowed that command. The kernel applies this to everything the command starts, to paths as they resolve. Where there is no sandbox, every command that does more than read is asked first, in every level. | `src/sandbox.rs`, `src/harness.rs` (`command`) |
 | **Your own `!` commands** run in the project folder with the system shell, input closed, output capped at 256 KB per stream, ended after 120 seconds. The agent's commands are ended after 5 minutes. | `src/shell.rs`, `src/harness.rs` |
 | **Formula checks** run LibreOffice on a copy in a scratch folder with its own profile, ended after two minutes; your workbook is not changed. | `src/office.rs` (`recalculate`) |
 | **Past messages** are kept only in `~/.hashgentic/messages.json`, never one shaped like a key; turning off **Learn from my messages** deletes the file. | `src/store.rs`, `src/predict.rs` |
@@ -26,8 +27,9 @@ On Windows, the files in `~/.hashgentic/` take the permissions of your user fold
 
 ## Not here yet
 
-- **An operating-system sandbox** for the agent's commands. A command you allow runs with
-  your own rights. The setting exists and says so; it does nothing yet.
+- **A sandbox on Windows.** There, every command the agent wants to run is asked first.
+- **A fence for files in temporary folders.** Temporary folders stay writable, because
+  builds need them; a project kept inside one is not fenced from its neighbours there.
 - **Encrypted key storage.** Keys saved with `/key` are plain text, protected by your user
   account.
 - **Signed builds.**

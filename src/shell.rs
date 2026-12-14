@@ -28,8 +28,13 @@ pub fn command_for(line: &str) -> Command {
 /// arrival per stream) and its exit code. -1 means it could not start or was ended.
 pub async fn run(line: &str, cwd: &Path, limit: Duration) -> (String, i32) {
     let mut cmd = command_for(line);
-    cmd.current_dir(cwd)
-        .stdin(Stdio::null())
+    cmd.current_dir(cwd);
+    run_prepared(cmd, limit).await
+}
+
+/// Runs a prepared command (the sandbox's, for one) the same way.
+pub async fn run_prepared(mut cmd: Command, limit: Duration) -> (String, i32) {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);

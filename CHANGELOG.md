@@ -15,6 +15,10 @@
   write documents and decks.
 - Proof by the project's own tests after a change, with failures sent back to fix.
 - The blocklist of private places and destructive commands, and the audit log.
+- The sandbox for the agent's commands: macOS sandbox and Linux bubblewrap. Writes only in
+  the project, temporary folders and build caches; git hooks and config closed; private
+  places closed; network off, ask or on. Without a sandbox, every command is asked first.
+- Tool calls written as text by local models are understood.
 
 ## Unreleased — the screen
 

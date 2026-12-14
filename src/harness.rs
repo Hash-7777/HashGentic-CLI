@@ -35,6 +35,8 @@ const COMMAND_TIME: Duration = Duration::from_secs(300);
 pub struct Grants {
     pub edits: bool,
     pub commands: HashSet<String>,
+    /// Programs allowed the internet for the rest of the session.
+    pub network: HashSet<String>,
     pub outside_reads: bool,
 }
 
@@ -51,6 +53,9 @@ pub struct Config {
     pub window: u64,
     pub tidy_at: f64,
     pub audit: bool,
+    pub sandbox: bool,
+    /// "off", "ask" or "on".
+    pub network: String,
 }
 
 pub struct Run {
@@ -640,14 +645,19 @@ impl Run {
         }
         let read = reads_only(cmd);
         let first = cmd.split_whitespace().next().unwrap_or("").to_string();
+        let fenced = self.cfg.sandbox && crate::sandbox::available();
+        // Without a fence, every command that does more than read is asked about, even in auto.
+        let unfenced_needs_yes = self.cfg.sandbox && !fenced && !read;
         let allowed = read
-            || self.cfg.permission == Permission::Auto
+            || (self.cfg.permission == Permission::Auto && !unfenced_needs_yes)
             || self.grants.lock().expect("grants").commands.contains(&first);
         if !allowed {
             if self.cfg.permission == Permission::PlanOnly {
                 return Err("plan only is on: only commands that read are run".into());
             }
-            let action = if is_proof {
+            let action = if unfenced_needs_yes {
+                "Run without a sandbox? (none on this system)"
+            } else if is_proof {
                 "Run the tests?"
             } else {
                 "Run this command?"
@@ -655,15 +665,43 @@ impl Run {
             match self.ask(action, cmd).await {
                 Decision::Yes => {}
                 Decision::Always => {
-                    self.grants.lock().expect("grants").commands.insert(first);
+                    self.grants.lock().expect("grants").commands.insert(first.clone());
                 }
                 Decision::No(why) => return Err(format!("the person said no to running it{}", reason(&why))),
             }
         }
         let root = self.ws.lock().expect("ws").root.clone();
+        let net = match self.cfg.network.as_str() {
+            "on" => crate::sandbox::Net::On,
+            "ask" if fenced && crate::sandbox::wants_network(cmd) => {
+                if self.grants.lock().expect("grants").network.contains(&first) {
+                    crate::sandbox::Net::On
+                } else {
+                    match self.ask("Allow the internet for this command?", cmd).await {
+                        Decision::Yes => crate::sandbox::Net::On,
+                        Decision::Always => {
+                            self.grants.lock().expect("grants").network.insert(first.clone());
+                            crate::sandbox::Net::On
+                        }
+                        Decision::No(_) => crate::sandbox::Net::Off,
+                    }
+                }
+            }
+            _ => crate::sandbox::Net::Off,
+        };
         let id = self.step_start(StepKind::Run, cmd);
-        let (out, code) = crate::shell::run(cmd, &root, COMMAND_TIME).await;
-        self.audit(&format!("ran {cmd} -> exit {code}"));
+        let (out, code) = match crate::sandbox::command(cmd, &root, net).filter(|_| fenced) {
+            Some(mut c) => {
+                c.current_dir(&root);
+                crate::shell::run_prepared(c, COMMAND_TIME).await
+            }
+            None => crate::shell::run(cmd, &root, COMMAND_TIME).await,
+        };
+        self.audit(&format!(
+            "ran {cmd} -> exit {code} ({}, network {})",
+            if fenced { "sandboxed" } else { "not sandboxed" },
+            if net == crate::sandbox::Net::On { "on" } else { "off" }
+        ));
         let detail = match (code, passed_count(&out)) {
             (0, Some(p)) => p,
             (0, None) => "done".into(),

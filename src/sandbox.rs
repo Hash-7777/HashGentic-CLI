@@ -1,0 +1,375 @@
+//! The fence around the agent's commands.
+//!
+//! The blocklist judges a command by its text, and text can hide what it does.
+//! The sandbox is applied by the operating system to the command and to
+//! everything it starts, to paths as they resolve:
+//!
+//! - **writes** only inside the project, temporary folders and build caches;
+//!   inside the project, `.git/hooks` and `.git/config` stay closed, so nothing
+//!   can be planted to run later;
+//! - **private places** (keys, credentials, keychains, browser and mail data,
+//!   shell start-up files, HashGentic's own folder) are neither read nor written;
+//! - **the network** is closed unless the person allowed it.
+//!
+//! macOS: the system sandbox (`sandbox-exec`). Linux: bubblewrap (`bwrap`) when
+//! it is installed. Windows, and Linux without bubblewrap: no sandbox, and the
+//! harness asks before every command instead.
+//!
+//! The commands a person types after `!` are theirs and are not fenced.
+
+use std::path::{Path, PathBuf};
+
+/// Folders under home that are neither read nor written.
+pub const PRIVATE_DIRS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".azure",
+    ".config/gh",
+    ".config/gcloud",
+    ".config/op",
+    ".password-store",
+    ".hashgentic",
+    ".kube",
+    ".docker",
+    "Library/Keychains",
+    "Library/Cookies",
+    "Library/Safari",
+    "Library/Mail",
+    "Library/Messages",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/BraveSoftware",
+    "Library/Application Support/Firefox",
+    "Library/Application Support/Microsoft Edge",
+    ".mozilla",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".local/share/keyrings",
+];
+
+/// Files under home that are neither read nor written: credentials, and the
+/// shell's start-up files, where people export their keys.
+pub const PRIVATE_FILES: &[&str] = &[
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".config/git/credentials",
+    ".pgpass",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".vault-token",
+    ".gem/credentials",
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".config/fish/config.fish",
+];
+
+/// Caches under home that builds write to.
+pub const CACHES: &[&str] = &[
+    ".cache",
+    "Library/Caches",
+    ".cargo/registry",
+    ".cargo/git",
+    ".rustup",
+    ".npm",
+    ".pnpm-store",
+    ".yarn",
+    ".bun",
+    ".gradle",
+    ".m2",
+    "go/pkg",
+    ".nuget",
+    ".deno",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Net {
+    Off,
+    On,
+}
+
+/// Whether this system can fence commands.
+pub fn available() -> bool {
+    tool().is_some()
+}
+
+fn tool() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        let p = PathBuf::from("/usr/bin/sandbox-exec");
+        return p.is_file().then_some(p);
+    }
+    if cfg!(target_os = "linux") {
+        for p in ["/usr/bin/bwrap", "/usr/local/bin/bwrap", "/bin/bwrap"] {
+            if Path::new(p).is_file() {
+                return Some(p.into());
+            }
+        }
+    }
+    None
+}
+
+/// What the sandbox is called on this system, for the screen.
+pub fn name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "the macOS sandbox"
+    } else if cfg!(target_os = "linux") {
+        "bubblewrap"
+    } else {
+        "no sandbox"
+    }
+}
+
+fn quoted(path: &str) -> String {
+    format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn temp_dirs() -> Vec<String> {
+    let mut v = vec![
+        "/private/tmp".to_string(),
+        "/private/var/folders".to_string(),
+        "/tmp".to_string(),
+        "/var/tmp".to_string(),
+    ];
+    if let Some(t) = std::env::var_os("TMPDIR") {
+        v.push(t.to_string_lossy().trim_end_matches('/').to_string());
+    }
+    v
+}
+
+/// The macOS profile for a command working in `root`.
+pub fn macos_profile(home: &Path, root: &Path, net: Net) -> String {
+    let home = home.to_string_lossy();
+    let home = home.trim_end_matches('/');
+    let root = root.to_string_lossy();
+    let under = |rel: &str| format!("{home}/{rel}");
+    let mut private: Vec<String> = PRIVATE_DIRS
+        .iter()
+        .map(|d| format!("(subpath {})", quoted(&under(d))))
+        .collect();
+    private.extend(PRIVATE_FILES.iter().map(|f| format!("(literal {})", quoted(&under(f)))));
+    private.push("(subpath \"/Library/Keychains\")".into());
+    private.push("(regex #\"/id_(rsa|dsa|ecdsa|ed25519)[^/]*$\")".into());
+
+    let mut writable: Vec<String> = vec![format!("(subpath {})", quoted(&root))];
+    writable.extend(temp_dirs().iter().map(|t| format!("(subpath {})", quoted(t))));
+    writable.extend(CACHES.iter().map(|c| format!("(subpath {})", quoted(&under(c)))));
+    writable.push("(literal \"/dev/null\")".into());
+    writable.push("(literal \"/dev/tty\")".into());
+    writable.push("(regex #\"^/dev/(fd/|ttys|pty)\")".into());
+
+    let closed_in_root = [format!("{root}/.git/hooks"), format!("{root}/.git/config")];
+    format!(
+        "(version 1)\n(allow default)\n\
+         (deny file-read* file-write*\n  {})\n\
+         (deny file-write*\n  (require-not (require-any\n    {})))\n\
+         (deny file-write*\n  (subpath {})\n  (literal {}))\n{}",
+        private.join("\n  "),
+        writable.join("\n    "),
+        quoted(&closed_in_root[0]),
+        quoted(&closed_in_root[1]),
+        if net == Net::Off { "(deny network*)\n" } else { "" }
+    )
+}
+
+/// The bubblewrap arguments for a command working in `root` (before `sh -c`).
+pub fn bwrap_args(home: &Path, root: &Path, net: Net) -> Vec<String> {
+    let mut a: Vec<String> = [
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--die-with-parent",
+        "--new-session",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut bind = |flag: &str, p: &Path| {
+        if p.exists() {
+            let s = p.to_string_lossy().to_string();
+            a.extend([flag.to_string(), s.clone(), s]);
+        }
+    };
+    for t in ["/tmp", "/var/tmp"] {
+        bind("--bind", Path::new(t));
+    }
+    for c in CACHES {
+        bind("--bind", &home.join(c));
+    }
+    bind("--bind", root);
+    bind("--ro-bind", &root.join(".git/hooks"));
+    bind("--ro-bind", &root.join(".git/config"));
+    for d in PRIVATE_DIRS {
+        let p = home.join(d);
+        if p.is_dir() {
+            a.extend(["--tmpfs".to_string(), p.to_string_lossy().to_string()]);
+        }
+    }
+    for f in PRIVATE_FILES {
+        let p = home.join(f);
+        if p.is_file() {
+            a.extend([
+                "--ro-bind".to_string(),
+                "/dev/null".to_string(),
+                p.to_string_lossy().to_string(),
+            ]);
+        }
+    }
+    if net == Net::Off {
+        a.push("--unshare-net".into());
+    }
+    a.extend(["--chdir".to_string(), root.to_string_lossy().to_string()]);
+    a
+}
+
+/// A command that runs `line` in `root` inside the sandbox, or `None` when
+/// this system has none.
+pub fn command(line: &str, root: &Path, net: Net) -> Option<tokio::process::Command> {
+    let tool = tool()?;
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut c = tokio::process::Command::new(&tool);
+    if cfg!(target_os = "macos") {
+        c.arg("-p")
+            .arg(macos_profile(&home, &root, net))
+            .args(["/bin/sh", "-c", line]);
+    } else {
+        c.args(bwrap_args(&home, &root, net)).args(["/bin/sh", "-c", line]);
+    }
+    c.current_dir(&root);
+    Some(c)
+}
+
+/// Whether a command looks like it needs the internet: installing packages,
+/// fetching, or talking to a server.
+pub fn wants_network(line: &str) -> bool {
+    let l = line.to_lowercase();
+    let words: Vec<&str> = l.split_whitespace().collect();
+    let first = words.first().copied().unwrap_or("");
+    let second = words.get(1).copied().unwrap_or("");
+    matches!(
+        first,
+        "curl"
+            | "wget"
+            | "ssh"
+            | "scp"
+            | "rsync"
+            | "brew"
+            | "apt"
+            | "apt-get"
+            | "dnf"
+            | "pip"
+            | "pip3"
+            | "pipx"
+            | "uv"
+            | "gh"
+    ) || (matches!(first, "npm" | "pnpm" | "yarn" | "bun")
+        && matches!(
+            second,
+            "install" | "i" | "add" | "update" | "upgrade" | "publish" | "ci"
+        ))
+        || (first == "cargo" && matches!(second, "install" | "add" | "update" | "fetch" | "publish" | "search"))
+        || (first == "git" && matches!(second, "clone" | "fetch" | "pull" | "push" | "submodule"))
+        || (first == "go" && matches!(second, "get" | "install" | "mod"))
+        || l.contains("http://")
+        || l.contains("https://")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_cannot_break_out_of_its_string() {
+        assert_eq!(quoted(r#"a"b\c"#), r#""a\"b\\c""#);
+    }
+
+    #[test]
+    fn the_profile_closes_private_places_and_opens_only_the_project_for_writing() {
+        let p = macos_profile(Path::new("/Users/x"), Path::new("/Users/x/proj"), Net::Off);
+        assert!(p.contains("(subpath \"/Users/x/.ssh\")"));
+        assert!(p.contains("(literal \"/Users/x/.zshrc\")"));
+        assert!(p.contains("(subpath \"/Users/x/proj\")"));
+        assert!(p.contains("/Users/x/proj/.git/hooks"));
+        assert!(p.contains("(deny network*)"));
+        assert!(!macos_profile(Path::new("/Users/x"), Path::new("/p"), Net::On).contains("network"));
+    }
+
+    #[test]
+    fn knows_commands_that_want_the_internet() {
+        assert!(wants_network("npm install left-pad"));
+        assert!(wants_network("git pull"));
+        assert!(wants_network("curl https://example.com"));
+        assert!(!wants_network("npm test"));
+        assert!(!wants_network("cargo test"));
+        assert!(!wants_network("git status"));
+    }
+
+    #[cfg(target_os = "macos")]
+    mod on_macos {
+        use super::super::*;
+
+        fn scratch(name: &str) -> PathBuf {
+            let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("target/sandbox-{name}"));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d.canonicalize().unwrap()
+        }
+
+        async fn run(root: &Path, line: &str, net: Net) -> i32 {
+            let mut c = command(line, root, net).expect("sandbox on macOS");
+            c.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            c.status().await.unwrap().code().unwrap_or(-1)
+        }
+
+        #[tokio::test]
+        async fn writes_inside_the_project_and_not_outside() {
+            let root = scratch("write");
+            let outside = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/sandbox-outside.txt");
+            let _ = std::fs::remove_file(&outside);
+            assert_eq!(run(&root, "echo ok > inside.txt", Net::Off).await, 0);
+            assert!(root.join("inside.txt").exists());
+            assert_ne!(
+                run(&root, &format!("echo no > '{}'", outside.display()), Net::Off).await,
+                0
+            );
+            assert!(!outside.exists());
+        }
+
+        #[tokio::test]
+        async fn git_hooks_stay_closed() {
+            let root = scratch("hooks");
+            std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+            assert_ne!(run(&root, "echo x > .git/hooks/pre-commit", Net::Off).await, 0);
+            assert_eq!(run(&root, "echo x > .git/notes.txt", Net::Off).await, 0);
+        }
+
+        #[tokio::test]
+        async fn private_places_cannot_be_read() {
+            let root = scratch("private");
+            let home = std::env::var("HOME").unwrap();
+            // Listing the folder is refused whether or not it exists.
+            assert_ne!(
+                run(
+                    &root,
+                    &format!("ls '{home}/.ssh' >/dev/null 2>&1 && cat '{home}/.zshrc' > /dev/null"),
+                    Net::Off
+                )
+                .await,
+                0
+            );
+        }
+    }
+}

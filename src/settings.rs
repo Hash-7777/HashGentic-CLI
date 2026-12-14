@@ -55,9 +55,9 @@ pub const ROWS: &[Row] = &[
     Row { section: "Permissions", key: "permissions.level", label: "Permission level", choices: &["ask before changes", "accept edits", "plan only", "auto"], default: 0,
           help: "shift+tab changes it while you work. Auto still asks before anything outside the project." },
     Row { section: "Permissions", key: "permissions.sandbox", label: "Sandbox", choices: &["on", "off"], default: 0,
-          help: "Not built yet: the agent's commands run with your own rights. The blocklist and the permission level still apply." },
+          help: "Fences the agent's commands: writes only in the project, private places closed, internet as set below. macOS sandbox, or bubblewrap on Linux; elsewhere each command is asked first." },
     Row { section: "Permissions", key: "permissions.network", label: "Network for commands", choices: &["off", "ask", "on"], default: 0,
-          help: "Whether commands the agent runs may reach the internet." },
+          help: "Off closes it for agent commands. Ask asks when a command installs or fetches. On leaves it open." },
     Row { section: "Permissions", key: "permissions.audit", label: "Audit log", choices: &["on", "off"], default: 0,
           help: "Writes every decision to ~/.hashgentic/audit.log on this computer." },
 

@@ -812,6 +812,8 @@ impl App {
             questions: s.word("thinking.questions").to_string(),
             window: s.window(),
             audit: s.on("permissions.audit"),
+            sandbox: s.on("permissions.sandbox"),
+            network: s.word("permissions.network").to_string(),
             tidy_at: s
                 .word("context.tidy")
                 .trim_end_matches('%')

@@ -16,9 +16,8 @@ It plans, asks before it changes anything, and proves the change with your own t
 </div>
 
 > **Where it stands.** An early preview. It works on your files with local models
-> (Ollama, LM Studio) or cloud models with your own key, under your permission. Not built
-> yet: the operating-system sandbox for the agent's commands (they run with your own
-> rights; the blocklist and the permission level still apply) and ready-made downloads.
+> (Ollama, LM Studio) or cloud models with your own key, under your permission, and fences
+> the agent's commands with the system sandbox on macOS and Linux.
 > A **pretend model** that plays a scripted run and changes nothing is there to try every
 > screen first.
 
@@ -162,12 +161,18 @@ are kept now and take effect with the real agent.
   destructive commands, at every permission level.
 - **Read before change.** A file is changed only after the agent read it and only if it
   has not changed since; the old bytes are kept so `/undo` can put them back.
+- **A sandbox around the agent's commands.** On macOS (the system sandbox) and on Linux
+  (bubblewrap, when installed) they can write only inside the project, temporary folders and
+  build caches; `.git/hooks` and `.git/config` stay closed; private places cannot be read;
+  and the internet is closed unless you allow it (Network: off, ask or on). Where there is
+  no sandbox (Windows, or Linux without bubblewrap) every command is asked first, even in
+  auto. Your own `!` commands are yours and are not fenced.
 - **Audit log.** Every permission question and its answer, every command and every
   written file is a line in
   `~/.hashgentic/audit.log` on your computer.
-- **What it is not, yet:** there is no operating-system sandbox, so the commands you allow
-  run with your own rights; keys saved with `/key` are plain text in
-  `~/.hashgentic/keys.toml`, readable by you only, not encrypted; the build is not signed.
+- **What it is not, yet:** keys saved with `/key` are plain text in
+  `~/.hashgentic/keys.toml`, readable by you only, not encrypted; there is no sandbox on
+  Windows; the build is not signed.
 
 Every line above points at code in [docs/SECURITY.md](docs/SECURITY.md).
 
@@ -176,7 +181,7 @@ Every line above points at code in [docs/SECURITY.md](docs/SECURITY.md).
 1. **The screen** — done.
 2. **The agent** — done: local and cloud models, file tools under your permission, Word,
    Excel and PowerPoint, the blocklist, undo and the audit log.
-3. **The fence** — the sandbox for the agent's commands on Linux, macOS and Windows.
+3. **The fence** — done on macOS and Linux; Windows asks before every command.
 4. **Release** — signed tags and downloads for all three systems.
 
 ## Building and checking

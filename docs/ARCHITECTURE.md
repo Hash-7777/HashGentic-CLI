@@ -20,6 +20,7 @@ tools.rs       reading, finding, searching and changing files; read-before-chang
 diff.rs        line diffs of a change
 office.rs      Word, Excel and PowerPoint: read, write, edit cells, check formulas
 denylist.rs    the blocklist of private places and destructive commands
+sandbox.rs     the fence around the agent's commands: macOS sandbox, Linux bubblewrap
 demo.rs        the pretend model: a scripted run in those events
 shell.rs       your own ! commands
 store.rs       past messages on disk
