@@ -68,20 +68,30 @@ Every picture here is drawn from the real screen buffer by
 
 ## Install
 
-Build it with Rust 1.85 or newer:
+**Linux and macOS:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic/main/scripts/install.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/Hash-7777/HashGentic/main/scripts/install.ps1 | iex
+```
+
+Both download the build for your system from the latest release, check its checksum,
+and put `hashgentic` on your path. Or build it yourself with Rust 1.85 or newer:
 
 ```bash
 cargo install --git https://github.com/Hash-7777/HashGentic
 ```
 
-This puts the `hashgentic` command on your path (in `~/.cargo/bin`). Then, in any
-project folder:
+Then, in any project folder:
 
 ```bash
 hashgentic
 ```
-
-Ready-made downloads for Linux, macOS and Windows come with the first release.
 
 ## Models
 
