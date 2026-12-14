@@ -284,35 +284,53 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect, from: usize) {
 
 fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
     let t = &app.theme;
-    let ind = " ".repeat(indent(width));
-    let mut out = vec![
-        Line::from(vec![
-            Span::raw(ind.clone()),
-            Span::styled("Tell me what to build or fix in this folder.", t.text()),
-        ]),
-        Line::default(),
-        Line::from(vec![
-            Span::raw(ind.clone()),
-            Span::styled("@", t.gold()),
-            Span::styled(" adds a file    ", t.dim()),
-            Span::styled("/", t.gold()),
-            Span::styled(" commands    ", t.dim()),
-            Span::styled("!", t.gold()),
-            Span::styled(" runs your own command    ", t.dim()),
-            Span::styled("?", t.gold()),
-            Span::styled(" keys", t.dim()),
-        ]),
-    ];
-    if app.model == crate::demo::NAME {
-        out.push(Line::default());
-        out.push(Line::from(vec![
-            Span::raw(ind),
+    let ind = indent(width);
+    let max = (width as usize).saturating_sub(2);
+    // Every line wraps to the window, so nothing is ever cut at the edge.
+    let para = |spans: Vec<Span<'static>>| wrap::wrap_spans(&spans, max, None, ind);
+    let mut out = Vec::new();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    if home.as_deref() == Some(app.cwd.as_path()) {
+        out.extend(para(vec![
+            Span::styled("This is your home folder. ", t.gold()),
             Span::styled(
-                "The pretend model plays a scripted run and changes nothing. /model picks a real one.",
-                t.faint(),
+                "HashGentic works on the folder it starts in, so open it inside a project: cd into it first, or start it with -C <folder>.",
+                t.text(),
             ),
         ]));
+        out.push(Line::default());
     }
+    if app.model == crate::demo::NAME {
+        out.extend(para(vec![
+            Span::styled("First, pick a model: ", t.text()),
+            Span::styled("/model", t.gold_bright()),
+            Span::styled(
+                " lists the ones on this computer (Ollama, LM Studio) and in the cloud (/key adds a key).",
+                t.text(),
+            ),
+        ]));
+        out.push(Line::default());
+        out.extend(para(vec![Span::styled(
+            "Until then, the pretend model plays a scripted run so you can see every screen. It changes nothing.",
+            t.faint(),
+        )]));
+    } else {
+        out.extend(para(vec![Span::styled(
+            "Tell me what to build or fix in this folder.",
+            t.text(),
+        )]));
+    }
+    out.push(Line::default());
+    out.extend(para(vec![
+        Span::styled("@", t.gold()),
+        Span::styled(" adds a file    ", t.dim()),
+        Span::styled("/", t.gold()),
+        Span::styled(" commands    ", t.dim()),
+        Span::styled("!", t.gold()),
+        Span::styled(" runs your own command    ", t.dim()),
+        Span::styled("?", t.gold()),
+        Span::styled(" keys", t.dim()),
+    ]));
     out
 }
 

@@ -209,6 +209,29 @@ fn prediction_shows_faint_after_the_caret() {
 }
 
 #[test]
+fn the_welcome_screen_wraps_at_every_width() {
+    for w in [30u16, 44, 60, 84, 120] {
+        let mut a = app();
+        a.cwd = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
+        let s = shot(&mut a, w, 60);
+        for line in s.lines() {
+            let inner = line.trim_start_matches('"').trim_end_matches('"');
+            assert!(
+                unicode_width::UnicodeWidthStr::width(inner) <= w as usize,
+                "width {w}: {line}"
+            );
+            // No word may be cut at the right edge: the last cell of a row is blank.
+            assert!(
+                inner.ends_with(' ') || inner.chars().count() < w as usize,
+                "width {w}: {line}"
+            );
+        }
+        assert!(s.contains("/model"), "{s}");
+        assert!(s.contains("home folder"), "{s}");
+    }
+}
+
+#[test]
 fn never_wider_than_the_window() {
     for w in [30u16, 40, 52, 64, 80, 100, 140] {
         let mut a = app();
