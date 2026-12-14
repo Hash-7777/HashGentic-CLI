@@ -25,6 +25,13 @@ clap = { version = "4", features = ["derive"] }
 unicode-width = "0.2"
 unicode-segmentation = "1"
 pulldown-cmark = { version = "0.12", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+calamine = "0.40"
+rust_xlsxwriter = "0.106"
+umya-spreadsheet = "3"
+docx-rs = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+quick-xml = "0.38"
 
 [dev-dependencies]
 insta = "1"

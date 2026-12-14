@@ -1,0 +1,704 @@
+//! Talking to models: local ones (Ollama, LM Studio) and cloud ones with the
+//! person's own key. Two ways of speaking cover them all: the OpenAI-style chat
+//! API (Ollama, LM Studio and most cloud providers) and Anthropic's messages
+//! API. Both stream, so answers, thinking and tool calls arrive as they are
+//! written.
+//!
+//! Model lists are asked of each provider, never written into the code: a
+//! hard-coded list goes stale as providers retire models.
+
+use crate::keys::Keys;
+use futures::StreamExt;
+use serde_json::{json, Value};
+use std::time::Duration;
+
+/// A provider HashGentic can talk to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Provider {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub base: String,
+    pub local: bool,
+    pub wire: Wire,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wire {
+    OpenAi,
+    Anthropic,
+}
+
+/// Cloud providers: id, label, API base, and the key name looked up.
+pub const CLOUD: &[(&str, &str, &str, Wire)] = &[
+    ("openai", "OpenAI", "https://api.openai.com/v1", Wire::OpenAi),
+    (
+        "anthropic",
+        "Anthropic",
+        "https://api.anthropic.com/v1",
+        Wire::Anthropic,
+    ),
+    (
+        "gemini",
+        "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        Wire::OpenAi,
+    ),
+    ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", Wire::OpenAi),
+    ("groq", "Groq", "https://api.groq.com/openai/v1", Wire::OpenAi),
+    ("deepseek", "DeepSeek", "https://api.deepseek.com/v1", Wire::OpenAi),
+    ("mistral", "Mistral", "https://api.mistral.ai/v1", Wire::OpenAi),
+    ("moonshot", "Moonshot", "https://api.moonshot.ai/v1", Wire::OpenAi),
+    ("cerebras", "Cerebras", "https://api.cerebras.ai/v1", Wire::OpenAi),
+    ("xai", "xAI", "https://api.x.ai/v1", Wire::OpenAi),
+];
+
+pub fn ollama_base() -> String {
+    let h = std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://localhost:11434".into());
+    let h = if h.starts_with("http") {
+        h
+    } else {
+        format!("http://{h}")
+    };
+    format!("{}/v1", h.trim_end_matches('/'))
+}
+
+pub fn lmstudio_base() -> String {
+    std::env::var("LMSTUDIO_URL").unwrap_or_else(|_| "http://localhost:1234/v1".into())
+}
+
+pub fn provider(id: &str) -> Option<Provider> {
+    match id {
+        "ollama" => Some(Provider {
+            id: "ollama",
+            label: "Ollama",
+            base: ollama_base(),
+            local: true,
+            wire: Wire::OpenAi,
+        }),
+        "lmstudio" => Some(Provider {
+            id: "lmstudio",
+            label: "LM Studio",
+            base: lmstudio_base(),
+            local: true,
+            wire: Wire::OpenAi,
+        }),
+        _ => CLOUD.iter().find(|c| c.0 == id).map(|c| Provider {
+            id: c.0,
+            label: c.1,
+            base: c.2.to_string(),
+            local: false,
+            wire: c.3,
+        }),
+    }
+}
+
+/// A model as it is stored: `provider/model`, like `ollama/qwen3-coder:30b`.
+pub fn split(full: &str) -> Option<(Provider, String)> {
+    let (p, m) = full.split_once('/')?;
+    Some((provider(p)?, m.to_string()))
+}
+
+// ── Conversation ──────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: Value,
+}
+
+#[derive(Clone, Debug)]
+pub enum Msg {
+    User(String),
+    Assistant {
+        text: String,
+        calls: Vec<ToolCall>,
+        /// Thinking blocks as the provider sent them, kept so they can be sent
+        /// back where the provider requires it.
+        thinking: Vec<Value>,
+    },
+    Tool {
+        id: String,
+        name: String,
+        content: String,
+    },
+}
+
+pub struct ToolSpec {
+    pub name: &'static str,
+    pub description: String,
+    pub schema: Value,
+}
+
+/// What a stream gives, piece by piece.
+#[derive(Debug)]
+pub enum Piece {
+    Text(String),
+    Thinking(String),
+    Call(ToolCall),
+    /// A whole thinking block, to send back later (Anthropic).
+    ThinkingBlock(Value),
+    Usage {
+        input: u64,
+        output: u64,
+    },
+}
+
+pub struct Request<'a> {
+    pub provider: &'a Provider,
+    pub model: &'a str,
+    pub system: &'a str,
+    pub messages: &'a [Msg],
+    pub tools: &'a [ToolSpec],
+    /// "off", "low", "medium", "high" or "max".
+    pub effort: &'a str,
+    pub keys: &'a Keys,
+}
+
+fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .user_agent(concat!("hashgentic/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("http client")
+}
+
+/// Streams one model turn, calling `on` for every piece. Returns an error
+/// string a person can read.
+pub async fn stream(req: &Request<'_>, mut on: impl FnMut(Piece)) -> Result<(), String> {
+    match req.provider.wire {
+        Wire::OpenAi => stream_openai(req, &mut on).await,
+        Wire::Anthropic => stream_anthropic(req, &mut on, true).await,
+    }
+}
+
+fn key_for(req: &Request) -> Result<Option<String>, String> {
+    if req.provider.local {
+        return Ok(None);
+    }
+    req.keys.get(req.provider.id).map(Some).ok_or_else(|| {
+        format!(
+            "no key for {}: add one with /key {} <your key>",
+            req.provider.label, req.provider.id
+        )
+    })
+}
+
+/// Reads server-sent events from a response, calling `on_data` with each
+/// `data:` payload.
+async fn sse(resp: reqwest::Response, mut on_data: impl FnMut(&str) -> bool) -> Result<(), String> {
+    let mut body = resp.bytes_stream();
+    let mut buf = String::new();
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|e| format!("the connection broke: {e}"))?;
+        buf.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(nl) = buf.find('\n') {
+            let line = buf[..nl].trim_end_matches('\r').to_string();
+            buf.drain(..=nl);
+            if let Some(data) = line.strip_prefix("data:") {
+                let data = data.trim();
+                if data == "[DONE]" {
+                    return Ok(());
+                }
+                if !on_data(data) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn check(resp: reqwest::Response, label: &str) -> Result<reqwest::Response, String> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let code = resp.status().as_u16();
+    let text = resp.text().await.unwrap_or_default();
+    let detail: String = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.pointer("/error"))
+                .or_else(|| v.pointer("/message"))
+                .and_then(|m| m.as_str().map(str::to_string))
+        })
+        .unwrap_or_else(|| text.chars().take(240).collect());
+    let hint = match code {
+        401 | 403 => " (check the key with /key)",
+        404 => " (is the model name right? /model lists what is there)",
+        429 => " (rate limit or quota reached; try again later)",
+        _ => "",
+    };
+    Err(format!(
+        "{label} answered {code}: {}{hint}",
+        crate::secrets::redact(&detail)
+    ))
+}
+
+// ── OpenAI-style ──────────────────────────────────────────────────────────
+
+fn openai_messages(system: &str, messages: &[Msg]) -> Vec<Value> {
+    let mut out = vec![json!({ "role": "system", "content": system })];
+    for m in messages {
+        match m {
+            Msg::User(t) => out.push(json!({ "role": "user", "content": t })),
+            Msg::Assistant { text, calls, .. } => {
+                let mut v = json!({ "role": "assistant", "content": text });
+                if !calls.is_empty() {
+                    v["tool_calls"] = calls
+                        .iter()
+                        .map(|c| json!({ "id": c.id, "type": "function", "function": { "name": c.name, "arguments": c.args.to_string() } }))
+                        .collect();
+                }
+                out.push(v);
+            }
+            Msg::Tool { id, name, content } => {
+                out.push(json!({ "role": "tool", "tool_call_id": id, "name": name, "content": content }))
+            }
+        }
+    }
+    out
+}
+
+/// Splits text into what is inside `<think>` tags and what is not, across
+/// chunk boundaries. Local reasoning models write their thinking this way.
+#[derive(Default)]
+pub struct ThinkSplitter {
+    inside: bool,
+    pending: String,
+}
+
+impl ThinkSplitter {
+    pub fn feed(&mut self, chunk: &str, on: &mut impl FnMut(Piece)) {
+        self.pending.push_str(chunk);
+        loop {
+            let tag = if self.inside { "</think>" } else { "<think>" };
+            if let Some(i) = self.pending.find(tag) {
+                let before: String = self.pending.drain(..i).collect();
+                self.pending.drain(..tag.len());
+                self.emit(before, on);
+                self.inside = !self.inside;
+                continue;
+            }
+            // Keep a possible partial tag at the end for the next chunk.
+            let keep = (1..tag.len())
+                .rev()
+                .find(|&k| self.pending.ends_with(&tag[..k]))
+                .unwrap_or(0);
+            let cut = self.pending.len() - keep;
+            let out: String = self.pending.drain(..cut).collect();
+            self.emit(out, on);
+            return;
+        }
+    }
+
+    fn emit(&self, s: String, on: &mut impl FnMut(Piece)) {
+        if s.is_empty() {
+            return;
+        }
+        on(if self.inside {
+            Piece::Thinking(s)
+        } else {
+            Piece::Text(s)
+        });
+    }
+}
+
+async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<(), String> {
+    let key = key_for(req)?;
+    let mut body = json!({
+        "model": req.model,
+        "messages": openai_messages(req.system, req.messages),
+        "stream": true,
+    });
+    if !req.tools.is_empty() {
+        body["tools"] = req
+            .tools
+            .iter()
+            .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.schema } }))
+            .collect();
+    }
+    if !req.provider.local {
+        body["stream_options"] = json!({ "include_usage": true });
+    }
+    if req.provider.id == "openai" && req.effort != "off" {
+        let e = match req.effort {
+            "low" => "low",
+            "medium" => "medium",
+            _ => "high",
+        };
+        body["reasoning_effort"] = json!(e);
+    }
+    let mut r = client()
+        .post(format!("{}/chat/completions", req.provider.base))
+        .json(&body);
+    if let Some(k) = key {
+        r = r.bearer_auth(k);
+    }
+    let resp = r.send().await.map_err(|e| unreachable_msg(req.provider, &e))?;
+    let resp = check(resp, req.provider.label).await?;
+
+    // Tool calls arrive in pieces, by index.
+    let mut calls: Vec<(String, String, String)> = Vec::new();
+    let mut think = ThinkSplitter::default();
+    sse(resp, |data| {
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return true;
+        };
+        if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
+            on(Piece::Usage {
+                input: u["prompt_tokens"].as_u64().unwrap_or(0),
+                output: u["completion_tokens"].as_u64().unwrap_or(0),
+            });
+        }
+        let Some(delta) = v.pointer("/choices/0/delta") else {
+            return true;
+        };
+        for k in ["reasoning_content", "reasoning"] {
+            if let Some(t) = delta.get(k).and_then(Value::as_str) {
+                if !t.is_empty() {
+                    on(Piece::Thinking(t.to_string()));
+                }
+            }
+        }
+        if let Some(t) = delta.get("content").and_then(Value::as_str) {
+            think.feed(t, on);
+        }
+        if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
+            for tc in tcs {
+                let i = tc["index"].as_u64().unwrap_or(calls.len() as u64) as usize;
+                while calls.len() <= i {
+                    calls.push(Default::default());
+                }
+                if let Some(id) = tc["id"].as_str() {
+                    calls[i].0 = id.to_string();
+                }
+                if let Some(n) = tc.pointer("/function/name").and_then(Value::as_str) {
+                    calls[i].1.push_str(n);
+                }
+                if let Some(a) = tc.pointer("/function/arguments").and_then(Value::as_str) {
+                    calls[i].2.push_str(a);
+                }
+            }
+        }
+        true
+    })
+    .await?;
+    for (n, (id, name, args)) in calls.into_iter().enumerate() {
+        if name.is_empty() {
+            continue;
+        }
+        let args = serde_json::from_str(&args).unwrap_or_else(|_| json!({ "_unreadable": args }));
+        let id = if id.is_empty() { format!("call_{n}") } else { id };
+        on(Piece::Call(ToolCall { id, name, args }));
+    }
+    Ok(())
+}
+
+// ── Anthropic ─────────────────────────────────────────────────────────────
+
+fn anthropic_messages(messages: &[Msg]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for m in messages {
+        match m {
+            Msg::User(t) => out.push(json!({ "role": "user", "content": t })),
+            Msg::Assistant { text, calls, thinking } => {
+                let mut content: Vec<Value> = thinking.clone();
+                if !text.is_empty() {
+                    content.push(json!({ "type": "text", "text": text }));
+                }
+                for c in calls {
+                    content.push(json!({ "type": "tool_use", "id": c.id, "name": c.name, "input": c.args }));
+                }
+                if content.is_empty() {
+                    content.push(json!({ "type": "text", "text": "(no text)" }));
+                }
+                out.push(json!({ "role": "assistant", "content": content }));
+            }
+            Msg::Tool { id, content, .. } => {
+                let block = json!({ "type": "tool_result", "tool_use_id": id, "content": content });
+                // Results of one turn go together in one user message.
+                if let Some(last) = out.last_mut() {
+                    if last["role"] == "user" && last["content"].is_array() {
+                        last["content"].as_array_mut().expect("array").push(block);
+                        continue;
+                    }
+                }
+                out.push(json!({ "role": "user", "content": [block] }));
+            }
+        }
+    }
+    out
+}
+
+async fn stream_anthropic(req: &Request<'_>, on: &mut impl FnMut(Piece), with_thinking: bool) -> Result<(), String> {
+    let key = key_for(req)?.unwrap_or_default();
+    let budget = match req.effort {
+        "low" => 2048,
+        "medium" => 6000,
+        "high" => 16000,
+        "max" => 32000,
+        _ => 0,
+    };
+    let mut body = json!({
+        "model": req.model,
+        "max_tokens": 32000 + budget,
+        "system": req.system,
+        "messages": anthropic_messages(req.messages),
+        "stream": true,
+    });
+    if !req.tools.is_empty() {
+        body["tools"] = req
+            .tools
+            .iter()
+            .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema }))
+            .collect();
+    }
+    if with_thinking && budget > 0 {
+        body["thinking"] = json!({ "type": "enabled", "budget_tokens": budget });
+    }
+    let resp = client()
+        .post(format!("{}/messages", req.provider.base))
+        .header("x-api-key", key)
+        .header("anthropic-version", "2023-06-01")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| unreachable_msg(req.provider, &e))?;
+    if resp.status().as_u16() == 400 && with_thinking && budget > 0 {
+        // A model without extended thinking refuses the field: ask again without it.
+        let text = resp.text().await.unwrap_or_default();
+        if text.contains("thinking") {
+            return Box::pin(stream_anthropic(req, on, false)).await;
+        }
+        return Err(format!(
+            "{} answered 400: {}",
+            req.provider.label,
+            crate::secrets::redact(&text)
+        ));
+    }
+    let resp = check(resp, req.provider.label).await?;
+
+    // Blocks by index: (kind, id, name, text or json, signature).
+    let mut blocks: Vec<(String, String, String, String, String)> = Vec::new();
+    sse(resp, |data| {
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return true;
+        };
+        match v["type"].as_str().unwrap_or("") {
+            "message_start" => {
+                if let Some(u) = v.pointer("/message/usage") {
+                    on(Piece::Usage {
+                        input: u["input_tokens"].as_u64().unwrap_or(0),
+                        output: 0,
+                    });
+                }
+            }
+            "content_block_start" => {
+                let i = v["index"].as_u64().unwrap_or(0) as usize;
+                while blocks.len() <= i {
+                    blocks.push(Default::default());
+                }
+                let b = &v["content_block"];
+                blocks[i].0 = b["type"].as_str().unwrap_or("").to_string();
+                blocks[i].1 = b["id"].as_str().unwrap_or("").to_string();
+                blocks[i].2 = b["name"].as_str().unwrap_or("").to_string();
+            }
+            "content_block_delta" => {
+                let i = v["index"].as_u64().unwrap_or(0) as usize;
+                let d = &v["delta"];
+                match d["type"].as_str().unwrap_or("") {
+                    "text_delta" => on(Piece::Text(d["text"].as_str().unwrap_or("").to_string())),
+                    "thinking_delta" => {
+                        let t = d["thinking"].as_str().unwrap_or("");
+                        if let Some(b) = blocks.get_mut(i) {
+                            b.3.push_str(t);
+                        }
+                        on(Piece::Thinking(t.to_string()));
+                    }
+                    "signature_delta" => {
+                        if let Some(b) = blocks.get_mut(i) {
+                            b.4.push_str(d["signature"].as_str().unwrap_or(""));
+                        }
+                    }
+                    "input_json_delta" => {
+                        if let Some(b) = blocks.get_mut(i) {
+                            b.3.push_str(d["partial_json"].as_str().unwrap_or(""));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let i = v["index"].as_u64().unwrap_or(0) as usize;
+                if let Some(b) = blocks.get(i) {
+                    match b.0.as_str() {
+                        "tool_use" => {
+                            let args = if b.3.trim().is_empty() {
+                                json!({})
+                            } else {
+                                serde_json::from_str(&b.3).unwrap_or_else(|_| json!({ "_unreadable": b.3 }))
+                            };
+                            on(Piece::Call(ToolCall {
+                                id: b.1.clone(),
+                                name: b.2.clone(),
+                                args,
+                            }));
+                        }
+                        "thinking" => on(Piece::ThinkingBlock(
+                            json!({ "type": "thinking", "thinking": b.3, "signature": b.4 }),
+                        )),
+                        _ => {}
+                    }
+                }
+            }
+            "message_delta" => {
+                if let Some(o) = v.pointer("/usage/output_tokens").and_then(Value::as_u64) {
+                    on(Piece::Usage { input: 0, output: o });
+                }
+            }
+            "error" => {
+                on(Piece::Text(format!(
+                    "\n\n{}",
+                    v.pointer("/error/message").and_then(Value::as_str).unwrap_or("error")
+                )));
+                return false;
+            }
+            _ => {}
+        }
+        true
+    })
+    .await
+}
+
+fn unreachable_msg(p: &Provider, e: &reqwest::Error) -> String {
+    if p.local {
+        format!("{} is not answering at {} (is it running?)", p.label, p.base)
+    } else if e.is_timeout() {
+        format!("{} took too long to answer", p.label)
+    } else {
+        format!("{} could not be reached ({e})", p.label)
+    }
+}
+
+// ── Model lists ───────────────────────────────────────────────────────────
+
+/// The models a provider has, asked of the provider itself.
+pub async fn list(p: &Provider, keys: &Keys) -> Result<Vec<String>, String> {
+    let mut r = client()
+        .get(format!("{}/models", p.base))
+        .timeout(Duration::from_secs(6));
+    if !p.local {
+        let k = keys.get(p.id).ok_or("no key")?;
+        r = match p.wire {
+            Wire::Anthropic => r.header("x-api-key", k).header("anthropic-version", "2023-06-01"),
+            Wire::OpenAi => r.bearer_auth(k),
+        };
+    }
+    let resp = r.send().await.map_err(|e| unreachable_msg(p, &e))?;
+    let resp = check(resp, p.label).await?;
+    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let mut ids: Vec<String> = v["data"]
+        .as_array()
+        .or_else(|| v["models"].as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| {
+                    m["id"]
+                        .as_str()
+                        .or_else(|| m["name"].as_str())
+                        .map(|s| s.trim_start_matches("models/").to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.retain(|id| {
+        !["embed", "whisper", "tts", "dall-e", "image", "moderation", "audio"]
+            .iter()
+            .any(|w| id.contains(w))
+    });
+    ids.sort();
+    Ok(ids)
+}
+
+/// Every model that can be reached now: local servers that answer, and cloud
+/// providers that have a key. Runs the lookups together.
+pub async fn discover(keys: &Keys) -> Vec<(String, bool)> {
+    let mut providers: Vec<Provider> = vec![provider("ollama").expect("known"), provider("lmstudio").expect("known")];
+    for c in CLOUD {
+        if keys.get(c.0).is_some() {
+            providers.push(provider(c.0).expect("known"));
+        }
+    }
+    let lookups = providers.iter().map(|p| async move { (p, list(p, keys).await) });
+    let results = futures::future::join_all(lookups).await;
+    let mut out = Vec::new();
+    for (p, r) in results {
+        if let Ok(ids) = r {
+            for id in ids {
+                out.push((format!("{}/{id}", p.id), p.local));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_thinking_tags_across_chunks() {
+        let mut s = ThinkSplitter::default();
+        let mut out = Vec::new();
+        for c in ["<thi", "nk>plan it</th", "ink>Answer"] {
+            s.feed(c, &mut |p| out.push(format!("{p:?}")));
+        }
+        assert_eq!(out, vec!["Thinking(\"plan it\")", "Text(\"Answer\")"]);
+    }
+
+    #[test]
+    fn knows_local_and_cloud_providers() {
+        assert!(provider("ollama").unwrap().local);
+        assert!(!provider("openai").unwrap().local);
+        let (p, m) = split("ollama/qwen3-coder:30b").unwrap();
+        assert_eq!((p.id, m.as_str()), ("ollama", "qwen3-coder:30b"));
+        assert!(split("nobody/x").is_none());
+    }
+
+    #[test]
+    fn tool_results_of_one_turn_share_a_message() {
+        let msgs = vec![
+            Msg::Assistant {
+                text: String::new(),
+                calls: vec![
+                    ToolCall {
+                        id: "a".into(),
+                        name: "read_file".into(),
+                        args: json!({}),
+                    },
+                    ToolCall {
+                        id: "b".into(),
+                        name: "read_file".into(),
+                        args: json!({}),
+                    },
+                ],
+                thinking: vec![],
+            },
+            Msg::Tool {
+                id: "a".into(),
+                name: "read_file".into(),
+                content: "1".into(),
+            },
+            Msg::Tool {
+                id: "b".into(),
+                name: "read_file".into(),
+                content: "2".into(),
+            },
+        ];
+        let v = anthropic_messages(&msgs);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[1]["content"].as_array().unwrap().len(), 2);
+    }
+}

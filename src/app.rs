@@ -4,15 +4,19 @@
 use crate::agent::{AgentEvent, Decision, Reply};
 use crate::composer::Composer;
 use crate::demo;
+use crate::harness::{self, Grants};
+use crate::keys::Keys;
 use crate::menu;
 use crate::predict;
 use crate::settings::{self, Permission, Settings};
 use crate::store;
 use crate::theme::Theme;
+use crate::tools::{Undo, Workspace};
 use crate::transcript::{Kind, StepState, Transcript};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio::task::AbortHandle;
@@ -22,14 +26,30 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Messages into the main loop from tasks the screen started.
 pub enum Msg {
     Agent(u64, AgentEvent),
-    Shell { cell: usize, output: String, code: i32 },
+    Shell {
+        cell: usize,
+        output: String,
+        code: i32,
+    },
+    /// Models found by /model: `provider/model` and whether it runs on this computer.
+    Models(Vec<(String, bool)>),
 }
 
 pub enum Overlay {
     None,
     Settings(settings::Screen),
-    Rewind { selected: usize },
-    History { query: String, selected: usize },
+    Rewind {
+        selected: usize,
+    },
+    History {
+        query: String,
+        selected: usize,
+    },
+    Models {
+        list: Option<Vec<(String, bool)>>,
+        query: String,
+        selected: usize,
+    },
 }
 
 struct RunHandle {
@@ -78,6 +98,12 @@ pub struct App {
     plan_cell: Option<usize>,
     steps: HashMap<u64, usize>,
     pub pace: demo::Pace,
+    /// The conversation as the model knows it.
+    pub history: Vec<crate::model::Msg>,
+    pub keys: Keys,
+    ws: Arc<Mutex<Workspace>>,
+    grants: Arc<Mutex<Grants>>,
+    undo: Arc<Mutex<Undo>>,
 }
 
 /// A notice that disappears after a few seconds.
@@ -85,6 +111,8 @@ const NOTE_FOR: Duration = Duration::from_secs(4);
 
 impl App {
     pub fn new(settings: Settings, cwd: PathBuf, tx: UnboundedSender<Msg>) -> App {
+        let undo: Arc<Mutex<Undo>> = Arc::default();
+        let ws = Arc::new(Mutex::new(Workspace::new(cwd.clone(), undo.clone())));
         let theme = Theme::new(settings.word("look.theme"), settings.word("look.marks"));
         let past = if settings.on("look.learn") {
             store::load()
@@ -97,7 +125,7 @@ impl App {
             composer: Composer::default(),
             past,
             cwd,
-            model: demo::NAME.to_string(),
+            model: settings.model_name(),
             used: 0,
             overlay: Overlay::None,
             popup_selected: 0,
@@ -126,6 +154,11 @@ impl App {
             plan_cell: None,
             steps: HashMap::new(),
             pace: demo::Pace::default(),
+            history: Vec::new(),
+            keys: Keys::load(),
+            ws,
+            grants: Arc::new(Mutex::new(Grants::default())),
+            undo,
             settings,
         };
         for u in std::mem::take(&mut app.settings.unknown) {
@@ -286,6 +319,7 @@ impl App {
             Overlay::Settings(_) => return self.settings_key(k),
             Overlay::Rewind { .. } => return self.rewind_key(k),
             Overlay::History { .. } => return self.history_key(k),
+            Overlay::Models { .. } => return self.models_key(k),
             Overlay::None => {}
         }
         if let Some(i) = self.waiting_question() {
@@ -604,7 +638,8 @@ impl App {
         match name {
             "help" | "keys" | "?" => self.show_keys(),
             "settings" | "config" => self.overlay = Overlay::Settings(settings::Screen::default()),
-            "model" => self.overlay = Overlay::Settings(settings::Screen::open_at("Model")),
+            "model" | "models" => self.open_models(),
+            "key" | "keys-set" => self.set_key(_arg),
             "thinking" => self.overlay = Overlay::Settings(settings::Screen::open_at("Thinking")),
             "permissions" => self.overlay = Overlay::Settings(settings::Screen::open_at("Permissions")),
             "plan" => {
@@ -628,9 +663,25 @@ impl App {
             }
             "rewind" => self.open_rewind(),
             "undo" => {
-                self.transcript.push(Kind::Notice(
-                    "Nothing to undo: the pretend model shows changes but writes no files.".into(),
-                ));
+                if self.is_running() {
+                    self.say("stop the run first (esc)");
+                    return;
+                }
+                let r = self.undo.lock().expect("undo").undo_last();
+                let text = match r {
+                    Ok(paths) => {
+                        let names: Vec<String> = paths
+                            .iter()
+                            .map(|p| p.strip_prefix(&self.cwd).unwrap_or(p).display().to_string())
+                            .collect();
+                        format!("Put back as they were: {}.", names.join(", "))
+                    }
+                    Err(_) if self.model == demo::NAME => {
+                        "Nothing to undo: the pretend model shows changes but writes no files.".to_string()
+                    }
+                    Err(_) => "Nothing to undo in this session.".to_string(),
+                };
+                self.transcript.push(Kind::Notice(text));
             }
             "copy" => match self.last_answer() {
                 Some(a) => {
@@ -650,6 +701,7 @@ impl App {
                     self.stop("stopped");
                 }
                 self.transcript = Transcript::default();
+                self.history.clear();
                 self.flushed = 0;
                 self.used = 0;
                 self.say("new conversation");
@@ -708,7 +760,25 @@ impl App {
         let (reply_tx, reply_rx) = unbounded_channel::<Reply>();
         let pace = self.pace;
         let used = self.used;
-        let player = tokio::spawn(demo::run(prompt, ev_tx, reply_rx, pace, used));
+        let player = if self.model == demo::NAME {
+            tokio::spawn(demo::run(prompt, ev_tx, reply_rx, pace, used))
+        } else {
+            let cfg = self.run_config();
+            match harness::Run::new(
+                ev_tx,
+                reply_rx,
+                cfg,
+                self.ws.clone(),
+                self.grants.clone(),
+                self.history.clone(),
+            ) {
+                Ok(run) => tokio::spawn(run.go(prompt)),
+                Err(e) => {
+                    self.transcript.push(Kind::Notice(e));
+                    return;
+                }
+            }
+        };
         let tx = self.tx.clone();
         let forward = tokio::spawn(async move {
             while let Some(e) = ev_rx.recv().await {
@@ -727,6 +797,117 @@ impl App {
         self.plan_cell = None;
         self.steps.clear();
         self.started = Instant::now();
+    }
+
+    fn run_config(&self) -> harness::Config {
+        let s = &self.settings;
+        harness::Config {
+            model: self.model.clone(),
+            keys: self.keys.clone(),
+            permission: s.permission(),
+            effort: s.word("thinking.effort").to_string(),
+            prove: s.on("harness.prove"),
+            notes: s.index("harness.notes") == 0,
+            plan_first: s.word("thinking.plan").to_string(),
+            questions: s.word("thinking.questions").to_string(),
+            window: s.window(),
+            audit: s.on("permissions.audit"),
+            tidy_at: s
+                .word("context.tidy")
+                .trim_end_matches('%')
+                .parse::<f64>()
+                .unwrap_or(80.0)
+                / 100.0,
+        }
+    }
+
+    /// Opens the model list and asks every provider in reach what it has.
+    fn open_models(&mut self) {
+        self.overlay = Overlay::Models {
+            list: None,
+            query: String::new(),
+            selected: 0,
+        };
+        let keys = self.keys.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let found = crate::model::discover(&keys).await;
+            let _ = tx.send(Msg::Models(found));
+        });
+    }
+
+    /// The models shown in the list for `query`: the pretend model, then what was found.
+    pub fn model_choices(&self, list: &[(String, bool)], query: &str) -> Vec<(String, String)> {
+        let q = query.to_lowercase();
+        let mut out = vec![(demo::NAME.to_string(), "a scripted run, changes nothing".to_string())];
+        for (m, local) in list {
+            out.push((
+                m.clone(),
+                if *local {
+                    "on this computer".into()
+                } else {
+                    "cloud".into()
+                },
+            ));
+        }
+        out.retain(|(m, _)| q.is_empty() || m.to_lowercase().contains(&q));
+        out
+    }
+
+    fn models_key(&mut self, k: KeyEvent) {
+        let Overlay::Models { list, query, selected } = &mut self.overlay else {
+            return;
+        };
+        match k.code {
+            KeyCode::Esc => self.overlay = Overlay::None,
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Down => *selected += 1,
+            KeyCode::Backspace => {
+                query.pop();
+                *selected = 0;
+            }
+            KeyCode::Char(c) => {
+                query.push(c);
+                *selected = 0;
+            }
+            KeyCode::Enter => {
+                let found = list.clone().unwrap_or_default();
+                let (q, sel) = (query.clone(), *selected);
+                let choices = self.model_choices(&found, &q);
+                if let Some((m, _)) = choices.get(sel.min(choices.len().saturating_sub(1))) {
+                    self.model = m.clone();
+                    self.settings.model = if m == demo::NAME { String::new() } else { m.clone() };
+                    let _ = self.settings.save();
+                    self.history.clear();
+                    self.say(format!("model: {m}"));
+                }
+                self.overlay = Overlay::None;
+            }
+            _ => {}
+        }
+    }
+
+    /// `/key <provider> <key>`: saves a cloud key. The key is never shown back.
+    fn set_key(&mut self, arg: &str) {
+        let mut parts = arg.split_whitespace();
+        let (Some(provider), key) = (parts.next(), parts.next().unwrap_or("")) else {
+            let names: Vec<&str> = crate::model::CLOUD.iter().map(|c| c.0).collect();
+            self.transcript.push(Kind::Notice(format!(
+                "Add a key with /key <provider> <key>, or remove one with /key <provider>. Providers: {}. Keys from the environment ({}) work too.",
+                names.join(", "),
+                "OPENAI_API_KEY and the like"
+            )));
+            return;
+        };
+        if crate::model::provider(provider).is_none_or(|p| p.local) {
+            self.say(format!("{provider} is not a cloud provider HashGentic knows"));
+            return;
+        }
+        match self.keys.set(provider, key) {
+            Ok(()) if key.is_empty() => self.say(format!("key for {provider} removed")),
+            Ok(()) => self.say(format!("key for {provider} saved; /model lists its models")),
+            Err(e) => self.say(format!("the key could not be saved: {e}")),
+        }
     }
 
     fn stop(&mut self, why: &str) {
@@ -902,6 +1083,11 @@ impl App {
                     c.touch();
                 }
             }
+            Msg::Models(found) => {
+                if let Overlay::Models { list, .. } = &mut self.overlay {
+                    *list = Some(found);
+                }
+            }
             Msg::Agent(id, e) => {
                 if self.run.as_ref().map(|r| r.id) != Some(id) {
                     return;
@@ -1056,6 +1242,7 @@ impl App {
                 crate::notch::post(crate::notch::Alert::NeedsYou, self.settings.on("look.notch"));
             }
             AgentEvent::Usage { used, .. } => self.used = used,
+            AgentEvent::History(h) => self.history = h,
             AgentEvent::Proven(t) => {
                 self.transcript.push(Kind::Proven(t));
             }
@@ -1137,6 +1324,13 @@ impl App {
                     return;
                 }
                 let Some(row) = rows.get(scr.row) else { return };
+                if row.key == "model.name" {
+                    if matches!(k.code, KeyCode::Enter | KeyCode::Right | KeyCode::Char(' ')) {
+                        let _ = self.settings.save();
+                        self.open_models();
+                    }
+                    return;
+                }
                 let dir = match k.code {
                     KeyCode::Left | KeyCode::Char('h') => -1,
                     KeyCode::Right | KeyCode::Char('l') => 1,

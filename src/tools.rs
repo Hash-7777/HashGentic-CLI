@@ -1,0 +1,525 @@
+//! The agent's hands: reading, listing, finding and searching files, and
+//! preparing changes. A change is prepared first and written only after the
+//! permission check, so the person sees exactly what would be written.
+//!
+//! Rules the code keeps, whatever the model asks:
+//! - nothing on the blocklist is read, listed, searched or written;
+//! - a file is changed only after it was read in this conversation and has
+//!   not changed on disk since;
+//! - before a file is written, its old bytes are kept so `/undo` can put them back.
+
+use crate::agent::DiffLine;
+use crate::denylist;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+pub const MOST_READ_BYTES: usize = 200 * 1024;
+const MOST_LINES: usize = 2000;
+const MOST_HITS: usize = 200;
+
+/// Where a path lies, after it is resolved.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Place {
+    Inside,
+    Outside,
+}
+
+/// Old bytes of files changed, newest group last. A group is one run's changes.
+#[derive(Default)]
+pub struct Undo {
+    groups: Vec<Vec<(PathBuf, Option<Vec<u8>>)>>,
+    open: bool,
+}
+
+impl Undo {
+    pub fn start_group(&mut self) {
+        self.open = false;
+    }
+
+    fn keep(&mut self, path: &Path, before: Option<Vec<u8>>) {
+        if !self.open {
+            self.groups.push(Vec::new());
+            self.open = true;
+        }
+        let g = self.groups.last_mut().expect("group");
+        // Only the first copy of a file in a group matters: that is how it was.
+        if !g.iter().any(|(p, _)| p == path) {
+            g.push((path.to_path_buf(), before));
+        }
+    }
+
+    /// Puts back the files of the last group. Returns the paths restored.
+    pub fn undo_last(&mut self) -> Result<Vec<PathBuf>, String> {
+        let Some(g) = self.groups.pop() else {
+            return Err("nothing to undo".into());
+        };
+        self.open = false;
+        let mut done = Vec::new();
+        for (path, before) in g.into_iter().rev() {
+            match before {
+                Some(bytes) => std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?,
+                None => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+            done.push(path);
+        }
+        Ok(done)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+}
+
+pub struct Workspace {
+    pub root: PathBuf,
+    /// Files read in this conversation: size and time last changed when read.
+    reads: HashMap<PathBuf, (u64, Option<SystemTime>)>,
+    pub undo: Arc<Mutex<Undo>>,
+}
+
+/// A change ready to write.
+#[derive(Debug)]
+pub struct Pending {
+    pub path: PathBuf,
+    pub shown: String,
+    pub before: Option<Vec<u8>>,
+    pub after: Vec<u8>,
+    /// For text files: the line diff, lines added and removed.
+    pub diff: Option<(Vec<DiffLine>, usize, usize)>,
+    /// For other files: a sentence saying what is written.
+    pub summary: Option<String>,
+}
+
+fn stamp(path: &Path) -> (u64, Option<SystemTime>) {
+    std::fs::metadata(path)
+        .map(|m| (m.len(), m.modified().ok()))
+        .unwrap_or((0, None))
+}
+
+/// `path` with `.` and `..` worked out, without touching the disk.
+fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+impl Workspace {
+    pub fn new(root: PathBuf, undo: Arc<Mutex<Undo>>) -> Workspace {
+        let root = root.canonicalize().unwrap_or(root);
+        Workspace {
+            root,
+            reads: HashMap::new(),
+            undo,
+        }
+    }
+
+    /// The absolute path for `p` and whether it is inside the project, or why it may not be used.
+    pub fn resolve(&self, p: &str) -> Result<(PathBuf, Place), String> {
+        let p = p.trim();
+        if p.is_empty() {
+            return Err("no path given".into());
+        }
+        let expanded = denylist::expand_home(p);
+        let raw = Path::new(&expanded);
+        let abs = tidy(&if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            self.root.join(raw)
+        });
+        // Judge where links lead, not what they are called.
+        let real = abs.canonicalize().unwrap_or_else(|_| {
+            abs.parent()
+                .and_then(|d| d.canonicalize().ok())
+                .map(|d| d.join(abs.file_name().unwrap_or_default()))
+                .unwrap_or_else(|| abs.clone())
+        });
+        for candidate in [&abs, &real] {
+            if denylist::is_path_denied(&candidate.to_string_lossy()) {
+                return Err(format!("{p} is a private or system location, which is never opened"));
+            }
+        }
+        let place = if real.starts_with(&self.root) {
+            Place::Inside
+        } else {
+            Place::Outside
+        };
+        Ok((real, place))
+    }
+
+    pub fn shown(&self, path: &Path) -> String {
+        path.strip_prefix(&self.root)
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| path.to_string_lossy().to_string())
+    }
+
+    /// Reads a text file with line numbers, from `offset` (1-based) for `limit` lines.
+    pub fn read_file(&mut self, path: &Path, offset: usize, limit: usize) -> Result<(String, usize), String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", self.shown(path)))?;
+        self.reads.insert(path.to_path_buf(), stamp(path));
+        if bytes.iter().take(8000).any(|b| *b == 0) {
+            return Ok((
+                format!("{} is a binary file of {} bytes.", self.shown(path), bytes.len()),
+                0,
+            ));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().collect();
+        let total = lines.len();
+        let start = offset.max(1) - 1;
+        let limit = limit.clamp(1, MOST_LINES);
+        let mut out = String::new();
+        let mut shown = 0;
+        for (i, l) in lines.iter().enumerate().skip(start).take(limit) {
+            if out.len() > MOST_READ_BYTES {
+                out.push_str("... (cut: read further with offset)\n");
+                break;
+            }
+            out.push_str(&format!("{:>6}  {l}\n", i + 1));
+            shown += 1;
+        }
+        if start + shown < total {
+            out.push_str(&format!(
+                "... {} more lines; read on with offset {}\n",
+                total - start - shown,
+                start + shown + 1
+            ));
+        }
+        Ok((out, total))
+    }
+
+    /// Marks a file as read (for files read by the Office reader).
+    pub fn mark_read(&mut self, path: &Path) {
+        self.reads.insert(path.to_path_buf(), stamp(path));
+    }
+
+    pub fn list_dir(&self, path: &Path) -> Result<String, String> {
+        let rd = std::fs::read_dir(path).map_err(|e| format!("cannot list {}: {e}", self.shown(path)))?;
+        let mut entries: Vec<String> = rd
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                let full = e.path();
+                if denylist::is_path_denied(&full.to_string_lossy()) {
+                    return None;
+                }
+                let ft = e.file_type().ok()?;
+                Some(if ft.is_dir() {
+                    format!("{name}/")
+                } else {
+                    let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                    format!("{name}  ({})", human(size))
+                })
+            })
+            .collect();
+        entries.sort();
+        let n = entries.len();
+        entries.truncate(500);
+        let mut out = entries.join("\n");
+        if n > 500 {
+            out.push_str(&format!("\n... {} more", n - 500));
+        }
+        Ok(if out.is_empty() { "(empty folder)".into() } else { out })
+    }
+
+    /// Project files whose path matches `pattern` (`*` within a name, `**` across folders).
+    pub fn find_files(&self, pattern: &str) -> String {
+        let files = crate::menu::list_files(&self.root);
+        let hits: Vec<&String> = files.iter().filter(|f| glob(pattern, f)).take(MOST_HITS).collect();
+        if hits.is_empty() {
+            return format!("no file matches {pattern}");
+        }
+        hits.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Lines containing `query` in project files (under `under` when given).
+    pub fn search(&self, query: &str, under: Option<&Path>, case: bool) -> String {
+        let files = crate::menu::list_files(&self.root);
+        let q = if case { query.to_string() } else { query.to_lowercase() };
+        let mut out = Vec::new();
+        for f in files {
+            let full = self.root.join(&f);
+            if let Some(u) = under {
+                if !full.starts_with(u) {
+                    continue;
+                }
+            }
+            let Ok(meta) = std::fs::metadata(&full) else { continue };
+            if meta.len() > 2 * 1024 * 1024 {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&full) else { continue };
+            if bytes.iter().take(4000).any(|b| *b == 0) {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            for (i, line) in text.lines().enumerate() {
+                let hay = if case { line.to_string() } else { line.to_lowercase() };
+                if hay.contains(&q) {
+                    let l: String = line.trim().chars().take(200).collect();
+                    out.push(format!("{f}:{}: {l}", i + 1));
+                    if out.len() >= MOST_HITS {
+                        out.push("... more matches; narrow the search".into());
+                        return out.join("\n");
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            format!("no line contains {query}")
+        } else {
+            out.join("\n")
+        }
+    }
+
+    /// Whether `path` may be changed: it must be new, or read and unchanged since.
+    pub fn may_change(&self, path: &Path) -> Result<(), String> {
+        if !path.exists() {
+            return Ok(());
+        }
+        match self.reads.get(path) {
+            None => Err(format!(
+                "read {} first: a file is changed only after it is read",
+                self.shown(path)
+            )),
+            Some(s) if *s != stamp(path) => Err(format!(
+                "{} changed on disk since it was read: read it again before changing it",
+                self.shown(path)
+            )),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Prepares replacing `old` with `new` in a text file.
+    pub fn prepare_edit(&self, path: &Path, old: &str, new: &str, all: bool) -> Result<Pending, String> {
+        self.may_change(path)?;
+        if !path.exists() {
+            return Err(format!(
+                "{} does not exist; use write_file to create it",
+                self.shown(path)
+            ));
+        }
+        let before = std::fs::read(path).map_err(|e| e.to_string())?;
+        let text = String::from_utf8(before.clone()).map_err(|_| "not a text file".to_string())?;
+        if old.is_empty() {
+            return Err("old_text is empty: give the exact text to replace".into());
+        }
+        // Files with Windows line endings keep them.
+        let crlf = text.contains("\r\n");
+        let (old_n, new_n) = if crlf && !old.contains("\r\n") {
+            (old.replace('\n', "\r\n"), new.replace('\n', "\r\n"))
+        } else {
+            (old.to_string(), new.to_string())
+        };
+        let count = text.matches(&old_n).count();
+        let after = match (count, all) {
+            (0, _) => {
+                return Err(format!(
+                    "old_text was not found in {}. Read the file again and copy the text exactly, spaces included.",
+                    self.shown(path)
+                ))
+            }
+            (1, _) | (_, true) => text.replace(&old_n, &new_n),
+            (n, false) => {
+                return Err(format!(
+                "old_text appears {n} times in {}: include more lines around it so it is unique, or set replace_all",
+                self.shown(path)
+            ))
+            }
+        };
+        Ok(self.pending_text(path, Some(before), after))
+    }
+
+    /// Prepares writing a whole text file.
+    pub fn prepare_write(&self, path: &Path, content: &str) -> Result<Pending, String> {
+        self.may_change(path)?;
+        let before = std::fs::read(path).ok();
+        Ok(self.pending_text(path, before, content.to_string()))
+    }
+
+    fn pending_text(&self, path: &Path, before: Option<Vec<u8>>, after: String) -> Pending {
+        let old = before
+            .as_ref()
+            .map(|b| String::from_utf8_lossy(b).to_string())
+            .unwrap_or_default();
+        Pending {
+            path: path.to_path_buf(),
+            shown: self.shown(path),
+            diff: Some(crate::diff::diff(&old, &after)),
+            before,
+            after: after.into_bytes(),
+            summary: None,
+        }
+    }
+
+    /// Prepares writing bytes made by another tool (Office files).
+    pub fn prepare_bytes(&self, path: &Path, bytes: Vec<u8>, summary: String) -> Result<Pending, String> {
+        self.may_change(path)?;
+        Ok(Pending {
+            path: path.to_path_buf(),
+            shown: self.shown(path),
+            before: std::fs::read(path).ok(),
+            after: bytes,
+            diff: None,
+            summary: Some(summary),
+        })
+    }
+
+    /// Writes a prepared change, keeping the old bytes for undo.
+    pub fn commit(&mut self, p: &Pending) -> Result<(), String> {
+        // The file may have changed while the person was deciding.
+        if p.path.exists() {
+            let now = std::fs::read(&p.path).ok();
+            if now != p.before {
+                return Err(format!("{} changed on disk while waiting; read it again", p.shown));
+            }
+        }
+        if let Some(dir) = p.path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        self.undo.lock().expect("undo").keep(&p.path, p.before.clone());
+        let tmp = p.path.with_extension(format!(
+            "{}hgtmp",
+            p.path
+                .extension()
+                .map(|e| format!("{}.", e.to_string_lossy()))
+                .unwrap_or_default()
+        ));
+        std::fs::write(&tmp, &p.after).map_err(|e| format!("cannot write {}: {e}", p.shown))?;
+        std::fs::rename(&tmp, &p.path).map_err(|e| format!("cannot write {}: {e}", p.shown))?;
+        self.reads.insert(p.path.clone(), stamp(&p.path));
+        Ok(())
+    }
+}
+
+pub fn human(n: u64) -> String {
+    match n {
+        0..=1023 => format!("{n} B"),
+        1024..=1_048_575 => format!("{:.1} KB", n as f64 / 1024.0),
+        _ => format!("{:.1} MB", n as f64 / 1_048_576.0),
+    }
+}
+
+/// Matches a path against a pattern: `*` within one name, `**` across folders, `?` one character.
+pub fn glob(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.trim().trim_start_matches("./");
+    // A bare name pattern matches the file name anywhere.
+    let target = if !pattern.contains('/') {
+        path.rsplit('/').next().unwrap_or(path)
+    } else {
+        path
+    };
+    fn m(p: &[u8], s: &[u8]) -> bool {
+        match (p.first(), s.first()) {
+            (None, None) => true,
+            (Some(b'*'), _) => {
+                if p.get(1) == Some(&b'*') {
+                    let rest = p[2..].strip_prefix(b"/").unwrap_or(&p[2..]);
+                    (0..=s.len()).any(|i| m(rest, &s[i..]))
+                } else {
+                    (0..=s.len())
+                        .take_while(|&i| i == 0 || s[i - 1] != b'/')
+                        .any(|i| m(&p[1..], &s[i..]))
+                }
+            }
+            (Some(b'?'), Some(c)) if *c != b'/' => m(&p[1..], &s[1..]),
+            (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => m(&p[1..], &s[1..]),
+            _ => false,
+        }
+    }
+    m(pattern.as_bytes(), target.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("target/tools-{name}"));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn a_file_is_changed_only_after_it_is_read() {
+        let root = scratch("read-first");
+        std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+        let mut ws = Workspace::new(root.clone(), Default::default());
+        let (p, place) = ws.resolve("a.txt").unwrap();
+        assert_eq!(place, Place::Inside);
+        assert!(ws.prepare_edit(&p, "two", "2", false).is_err());
+        ws.read_file(&p, 1, 100).unwrap();
+        let change = ws.prepare_edit(&p, "two", "2", false).unwrap();
+        ws.commit(&change).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "one\n2\n");
+        // Undo puts it back.
+        ws.undo.lock().unwrap().undo_last().unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "one\ntwo\n");
+    }
+
+    #[test]
+    fn an_edit_must_match_exactly_once() {
+        let root = scratch("once");
+        std::fs::write(root.join("b.txt"), "x\nx\n").unwrap();
+        let mut ws = Workspace::new(root, Default::default());
+        let (p, _) = ws.resolve("b.txt").unwrap();
+        ws.read_file(&p, 1, 10).unwrap();
+        assert!(ws.prepare_edit(&p, "x", "y", false).unwrap_err().contains("2 times"));
+        assert!(ws.prepare_edit(&p, "x", "y", true).is_ok());
+        assert!(ws.prepare_edit(&p, "z", "y", false).unwrap_err().contains("not found"));
+    }
+
+    #[test]
+    fn a_change_on_disk_after_reading_is_caught() {
+        let root = scratch("stale");
+        std::fs::write(root.join("c.txt"), "a").unwrap();
+        let mut ws = Workspace::new(root, Default::default());
+        let (p, _) = ws.resolve("c.txt").unwrap();
+        ws.read_file(&p, 1, 10).unwrap();
+        std::fs::write(&p, "a longer text").unwrap();
+        assert!(ws.prepare_write(&p, "b").unwrap_err().contains("changed on disk"));
+    }
+
+    #[test]
+    fn private_places_are_refused_and_outside_is_marked() {
+        let root = scratch("places");
+        let ws = Workspace::new(root, Default::default());
+        assert!(ws.resolve("~/.ssh/id_ed25519").is_err());
+        assert!(
+            ws.resolve("../../.ssh/config").is_err() || ws.resolve("../../.ssh/config").unwrap().1 == Place::Outside
+        );
+        assert_eq!(ws.resolve("/usr/share").map(|r| r.1).ok(), Some(Place::Outside));
+    }
+
+    #[test]
+    fn keeps_windows_line_endings() {
+        let root = scratch("crlf");
+        std::fs::write(root.join("w.txt"), "one\r\ntwo\r\n").unwrap();
+        let mut ws = Workspace::new(root, Default::default());
+        let (p, _) = ws.resolve("w.txt").unwrap();
+        ws.read_file(&p, 1, 10).unwrap();
+        let c = ws.prepare_edit(&p, "one\ntwo", "1\n2", false).unwrap();
+        assert_eq!(String::from_utf8(c.after).unwrap(), "1\r\n2\r\n");
+    }
+
+    #[test]
+    fn globs_match_names_and_folders() {
+        assert!(glob("*.rs", "src/main.rs"));
+        assert!(glob("src/**/*.rs", "src/a/b/c.rs"));
+        assert!(glob("src/*.rs", "src/main.rs"));
+        assert!(!glob("src/*.rs", "src/a/main.rs"));
+        assert!(glob("**/test_?.py", "tests/test_a.py"));
+    }
+}

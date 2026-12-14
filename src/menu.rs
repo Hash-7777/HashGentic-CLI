@@ -18,7 +18,11 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "model",
-        help: "pick the model",
+        help: "pick the model: local or cloud",
+    },
+    Command {
+        name: "key",
+        help: "add a cloud key: /key openai <key>",
     },
     Command {
         name: "thinking",

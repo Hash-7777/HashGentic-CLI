@@ -74,7 +74,11 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         right.push(Span::styled(app.model.clone(), t.dim()));
     }
     if wide {
-        right.push(Span::styled("   on this computer", t.faint()));
+        let local = app.model == crate::demo::NAME || crate::model::split(&app.model).is_some_and(|(p, _)| p.local);
+        right.push(Span::styled(
+            if local { "   on this computer" } else { "   cloud" },
+            t.faint(),
+        ));
     }
     if app.settings.on("context.bar") {
         if mid {
@@ -212,6 +216,23 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usiz
                 "type to search    enter use it    esc close",
             );
         }
+        Overlay::Models { list, query, selected } => {
+            let found = list.clone().unwrap_or_default();
+            let items = app.model_choices(&found, query);
+            let title = match list {
+                None => format!("models: looking on this computer and with your keys ...  {query}"),
+                Some(_) => format!("models ({} found): {query}", found.len()),
+            };
+            draw_list(
+                f,
+                &t,
+                mid,
+                &title,
+                &items,
+                (*selected).min(items.len().saturating_sub(1)),
+                "type to narrow    enter use it    /key adds a cloud key    esc close",
+            );
+        }
         _ => {
             if let Some((mark, items)) = popup {
                 let title = if mark == '/' { "commands" } else { "files" };
@@ -287,7 +308,7 @@ fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
         out.push(Line::from(vec![
             Span::raw(ind),
             Span::styled(
-                "This build runs a pretend model: it shows how a run looks and changes no files.",
+                "The pretend model plays a scripted run and changes nothing. /model picks a real one.",
                 t.faint(),
             ),
         ]));
@@ -548,6 +569,18 @@ fn draw_settings(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn choices(t: &Theme, s: &Settings, r: &settings::Row, avail: usize) -> Vec<Span<'static>> {
+    if r.key == "model.name" {
+        return vec![
+            Span::styled(
+                format!(
+                    "[ {} ]",
+                    wrap::truncate(&s.model_name(), avail.saturating_sub(18).max(12))
+                ),
+                t.gold_bright(),
+            ),
+            Span::styled("   enter to pick", t.faint()),
+        ];
+    }
     let cur = s.index(r.key);
     let all_w: usize = r.choices.iter().map(|c| w(c) + 4).sum::<usize>() + 3 * r.choices.len().saturating_sub(1);
     if all_w > avail {

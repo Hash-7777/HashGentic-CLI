@@ -22,9 +22,9 @@ pub const SECTIONS: &[&str] = &["Model", "Thinking", "How it works", "Permission
 /// The rows, in the order they are shown.
 pub const ROWS: &[Row] = &[
     Row { section: "Model", key: "model.name", label: "Model", choices: &["pretend model"], default: 0,
-          help: "The pretend model plays a scripted run so every screen can be tried. Real models are the next step." },
+          help: "enter opens the list: models on this computer (Ollama, LM Studio) and cloud models you have a key for (/key)." },
     Row { section: "Model", key: "model.backup", label: "Backup model", choices: &["none"], default: 0,
-          help: "Used when the main model cannot be reached. Comes with real models." },
+          help: "Not built yet: a second model to use when the main one cannot be reached." },
     Row { section: "Model", key: "model.window", label: "Context size", choices: &["32k", "64k", "128k", "256k"], default: 2,
           help: "How much of the conversation the model can hold at once." },
     Row { section: "Model", key: "model.care", label: "Speed or care", choices: &["fast", "balanced", "careful"], default: 1,
@@ -55,7 +55,7 @@ pub const ROWS: &[Row] = &[
     Row { section: "Permissions", key: "permissions.level", label: "Permission level", choices: &["ask before changes", "accept edits", "plan only", "auto"], default: 0,
           help: "shift+tab changes it while you work. Auto still asks before anything outside the project." },
     Row { section: "Permissions", key: "permissions.sandbox", label: "Sandbox", choices: &["on", "off"], default: 0,
-          help: "Runs the agent's commands fenced into the project. Arrives with the real agent." },
+          help: "Not built yet: the agent's commands run with your own rights. The blocklist and the permission level still apply." },
     Row { section: "Permissions", key: "permissions.network", label: "Network for commands", choices: &["off", "ask", "on"], default: 0,
           help: "Whether commands the agent runs may reach the internet." },
     Row { section: "Permissions", key: "permissions.audit", label: "Audit log", choices: &["on", "off"], default: 0,
@@ -139,6 +139,8 @@ pub struct Settings {
     values: BTreeMap<&'static str, usize>,
     /// Words in the file that are not a known choice, kept to report once.
     pub unknown: Vec<String>,
+    /// The model, as `provider/model`, or empty for the pretend model.
+    pub model: String,
 }
 
 pub fn home() -> PathBuf {
@@ -245,7 +247,15 @@ impl Settings {
                 .push("the settings file could not be read, so defaults are used".into());
             return s;
         };
+        if let Some(m) = table.get("model").and_then(|t| t.get("name")).and_then(|v| v.as_str()) {
+            if m != crate::demo::NAME {
+                s.model = m.to_string();
+            }
+        }
         for r in ROWS {
+            if r.key == "model.name" {
+                continue;
+            }
             let (sec, name) = r.key.split_once('.').expect("key has a section");
             let Some(v) = table.get(sec).and_then(|t| t.get(name)).and_then(|v| v.as_str()) else {
                 continue;
@@ -272,9 +282,23 @@ impl Settings {
                 out.push_str(&format!("\n[{sec}]\n"));
                 last = sec;
             }
-            out.push_str(&format!("{name} = \"{}\"\n", self.word(r.key)));
+            let value = if r.key == "model.name" {
+                self.model_name()
+            } else {
+                self.word(r.key).to_string()
+            };
+            out.push_str(&format!("{name} = \"{}\"\n", value.replace('"', "")));
         }
         out
+    }
+
+    /// The model chosen, or the pretend model.
+    pub fn model_name(&self) -> String {
+        if self.model.is_empty() {
+            crate::demo::NAME.to_string()
+        } else {
+            self.model.clone()
+        }
     }
 
     pub fn load() -> Settings {

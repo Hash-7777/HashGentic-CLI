@@ -1,0 +1,900 @@
+//! The harness: what a real model is told, which tools it has, and the rules
+//! the code keeps around it, whatever the model says.
+//!
+//! - The model reads, searches and plans freely inside the project.
+//! - Every change and every command goes through the permission level: asked,
+//!   allowed for edits, refused under plan only, or allowed under auto. The
+//!   blocklist refuses private and system places and destructive commands in
+//!   every level.
+//! - A file is changed only after it was read and has not changed since, and
+//!   its old bytes are kept for `/undo`.
+//! - When files changed and "Prove with tests" is on, the run is not over until
+//!   the project's own tests have run after the last change. A failure goes
+//!   back to the model, twice at most.
+
+use crate::agent::{AgentEvent, Choice, Decision, PlanItem, PlanState, Reply, StepKind};
+use crate::denylist;
+use crate::keys::Keys;
+use crate::model::{self, Msg, Piece, Provider, ToolCall, ToolSpec};
+use crate::office;
+use crate::settings::Permission;
+use crate::tools::{Pending, Place, Workspace};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+const MOST_STEPS: usize = 60;
+const MOST_RESULT: usize = 24 * 1024;
+const COMMAND_TIME: Duration = Duration::from_secs(300);
+
+/// What the person allowed for the rest of the session with "always".
+#[derive(Default)]
+pub struct Grants {
+    pub edits: bool,
+    pub commands: HashSet<String>,
+    pub outside_reads: bool,
+}
+
+#[derive(Clone)]
+pub struct Config {
+    pub model: String,
+    pub keys: Keys,
+    pub permission: Permission,
+    pub effort: String,
+    pub prove: bool,
+    pub notes: bool,
+    pub plan_first: String,
+    pub questions: String,
+    pub window: u64,
+    pub tidy_at: f64,
+    pub audit: bool,
+}
+
+pub struct Run {
+    tx: UnboundedSender<AgentEvent>,
+    rx: UnboundedReceiver<Reply>,
+    cfg: Config,
+    provider: Provider,
+    model_id: String,
+    ws: Arc<Mutex<Workspace>>,
+    grants: Arc<Mutex<Grants>>,
+    history: Vec<Msg>,
+    next_id: u64,
+    changed: bool,
+    tests_after_change: bool,
+    proof_tries: u32,
+}
+
+/// The tools the model is given.
+pub fn tool_specs() -> Vec<ToolSpec> {
+    let obj = |props: Value, req: &[&str]| json!({ "type": "object", "properties": props, "required": req });
+    vec![
+        ToolSpec { name: "read_file", description: "Read a text file with line numbers. Word, Excel, PowerPoint and CSV files are read as text too: sheets with cell values and formulas, documents with headings and tables, slides in order. Use offset and limit for long files.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "offset": { "type": "integer", "description": "first line, from 1" }, "limit": { "type": "integer" } }), &["path"]) },
+        ToolSpec { name: "list_dir", description: "List a folder: names, sizes, folders end with /.".into(),
+            schema: obj(json!({ "path": { "type": "string", "description": "folder, . for the project" } }), &["path"]) },
+        ToolSpec { name: "find_files", description: "Find project files by path pattern: * within a name, ** across folders. Example: src/**/*.ts".into(),
+            schema: obj(json!({ "pattern": { "type": "string" } }), &["pattern"]) },
+        ToolSpec { name: "search_text", description: "Find lines containing some text in project files. Returns file:line: text.".into(),
+            schema: obj(json!({ "text": { "type": "string" }, "path": { "type": "string", "description": "optional folder to search in" }, "case_sensitive": { "type": "boolean" } }), &["text"]) },
+        ToolSpec { name: "edit_file", description: "Replace exact text in a file you have read. old_text must match the file exactly once, spaces included; give a few lines around the change so it is unique, or set replace_all.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "old_text": { "type": "string" }, "new_text": { "type": "string" }, "replace_all": { "type": "boolean" } }), &["path", "old_text", "new_text"]) },
+        ToolSpec { name: "write_file", description: "Create a text file, or replace a whole file you have read. Prefer edit_file for changes to an existing file.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "content": { "type": "string" } }), &["path", "content"]) },
+        ToolSpec { name: "run_command", description: "Run a command in the project folder with the system shell, for tests, builds, git and the like. Output and exit code come back. Ends after 5 minutes.".into(),
+            schema: obj(json!({ "command": { "type": "string" } }), &["command"]) },
+        ToolSpec { name: "update_plan", description: "Show the plan for a request with several parts, and update it as parts are done. Each item: text and state (waiting, working, done).".into(),
+            schema: obj(json!({ "items": { "type": "array", "items": { "type": "object", "properties": { "text": { "type": "string" }, "state": { "type": "string", "enum": ["waiting", "working", "done"] } }, "required": ["text", "state"] } } }), &["items"]) },
+        ToolSpec { name: "ask_user", description: "Ask the person a question when a choice is theirs to make. Give 2 to 4 short choices; they can always type their own answer.".into(),
+            schema: obj(json!({ "question": { "type": "string" }, "choices": { "type": "array", "items": { "type": "object", "properties": { "label": { "type": "string" }, "hint": { "type": "string" } }, "required": ["label"] } } }), &["question", "choices"]) },
+        ToolSpec { name: "write_excel", description: "Create an Excel workbook (.xlsx). sheets: [{name, rows: [[cell, ...], ...], header (bool, default true: first row bold and frozen), number_formats: {\"C\": \"#,##0.00\", \"D\": \"0.0%\", \"E\": \"yyyy-mm-dd\"}, column_widths: {\"A\": 18}, charts: [{type: column|bar|line|pie|area|scatter|doughnut, title, at: \"H2\", series: [{name, values: \"Sheet1!$B$2:$B$13\", categories: \"Sheet1!$A$2:$A$13\"}]}]}]. A cell starting with = is a formula, like =SUM(B2:B13), =IF(C2>100,\"High\",\"Low\"), =XLOOKUP(A2,Prices!A:A,Prices!B:B), =AVERAGEIFS(...). Use formulas for every total and derived number, never typed results.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "sheets": { "type": "array", "items": { "type": "object" } } }), &["path", "sheets"]) },
+        ToolSpec { name: "edit_excel", description: "Change cells in an existing workbook you have read, keeping all its formatting, other sheets and formulas. edits: [{sheet, cell: \"B7\", value: number | text | \"=FORMULA\", create_sheet (bool)}].".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "edits": { "type": "array", "items": { "type": "object" } } }), &["path", "edits"]) },
+        ToolSpec { name: "recalculate_excel", description: "Work out every formula of a workbook with LibreOffice (when installed) and report the results and any errors like #REF!, #NAME? or #DIV/0!. Changes nothing. Use it after writing or editing formulas.".into(),
+            schema: obj(json!({ "path": { "type": "string" } }), &["path"]) },
+        ToolSpec { name: "write_word", description: "Create a Word document (.docx). title (optional) and blocks: [{type: heading, level: 1-4, text} | {type: paragraph, text, align: left|center|right} | {type: bullets, items: [..]} | {type: numbered, items: [..]} | {type: table, rows: [[..]], header: true} | {type: page_break}]. Text may use **bold** and *italic*.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "title": { "type": "string" }, "blocks": { "type": "array", "items": { "type": "object" } } }), &["path", "blocks"]) },
+        ToolSpec { name: "write_powerpoint", description: "Create a PowerPoint deck (.pptx). title, style (light|dark), slides: [{title, subtitle, bullets: [..]}]. A slide without bullets is a title slide. Keep bullets short: 3 to 6 per slide.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "title": { "type": "string" }, "style": { "type": "string" }, "slides": { "type": "array", "items": { "type": "object" } } }), &["path", "slides"]) },
+    ]
+}
+
+fn system_prompt(cfg: &Config, root: &Path) -> String {
+    let os = std::env::consts::OS;
+    let shell = if cfg!(windows) { "cmd" } else { "sh" };
+    let mut s = format!(
+        "You are HashGentic, a coding agent working in the terminal on the person's own computer.\n\
+         Project folder: {}\nSystem: {os}, commands run with {shell}.\n\n\
+         How you work:\n\
+         - Do what was asked, and only that. No extra features, files or clean-ups that were not asked for.\n\
+         - Look before you change: find and read the files that matter first. A file can only be edited after you read it.\n\
+         - Make small, exact edits with edit_file. Keep the file's style, indentation and line endings.\n\
+         - For a request with several parts, keep a plan with update_plan and mark each part as it is done.\n\
+         - When a choice is the person's (a name, a place, a trade-off), ask with ask_user and ready answers instead of guessing.\n\
+         - After changing code, run the project's tests or build to prove it works, and fix what fails.\n\
+         - Never invent results: say what ran and what it showed. If something could not be checked, say so.\n\
+         - End with a short answer in plain words: what changed, where, and what was proven.\n\n\
+         Office files:\n\
+         - read_file reads .xlsx, .docx, .pptx and .csv as text, with every formula shown.\n\
+         - In Excel, use formulas for totals and anything derived (SUM, SUMIFS, AVERAGEIFS, COUNTIFS, IF, IFERROR, XLOOKUP, INDEX/MATCH, ROUND, TEXT, DATE functions), use absolute references ($B$2) where a formula is copied, and format numbers, money, percentages and dates. Check them with recalculate_excel.\n\
+         - Change an existing workbook with edit_excel so its formatting stays; make new ones with write_excel.\n\
+         - Word documents: clear headings, short paragraphs, tables for numbers. Slides: one idea per slide, few words.",
+        root.display()
+    );
+    match cfg.plan_first.as_str() {
+        "always" => s.push_str("\n- Always start with a plan (update_plan)."),
+        "never" => s.push_str("\n- Do not write a plan unless asked."),
+        _ => {}
+    }
+    match cfg.questions.as_str() {
+        "rarely" => s.push_str("\n- Ask questions only when you cannot go on without an answer."),
+        "often" => s.push_str("\n- Ask when anything is unclear before you start."),
+        _ => {}
+    }
+    if cfg.permission == Permission::PlanOnly {
+        s.push_str("\n\nPlan only is on: read, search and plan, but change no file and run only commands that read.");
+    }
+    if cfg.notes {
+        for name in ["AGENTS.md", "AGENTS.override.md"] {
+            if let Ok(text) = std::fs::read_to_string(root.join(name)) {
+                let text: String = text.chars().take(32 * 1024).collect();
+                s.push_str(&format!("\n\nThe project's notes for agents ({name}), written by its people. Follow them unless the person says otherwise:\n{text}"));
+            }
+        }
+    }
+    s
+}
+
+/// Commands that only read, allowed without asking in every level.
+pub fn reads_only(command: &str) -> bool {
+    const READERS: &[&str] = &[
+        "ls", "dir", "pwd", "cat", "type", "head", "tail", "wc", "grep", "rg", "find", "tree", "echo", "which",
+        "where", "file", "stat", "du", "df", "date", "whoami", "uname",
+    ];
+    const GIT_READ: &[&str] = &[
+        "status",
+        "diff",
+        "log",
+        "show",
+        "branch",
+        "remote",
+        "blame",
+        "ls-files",
+        "rev-parse",
+    ];
+    if command.contains('>') || command.contains('`') || command.contains("$(") {
+        return false;
+    }
+    command
+        .split(['|', ';', '&'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .all(|seg| {
+            let mut words = seg.split_whitespace();
+            match words.next() {
+                Some("git") => words.next().is_some_and(|w| GIT_READ.contains(&w)),
+                Some(w) => READERS.contains(&w) && !(w == "find" && (seg.contains("-delete") || seg.contains("-exec"))),
+                None => true,
+            }
+        })
+}
+
+/// The project's own test command, found from its files.
+pub fn test_command(root: &Path) -> Option<String> {
+    if root.join("Cargo.toml").exists() {
+        return Some("cargo test".into());
+    }
+    if let Ok(pkg) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&pkg) {
+            if let Some(t) = v.pointer("/scripts/test").and_then(Value::as_str) {
+                if !t.contains("no test specified") {
+                    return Some("npm test".into());
+                }
+            }
+        }
+    }
+    if root.join("go.mod").exists() {
+        return Some("go test ./...".into());
+    }
+    if root.join("pytest.ini").exists() || root.join("pyproject.toml").exists() && root.join("tests").is_dir() {
+        return Some("python -m pytest -q".into());
+    }
+    if let Ok(mk) = std::fs::read_to_string(root.join("Makefile")) {
+        if mk.lines().any(|l| l.starts_with("test:")) {
+            return Some("make test".into());
+        }
+    }
+    None
+}
+
+/// "14 passed" from a test run's output, when it says.
+pub fn passed_count(output: &str) -> Option<String> {
+    let mut total = 0u64;
+    let mut found = false;
+    for line in output.lines() {
+        let words: Vec<&str> = line
+            .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+            .filter(|w| !w.is_empty())
+            .collect();
+        for (i, w) in words.iter().enumerate() {
+            if (*w == "passed" || *w == "passing") && i > 0 {
+                if let Ok(n) = words[i - 1]
+                    .trim_start_matches(|c: char| !c.is_ascii_digit())
+                    .parse::<u64>()
+                {
+                    total += n;
+                    found = true;
+                }
+            }
+        }
+    }
+    found.then(|| format!("{total} passed"))
+}
+
+fn cut(s: &str, most: usize) -> String {
+    if s.len() <= most {
+        return s.to_string();
+    }
+    // Keep the end: errors and summaries are at the end of an output.
+    let mut start = s.len() - most;
+    while !s.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("... ({} bytes left out)\n{}", start, &s[start..])
+}
+
+impl Run {
+    pub fn new(
+        tx: UnboundedSender<AgentEvent>,
+        rx: UnboundedReceiver<Reply>,
+        cfg: Config,
+        ws: Arc<Mutex<Workspace>>,
+        grants: Arc<Mutex<Grants>>,
+        history: Vec<Msg>,
+    ) -> Result<Run, String> {
+        let (provider, model_id) = model::split(&cfg.model)
+            .ok_or_else(|| format!("{} is not a model HashGentic knows; pick one with /model", cfg.model))?;
+        Ok(Run {
+            tx,
+            rx,
+            cfg,
+            provider,
+            model_id,
+            ws,
+            grants,
+            history,
+            next_id: 1000,
+            changed: false,
+            tests_after_change: false,
+            proof_tries: 0,
+        })
+    }
+
+    fn send(&self, e: AgentEvent) {
+        let _ = self.tx.send(e);
+    }
+
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    async fn wait_permission(&mut self, id: u64) -> Decision {
+        while let Some(r) = self.rx.recv().await {
+            if let Reply::Permission(rid, d) = r {
+                if rid == id {
+                    return d;
+                }
+            }
+        }
+        Decision::No("the run was stopped".into())
+    }
+
+    async fn ask(&mut self, action: &str, target: &str) -> Decision {
+        let id = self.id();
+        self.send(AgentEvent::AskPermission {
+            id,
+            action: action.into(),
+            target: target.into(),
+        });
+        let d = self.wait_permission(id).await;
+        let said = match &d {
+            Decision::Yes => "yes",
+            Decision::Always => "yes, always",
+            Decision::No(_) => "no",
+        };
+        self.audit(&format!("asked \"{action}\" {target} -> {said}"));
+        d
+    }
+
+    /// One line in `~/.hashgentic/audit.log`: what was decided or done, never file contents.
+    fn audit(&self, what: &str) {
+        if !self.cfg.audit {
+            return;
+        }
+        let line = format!("{} {}\n", unix_time(), crate::secrets::redact(what).replace('\n', " "));
+        let _ = std::fs::create_dir_all(crate::settings::home());
+        let path = crate::settings::home().join("audit.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+
+    /// Runs the conversation from `prompt` until the model is done.
+    pub async fn go(mut self, prompt: String) {
+        let started = Instant::now();
+        self.ws.lock().expect("ws").undo.lock().expect("undo").start_group();
+        self.history.push(Msg::User(prompt));
+        let root = self.ws.lock().expect("ws").root.clone();
+        let system = system_prompt(&self.cfg, &root);
+        let specs = tool_specs();
+        let mut result = Ok(());
+        for _ in 0..MOST_STEPS {
+            match self.turn(&system, &specs).await {
+                Ok(true) => continue,
+                Ok(false) => {
+                    if self.needs_proof() && self.prove(&root).await {
+                        continue;
+                    }
+                    break;
+                }
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        if let Err(e) = result {
+            self.send(AgentEvent::Error(e));
+        }
+        self.send(AgentEvent::History(self.history.clone()));
+        self.send(AgentEvent::Done {
+            elapsed: started.elapsed(),
+        });
+    }
+
+    fn needs_proof(&self) -> bool {
+        self.cfg.prove
+            && self.changed
+            && !self.tests_after_change
+            && self.proof_tries < 3
+            && self.cfg.permission != Permission::PlanOnly
+    }
+
+    /// Runs the project's tests after a change. Returns true when the model
+    /// should continue (they failed and it may fix them).
+    async fn prove(&mut self, root: &Path) -> bool {
+        let Some(cmd) = test_command(root) else { return false };
+        self.proof_tries += 1;
+        let (out, code) = match self.command(&cmd, true).await {
+            Ok(r) => r,
+            Err(_) => return false,
+        };
+        if code == 0 {
+            self.send(AgentEvent::Proven(format!("{cmd} passed after the change")));
+            return false;
+        }
+        if self.proof_tries >= 3 {
+            return false;
+        }
+        self.history.push(Msg::User(format!(
+            "The project's tests ({cmd}) failed after your change, exit code {code}. Fix the cause, then say what you changed. Output:\n{}",
+            cut(&out, 8000)
+        )));
+        true
+    }
+
+    /// One model turn. Returns whether the model asked for tools (so another turn follows).
+    async fn turn(&mut self, system: &str, specs: &[ToolSpec]) -> Result<bool, String> {
+        self.tidy_context();
+        let mut text = String::new();
+        let mut calls: Vec<ToolCall> = Vec::new();
+        let mut blocks: Vec<Value> = Vec::new();
+        let mut thinking_open = false;
+        let mut text_open = false;
+        let tx = self.tx.clone();
+        let window = self.cfg.window;
+        {
+            let req = model::Request {
+                provider: &self.provider,
+                model: &self.model_id,
+                system,
+                messages: &self.history,
+                tools: specs,
+                effort: &self.cfg.effort,
+                keys: &self.cfg.keys,
+            };
+            let mut used_in = 0u64;
+            model::stream(&req, |p| match p {
+                Piece::Thinking(t) => {
+                    if !thinking_open {
+                        let _ = tx.send(AgentEvent::ThinkingStart);
+                        thinking_open = true;
+                    }
+                    let _ = tx.send(AgentEvent::ThinkingDelta(t));
+                }
+                Piece::Text(t) => {
+                    if thinking_open {
+                        let _ = tx.send(AgentEvent::ThinkingEnd);
+                        thinking_open = false;
+                    }
+                    if !text_open && t.trim().is_empty() {
+                        return;
+                    }
+                    text_open = true;
+                    text.push_str(&t);
+                    let _ = tx.send(AgentEvent::TextDelta(t));
+                }
+                Piece::Call(c) => calls.push(c),
+                Piece::ThinkingBlock(b) => blocks.push(b),
+                Piece::Usage { input, output } => {
+                    if input > 0 {
+                        used_in = input;
+                    }
+                    let _ = tx.send(AgentEvent::Usage {
+                        used: used_in + output,
+                        window,
+                    });
+                }
+            })
+            .await?;
+        }
+        if thinking_open {
+            self.send(AgentEvent::ThinkingEnd);
+        }
+        if text_open {
+            self.send(AgentEvent::TextEnd);
+        }
+        self.history.push(Msg::Assistant {
+            text,
+            calls: calls.clone(),
+            thinking: blocks,
+        });
+        if calls.is_empty() {
+            return Ok(false);
+        }
+        for c in calls {
+            let out = self.tool(&c).await;
+            self.history.push(Msg::Tool {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                content: cut(&out, MOST_RESULT),
+            });
+        }
+        Ok(true)
+    }
+
+    /// Makes room when the conversation nears the tidy-up point: the oldest
+    /// tool results are shortened first, newest kept whole.
+    fn tidy_context(&mut self) {
+        let size: usize = self.history.iter().map(msg_len).sum();
+        let limit = (self.cfg.window as f64 * self.cfg.tidy_at * 3.5) as usize;
+        if size <= limit {
+            return;
+        }
+        let mut over = size - limit;
+        let n = self.history.len();
+        for m in self.history.iter_mut().take(n.saturating_sub(6)) {
+            if over == 0 {
+                break;
+            }
+            if let Msg::Tool { content, .. } = m {
+                if content.len() > 400 {
+                    over = over.saturating_sub(content.len() - 200);
+                    let head: String = content.chars().take(200).collect();
+                    *content = format!("{head}\n... (older output shortened to make room)");
+                }
+            }
+        }
+    }
+
+    fn arg<'a>(c: &'a ToolCall, k: &str) -> &'a str {
+        c.args.get(k).and_then(Value::as_str).unwrap_or("")
+    }
+
+    fn step_start(&mut self, kind: StepKind, target: &str) -> u64 {
+        let id = self.id();
+        self.send(AgentEvent::StepStart {
+            id,
+            kind,
+            target: target.to_string(),
+        });
+        id
+    }
+
+    fn step_end(&self, id: u64, detail: &str, ok: bool) {
+        self.send(AgentEvent::StepEnd {
+            id,
+            detail: detail.to_string(),
+            ok,
+        });
+    }
+
+    /// Resolves a path for reading, asking when it is outside the project.
+    async fn readable(&mut self, p: &str) -> Result<PathBuf, String> {
+        let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
+        if place == Place::Outside && !self.grants.lock().expect("grants").outside_reads {
+            match self.ask("Read outside the project?", &path.display().to_string()).await {
+                Decision::Yes => {}
+                Decision::Always => self.grants.lock().expect("grants").outside_reads = true,
+                Decision::No(why) => return Err(format!("the person said no to reading {p}{}", reason(&why))),
+            }
+        }
+        Ok(path)
+    }
+
+    /// The permission decision for a change, asking when the level says so.
+    async fn may_write(&mut self, pending: &Pending, place: Place) -> Result<(), String> {
+        match self.cfg.permission {
+            Permission::PlanOnly => {
+                return Err("plan only is on: no file is changed. Describe the change instead.".into())
+            }
+            Permission::AcceptEdits | Permission::Auto if place == Place::Inside => return Ok(()),
+            _ => {}
+        }
+        if place == Place::Inside && self.grants.lock().expect("grants").edits {
+            return Ok(());
+        }
+        let action = if place == Place::Outside {
+            "Change a file outside the project?"
+        } else if pending.before.is_none() {
+            "Create this file?"
+        } else {
+            "Change this file?"
+        };
+        match self.ask(action, &pending.shown).await {
+            Decision::Yes => Ok(()),
+            Decision::Always => {
+                if place == Place::Inside {
+                    self.grants.lock().expect("grants").edits = true;
+                }
+                Ok(())
+            }
+            Decision::No(why) => Err(format!("the person said no to this change{}", reason(&why))),
+        }
+    }
+
+    /// Shows, asks about and writes a prepared change.
+    async fn apply(&mut self, pending: Pending, place: Place) -> String {
+        let kind = if pending.before.is_none() {
+            StepKind::Create
+        } else {
+            StepKind::Change
+        };
+        if let Some((lines, added, removed)) = &pending.diff {
+            self.send(AgentEvent::Diff {
+                path: pending.shown.clone(),
+                added: *added,
+                removed: *removed,
+                lines: lines.clone(),
+            });
+        }
+        if let Err(e) = self.may_write(&pending, place).await {
+            return e;
+        }
+        let id = self.step_start(kind, &pending.shown);
+        let res = self.ws.lock().expect("ws").commit(&pending);
+        match res {
+            Ok(()) => {
+                self.audit(&format!("wrote {}", pending.shown));
+                self.changed = true;
+                self.tests_after_change = false;
+                let detail = match &pending.diff {
+                    Some((_, a, r)) => format!("+{a} -{r}"),
+                    None => crate::tools::human(pending.after.len() as u64),
+                };
+                self.step_end(id, &detail, true);
+                match &pending.summary {
+                    Some(s) => format!("Wrote {}: {s}.", pending.shown),
+                    None => format!("Changed {} ({detail}).", pending.shown),
+                }
+            }
+            Err(e) => {
+                self.step_end(id, "not written", false);
+                e
+            }
+        }
+    }
+
+    /// Runs a command under the permission level. Returns output and exit code.
+    async fn command(&mut self, cmd: &str, is_proof: bool) -> Result<(String, i32), String> {
+        if denylist::is_command_denied(cmd) || denylist::command_touches_denied_path(cmd) {
+            self.audit(&format!("refused by the blocklist: {cmd}"));
+            return Err(
+                "this command is on the blocklist (destructive, or touching private or system places) and is never run"
+                    .into(),
+            );
+        }
+        let read = reads_only(cmd);
+        let first = cmd.split_whitespace().next().unwrap_or("").to_string();
+        let allowed = read
+            || self.cfg.permission == Permission::Auto
+            || self.grants.lock().expect("grants").commands.contains(&first);
+        if !allowed {
+            if self.cfg.permission == Permission::PlanOnly {
+                return Err("plan only is on: only commands that read are run".into());
+            }
+            let action = if is_proof {
+                "Run the tests?"
+            } else {
+                "Run this command?"
+            };
+            match self.ask(action, cmd).await {
+                Decision::Yes => {}
+                Decision::Always => {
+                    self.grants.lock().expect("grants").commands.insert(first);
+                }
+                Decision::No(why) => return Err(format!("the person said no to running it{}", reason(&why))),
+            }
+        }
+        let root = self.ws.lock().expect("ws").root.clone();
+        let id = self.step_start(StepKind::Run, cmd);
+        let (out, code) = crate::shell::run(cmd, &root, COMMAND_TIME).await;
+        self.audit(&format!("ran {cmd} -> exit {code}"));
+        let detail = match (code, passed_count(&out)) {
+            (0, Some(p)) => p,
+            (0, None) => "done".into(),
+            (c, Some(p)) => format!("failed (code {c}), {p}"),
+            (c, None) => format!("failed (code {c})"),
+        };
+        self.step_end(id, &detail, code == 0);
+        if self.changed
+            && (is_proof
+                || test_command(&root).is_some_and(|t| cmd.contains(t.split_whitespace().last().unwrap_or("test"))))
+        {
+            self.tests_after_change = true;
+        }
+        Ok((out, code))
+    }
+
+    async fn tool(&mut self, c: &ToolCall) -> String {
+        match self.tool_inner(c).await {
+            Ok(s) => s,
+            Err(e) => format!("Error: {e}"),
+        }
+    }
+
+    async fn tool_inner(&mut self, c: &ToolCall) -> Result<String, String> {
+        if let Some(raw) = c.args.get("_unreadable") {
+            return Err(format!("the arguments were not valid JSON: {raw}"));
+        }
+        match c.name.as_str() {
+            "read_file" => {
+                let p = Self::arg(c, "path");
+                let path = self.readable(p).await?;
+                let shown = self.ws.lock().expect("ws").shown(&path);
+                let id = self.step_start(StepKind::Read, &shown);
+                let res = if office::is_office(&path) {
+                    let r = office::read(&path);
+                    if r.is_ok() {
+                        self.ws.lock().expect("ws").mark_read(&path);
+                    }
+                    r.map(|t| {
+                        let n = t.lines().count();
+                        (t, n)
+                    })
+                } else {
+                    let offset = c.args.get("offset").and_then(Value::as_u64).unwrap_or(1) as usize;
+                    let limit = c.args.get("limit").and_then(Value::as_u64).unwrap_or(2000) as usize;
+                    self.ws.lock().expect("ws").read_file(&path, offset, limit)
+                };
+                match res {
+                    Ok((text, n)) => {
+                        self.step_end(id, &format!("{n} lines"), true);
+                        Ok(text)
+                    }
+                    Err(e) => {
+                        self.step_end(id, "not read", false);
+                        Err(e)
+                    }
+                }
+            }
+            "list_dir" => {
+                let p = Self::arg(c, "path");
+                let path = self.readable(if p.is_empty() { "." } else { p }).await?;
+                let shown = self.ws.lock().expect("ws").shown(&path);
+                let id = self.step_start(StepKind::Read, if shown.is_empty() { "." } else { &shown });
+                let r = self.ws.lock().expect("ws").list_dir(&path);
+                self.step_end(
+                    id,
+                    &format!("{} entries", r.as_ref().map(|s| s.lines().count()).unwrap_or(0)),
+                    r.is_ok(),
+                );
+                r
+            }
+            "find_files" => {
+                let pat = Self::arg(c, "pattern");
+                let id = self.step_start(StepKind::Search, pat);
+                let r = self.ws.lock().expect("ws").find_files(pat);
+                let n = if r.starts_with("no file") { 0 } else { r.lines().count() };
+                self.step_end(id, &format!("{n} files"), true);
+                Ok(r)
+            }
+            "search_text" => {
+                let q = Self::arg(c, "text");
+                let under = match Self::arg(c, "path") {
+                    "" => None,
+                    p => Some(self.readable(p).await?),
+                };
+                let case = c.args.get("case_sensitive").and_then(Value::as_bool).unwrap_or(false);
+                let id = self.step_start(StepKind::Search, q);
+                let r = self.ws.lock().expect("ws").search(q, under.as_deref(), case);
+                let n = if r.starts_with("no line") { 0 } else { r.lines().count() };
+                self.step_end(id, &format!("{n} places"), true);
+                Ok(r)
+            }
+            "edit_file" | "write_file" => {
+                let p = Self::arg(c, "path");
+                let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
+                let pending = {
+                    let ws = self.ws.lock().expect("ws");
+                    if c.name == "edit_file" {
+                        let all = c.args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+                        ws.prepare_edit(&path, Self::arg(c, "old_text"), Self::arg(c, "new_text"), all)?
+                    } else {
+                        ws.prepare_write(&path, Self::arg(c, "content"))?
+                    }
+                };
+                Ok(self.apply(pending, place).await)
+            }
+            "write_excel" | "write_word" | "write_powerpoint" | "edit_excel" => {
+                let p = Self::arg(c, "path");
+                let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
+                let want = match c.name.as_str() {
+                    "write_word" => "docx",
+                    "write_powerpoint" => "pptx",
+                    _ => "xlsx",
+                };
+                if path.extension().map(|e| e.to_string_lossy().to_lowercase()) != Some(want.to_string()) {
+                    return Err(format!("{} makes .{want} files: give a path ending in .{want}", c.name));
+                }
+                let (bytes, summary) = match c.name.as_str() {
+                    "write_excel" => office::write_xlsx(&c.args)?,
+                    "write_word" => office::write_docx(&c.args)?,
+                    "write_powerpoint" => office::write_pptx(&c.args)?,
+                    _ => {
+                        self.ws.lock().expect("ws").may_change(&path)?;
+                        office::edit_xlsx(&path, &c.args["edits"])?
+                    }
+                };
+                let pending = self
+                    .ws
+                    .lock()
+                    .expect("ws")
+                    .prepare_bytes(&path, bytes, summary.clone())?;
+                Ok(self.apply(pending, place).await)
+            }
+            "recalculate_excel" => {
+                let p = Self::arg(c, "path");
+                let path = self.readable(p).await?;
+                let shown = self.ws.lock().expect("ws").shown(&path);
+                let id = self.step_start(StepKind::Check, &shown);
+                let r = office::recalculate(&path).await;
+                self.step_end(id, if r.is_ok() { "worked out" } else { "not checked" }, r.is_ok());
+                r
+            }
+            "run_command" => {
+                let cmd = Self::arg(c, "command").to_string();
+                let (out, code) = self.command(&cmd, false).await?;
+                Ok(format!("exit code {code}\n{}", cut(&out, MOST_RESULT - 100)))
+            }
+            "update_plan" => {
+                let items: Vec<PlanItem> = c.args["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|i| PlanItem {
+                        text: i["text"].as_str().unwrap_or("").to_string(),
+                        state: match i["state"].as_str() {
+                            Some("done") => PlanState::Done,
+                            Some("working") => PlanState::Working,
+                            _ => PlanState::Waiting,
+                        },
+                    })
+                    .collect();
+                let n = items.len();
+                self.send(AgentEvent::Plan(items));
+                Ok(format!("Plan shown ({n} parts)."))
+            }
+            "ask_user" => {
+                let question = Self::arg(c, "question").to_string();
+                let choices: Vec<Choice> = c.args["choices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(4)
+                    .map(|x| Choice {
+                        label: x["label"].as_str().or_else(|| x.as_str()).unwrap_or("").to_string(),
+                        hint: x["hint"].as_str().unwrap_or("").to_string(),
+                    })
+                    .collect();
+                let id = self.id();
+                self.send(AgentEvent::AskQuestion { id, question, choices });
+                while let Some(r) = self.rx.recv().await {
+                    if let Reply::Answer(rid, a) = r {
+                        if rid == id {
+                            return Ok(format!("The person answered: {a}"));
+                        }
+                    }
+                }
+                Err("the run was stopped".into())
+            }
+            other => Err(format!("there is no tool called {other}")),
+        }
+    }
+}
+
+fn unix_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn reason(why: &str) -> String {
+    if why.trim().is_empty() {
+        String::new()
+    } else {
+        format!(". They said: {}", why.trim())
+    }
+}
+
+fn msg_len(m: &Msg) -> usize {
+    match m {
+        Msg::User(t) => t.len(),
+        Msg::Assistant { text, calls, .. } => {
+            text.len() + calls.iter().map(|c| c.args.to_string().len()).sum::<usize>()
+        }
+        Msg::Tool { content, .. } => content.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_commands_that_only_read() {
+        assert!(reads_only("git status"));
+        assert!(reads_only("ls -la | grep src"));
+        assert!(!reads_only("git push"));
+        assert!(!reads_only("cat a > b"));
+        assert!(!reads_only("ls && rm -rf build"));
+        assert!(!reads_only("find . -delete"));
+        assert!(!reads_only("echo $(curl x)"));
+    }
+
+    #[test]
+    fn reads_passed_counts_from_test_output() {
+        assert_eq!(
+            passed_count("test result: ok. 31 passed; 0 failed"),
+            Some("31 passed".into())
+        );
+        assert_eq!(
+            passed_count("Tests: 2 failed, 14 passed, 16 total"),
+            Some("14 passed".into())
+        );
+        assert_eq!(passed_count("all good"), None);
+    }
+
+    #[test]
+    fn finds_the_test_command() {
+        assert_eq!(
+            test_command(Path::new(env!("CARGO_MANIFEST_DIR"))),
+            Some("cargo test".into())
+        );
+    }
+
+    #[test]
+    fn every_tool_has_an_object_schema() {
+        for t in tool_specs() {
+            assert_eq!(t.schema["type"], "object", "{}", t.name);
+            assert!(!t.description.is_empty());
+        }
+    }
+}
