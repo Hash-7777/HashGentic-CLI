@@ -1,0 +1,161 @@
+<div align="center">
+
+<img src="docs/assets/hero.svg" alt="HashGentic in three terminal windows: a run that has read two files and shows its change with a yes or no question, the settings screen behind it, and a narrow window where the run has finished, proven by the project's own tests" width="100%">
+
+# HashGentic
+
+**A local-first coding agent for your terminal.**<br>
+It plans, asks before it changes anything, and proves the change with your own tests.
+
+<a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2d333b?style=flat-square"></a>
+<img alt="Written in Rust" src="https://img.shields.io/badge/rust-one%20binary-2d333b?style=flat-square">
+<img alt="Linux, macOS and Windows" src="https://img.shields.io/badge/linux%20%7C%20macos%20%7C%20windows-2d333b?style=flat-square">
+<img alt="No account, no telemetry" src="https://img.shields.io/badge/telemetry-none-2d333b?style=flat-square">
+<img alt="Early preview" src="https://img.shields.io/badge/status-early%20preview-a07b3c?style=flat-square">
+
+</div>
+
+> **Where it stands.** This first preview is the whole terminal screen, driven by a
+> **pretend model** that plays a scripted run: it thinks, plans, reads, asks, shows its
+> change, runs the tests and answers, all without touching a file. Every key, command,
+> setting and screen below works today. Real models (local and cloud) and the tools that
+> read and change your files are the next step; until then nothing here claims otherwise.
+
+## Why HashGentic
+
+- **Proven, not promised.** A change is not done when the model says so. It is done when
+  your own tests pass after it, and the run says which ones did.
+- **You stay in charge.** It asks before every change by default, with one key: `y` yes,
+  `a` yes and stop asking here, `n` no and say why. Shift+Tab moves between asking
+  before changes, accepting edits, plan only and auto.
+- **Thinking you can read.** Its thinking streams live in quiet italics with a timer, then
+  folds to one line. `ctrl+o` opens all of it, any time.
+- **Questions with ready answers.** When a choice is yours, it asks with numbered answers,
+  and typing your own is always the last one.
+- **Smooth on any machine.** One small Rust binary. It draws only what changed and sends
+  each frame to the terminal in one piece, so a fast stream never flickers.
+- **Yours, on your computer.** No account, no telemetry. Settings and past messages live in
+  `~/.hashgentic/`, readable by you only.
+
+## See it
+
+<img src="docs/assets/screen-run.svg" alt="A run: the request, the folded thinking, a plan of three parts, two files read, the change as added and removed lines, and the question Change this file? with y, a and n" width="100%">
+
+<img src="docs/assets/screen-proven.svg" alt="A finished run: the file changed, npm test ran with 14 passed, the plan done, a proven mark, the answer, and a faint suggested reply in the message box" width="100%">
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/screen-question.svg" alt="A question with two ready answers and Type my own answer last" width="100%"></td>
+<td width="50%"><img src="docs/assets/screen-settings.svg" alt="The settings screen at the Thinking section: thinking effort, show thinking, fold when done, plan first, ask me questions" width="100%"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/screen-commands.svg" alt="The command list opened with a slash" width="100%"></td>
+<td width="50%"><img src="docs/assets/screen-predict.svg" alt="Text prediction: the rest of a past message shown faint after the caret" width="100%"></td>
+</tr>
+</table>
+
+Every picture here is drawn from the real screen buffer by
+[`tests/readme_art.rs`](tests/readme_art.rs), so the pictures cannot drift from the tool.
+
+## Install
+
+Build it with Rust 1.85 or newer:
+
+```bash
+cargo install --git https://github.com/Hash-7777/HashGentic
+```
+
+Then, in any project folder:
+
+```bash
+hashgentic
+```
+
+Ready-made downloads for Linux, macOS and Windows come with the first release.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| `enter` | send; while it works, queue the message for after the run |
+| `shift+enter` | new line (also `alt+enter`, `ctrl+j`) |
+| `esc` | stop the run, keeping what is done; twice to go back to an earlier message |
+| `shift+tab` | asks before changes, accepts edits, plan only, auto |
+| `ctrl+o` | read all thinking, or fold it again |
+| `ctrl+r` | search your past messages |
+| `up`, `down` | past messages; scroll at the edges |
+| `tab`, `right` | take the faint prediction |
+| `page up`, `page down`, wheel | scroll; new lines below never move what you are reading |
+| `ctrl+c` | stop, clear, or twice to leave |
+| `@` | add a file from the project, by a few letters of its name |
+| `!` | run your own command, like `!git status` |
+| `?` | all keys and commands |
+
+## Commands
+
+`/help` `/settings` `/model` `/thinking` `/permissions` `/plan` `/context` `/rewind`
+`/undo` `/copy` `/history` `/clear` `/status` `/quit`
+
+Type `/` and a few letters; the list narrows as you type.
+
+## Settings
+
+`/settings` opens one screen for everything you can tune, saved to
+`~/.hashgentic/settings.toml` (a plain file you can also edit by hand):
+
+| Section | What you set |
+|---|---|
+| Model | the model, a backup, context size, speed or care |
+| Thinking | effort from off to max, how much you see, folding, plan first, how often it asks |
+| How it works | fit to the model's size, prove with tests, a second look at big changes, helpers, project notes |
+| Permissions | permission level, sandbox, network for commands, audit log |
+| Context | when older steps are summed up, what is kept |
+| Look | full screen or terminal scroll, motion, colours, text prediction, key hints, mouse wheel |
+
+The Look settings, the permission level and how thinking is shown work today. The rest
+are kept now and take effect with the real agent.
+
+## Two ways to see it
+
+- **Full screen** (default): the conversation scrolls inside the window, the message box
+  stays put, and the wheel scrolls.
+- **Terminal scroll** (`hashgentic --inline`): finished parts go into your terminal's own
+  history, so you can scroll and select them as usual. A terminal that cannot say where
+  its cursor is gets full screen instead.
+
+## Security, stated plainly
+
+Today, with the pretend model, HashGentic changes no files and sends nothing anywhere.
+The commands you type after `!` are yours: they run in the project folder with your
+system's own shell, input closed, output capped, ended after two minutes. Past messages
+are kept only on this computer, never one that looks like it holds a key, and the
+setting **Learn from my messages** turns that off and deletes them.
+
+What comes with the real agent, and is not here yet: the sandbox for the agent's own
+commands, the blocklist of private folders, and the audit log. Details in
+[docs/SECURITY.md](docs/SECURITY.md).
+
+## Roadmap
+
+1. **The screen** — this preview.
+2. **The agent** — local models through Ollama and LM Studio, cloud models with your own
+   key, and the tools that read, search and change files under your permission.
+3. **The fence** — the sandbox for the agent's commands on Linux, macOS and Windows, the
+   blocklist and the audit log.
+4. **Release** — signed tags and downloads for all three systems.
+
+## Building and checking
+
+```bash
+cargo build --release
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+`cargo test` includes pictures of every screen at several widths
+([`tests/screens.rs`](tests/screens.rs)); a change to how anything is drawn shows up as a
+changed picture.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,66 @@
+# Architecture
+
+One Rust binary, `hashgentic`. No runtime to install, the same code on Linux, macOS and
+Windows.
+
+```
+main.rs        the terminal: raw mode, full screen or terminal scroll, the frame loop
+app.rs         all state and every key, command and agent event that changes it
+ui.rs          drawing: top line, conversation, message box, lists, settings screen
+transcript.rs  the conversation as cells; each cell draws itself into lines
+composer.rs    the message box: editing, history, caret layout
+predict.rs     text prediction from past messages
+menu.rs        the / command list and the @ file list
+settings.rs    every setting, its choices, the settings file
+agent.rs       the events an agent sends and the replies it waits for
+demo.rs        the pretend model: a scripted run in those events
+shell.rs       your own ! commands
+store.rs       past messages on disk
+secrets.rs     key shapes, so a key is never kept
+md.rs          formatted answers
+wrap.rs        wrapping and cutting by display width
+theme.rs       colours, with 256-colour and plain fallbacks
+clipboard.rs   copy and bell through the terminal
+```
+
+## How a frame is made
+
+1. Keys, pasted text, the mouse and agent events arrive on one loop (`main.rs`).
+2. Each changes the state in `App` and marks it dirty. Events already waiting are taken
+   together, so a fast stream costs one frame, not one per word.
+3. A frame is drawn only when something changed, or a few times a second while something
+   on screen moves with time (the thinking timer, the gentle beat).
+4. The frame is sent between the terminal's begin and end of a synchronized update, so the
+   terminal shows it whole: no tearing, no flicker. The drawing library sends only the
+   cells that changed since the last frame.
+
+## The conversation
+
+The conversation is a list of cells: a message, thinking, an answer, a plan, a step, a
+change, a permission question, a question, a proven mark, a command's output, a notice.
+A finished cell keeps the lines it last drew for a width and view, so scrolling a long
+conversation copies lines already made. A cell that still changes (live thinking, a
+running step, an open question) is drawn fresh each frame.
+
+Scrolling counts lines from the bottom. While you read higher up, new lines arriving below
+move the count with them, so what you are reading stays still, and the key line says how
+many lines are below.
+
+In terminal scroll mode, a finished cell is printed once into the terminal's own history
+above a small live area, and the live area keeps only what still changes and the message
+box.
+
+## The agent boundary
+
+The screen only reads `AgentEvent`s and answers with `Reply`s (`agent.rs`). The pretend
+model in `demo.rs` speaks exactly that; the real agent will too, so the screen does not
+change when it arrives.
+
+## Tests
+
+- Unit tests next to the code: prediction, key shapes, wrapping, editing, the settings
+  file, file matching, the shell runner.
+- `tests/screens.rs`: pictures of every screen at widths from 30 to 140 columns, and a
+  check that no line is ever wider than the window.
+- `tests/readme_art.rs` (run on purpose): draws the README pictures from the real screen
+  buffer.
