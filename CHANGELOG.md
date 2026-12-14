@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keys and models in one place: the model list has an "add your key" row for every
+  provider and the web-search services; the key is typed hidden and its models appear at
+  once. `/key` alone opens the list.
+- No home-folder warning: HashGentic works wherever it is opened.
+
 - Backup model: `/backup` (or Settings, Model) picks a second model; when the main one is
   not answering, overloaded or rate-limited, the run goes on with it and says so.
 - Helpers: with Settings, How it works, Helpers on, the agent can start up to four read-only

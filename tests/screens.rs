@@ -227,7 +227,6 @@ fn the_welcome_screen_wraps_at_every_width() {
             );
         }
         assert!(s.contains("/model"), "{s}");
-        assert!(s.contains("home folder"), "{s}");
     }
 }
 
@@ -258,4 +257,34 @@ fn any_model_id_can_be_typed_into_the_list() {
     assert!(a.model_choices(&found, "nowhere/model").is_empty());
     // Narrowing by text keeps what matches.
     assert_eq!(a.model_choices(&found, "qwen")[0].0, "ollama/qwen2.5-coder:7b");
+}
+
+#[test]
+fn the_model_list_offers_a_key_for_every_provider() {
+    let mut a = app();
+    a.overlay = Overlay::Models {
+        list: Some(vec![]),
+        query: String::new(),
+        selected: 0,
+        for_backup: false,
+    };
+    let s = shot(&mut a, 100, 40);
+    assert!(s.contains("OpenAI") && s.contains("add your key"), "{s}");
+    assert!(s.contains("Anthropic"), "{s}");
+    assert!(s.contains("start Ollama or LM Studio"), "{s}");
+    insta::assert_snapshot!(s);
+}
+
+#[test]
+fn a_key_is_never_shown_while_typed() {
+    let mut a = app();
+    a.overlay = Overlay::KeyEntry {
+        provider: "openai".into(),
+        input: "sk-secret-value".into(),
+        for_backup: false,
+    };
+    let s = shot(&mut a, 100, 24);
+    assert!(!s.contains("secret"), "{s}");
+    assert!(s.contains("***************"), "{s}");
+    assert!(s.contains("OpenAI key"), "{s}");
 }

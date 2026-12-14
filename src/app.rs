@@ -51,6 +51,12 @@ pub enum Overlay {
         /// Picking the backup model rather than the main one.
         for_backup: bool,
     },
+    /// Typing a provider's key; it is never shown.
+    KeyEntry {
+        provider: String,
+        input: String,
+        for_backup: bool,
+    },
 }
 
 struct RunHandle {
@@ -281,7 +287,9 @@ impl App {
     // ── Keys ──────────────────────────────────────────────────────────────
 
     pub fn on_paste(&mut self, text: &str) {
-        if let Overlay::History { query, .. } = &mut self.overlay {
+        if let Overlay::KeyEntry { input, .. } = &mut self.overlay {
+            input.push_str(text.trim());
+        } else if let Overlay::History { query, .. } = &mut self.overlay {
             query.push_str(text.lines().next().unwrap_or(""));
         } else if matches!(self.overlay, Overlay::None) {
             self.composer.insert(text);
@@ -328,6 +336,7 @@ impl App {
             Overlay::Rewind { .. } => return self.rewind_key(k),
             Overlay::History { .. } => return self.history_key(k),
             Overlay::Models { .. } => return self.models_key(k),
+            Overlay::KeyEntry { .. } => return self.key_entry_key(k),
             Overlay::None => {}
         }
         if let Some(i) = self.waiting_question() {
@@ -858,7 +867,42 @@ impl App {
                 ));
             }
         }
-        out.retain(|(m, _)| q.is_empty() || m.to_lowercase().contains(&q));
+        // When the lookups are done and nothing runs on this computer, say how to get local models.
+        let looked = !matches!(self.overlay, Overlay::Models { list: None, .. });
+        if looked && !list.iter().any(|(_, local)| *local) {
+            out.push((
+                "info:local".into(),
+                "no local models: start Ollama or LM Studio and open this list again".into(),
+            ));
+        }
+        // Every provider, with its key: add one here and its models appear.
+        for (id, ..) in crate::model::CLOUD {
+            let has = self.keys.get(id).is_some();
+            out.push((
+                format!("key:{id}"),
+                if has {
+                    "key saved: enter to change it".to_string()
+                } else {
+                    "add your key".to_string()
+                },
+            ));
+        }
+        for id in ["tavily", "brave"] {
+            let has = self.keys.get(id).is_some();
+            out.push((
+                format!("key:{id}"),
+                if has {
+                    "key saved: enter to change it".to_string()
+                } else {
+                    "add a key (optional)".to_string()
+                },
+            ));
+        }
+        out.push((
+            "info:endpoint".into(),
+            "any other server: type /endpoint <name> <url> [key]".into(),
+        ));
+        out.retain(|(m, label)| q.is_empty() || m.to_lowercase().contains(&q) || label.to_lowercase().contains(&q));
         // Any model id typed by hand, like openrouter/some-model or myserver/model.
         if let Some((p, m)) = query.trim().split_once('/') {
             if !m.is_empty() && crate::model::provider(p).is_some() && !out.iter().any(|(x, _)| x == query.trim()) {
@@ -866,6 +910,59 @@ impl App {
             }
         }
         out
+    }
+
+    /// The name a model list row shows: a model id, or a provider for key rows.
+    pub fn row_name(id: &str) -> String {
+        if let Some(p) = id.strip_prefix("key:") {
+            match p {
+                "tavily" => "Tavily (web search)".into(),
+                "brave" => "Brave (web search)".into(),
+                _ => crate::model::CLOUD
+                    .iter()
+                    .find(|c| c.0 == p)
+                    .map(|c| c.1.to_string())
+                    .unwrap_or_else(|| p.to_string()),
+            }
+        } else if id.starts_with("info:") {
+            "  ".into()
+        } else {
+            id.to_string()
+        }
+    }
+
+    fn key_entry_key(&mut self, k: KeyEvent) {
+        let Overlay::KeyEntry {
+            provider,
+            input,
+            for_backup,
+        } = &mut self.overlay
+        else {
+            return;
+        };
+        match k.code {
+            KeyCode::Esc => {
+                let b = *for_backup;
+                self.open_models_for(b);
+            }
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => input.clear(),
+            KeyCode::Char(c) if !c.is_whitespace() => input.push(c),
+            KeyCode::Enter => {
+                let (p, key, b) = (provider.clone(), input.trim().to_string(), *for_backup);
+                if key.is_empty() {
+                    return;
+                }
+                match self.keys.set(&p, &key) {
+                    Ok(()) => self.say(format!("key for {p} saved; its models are in the list")),
+                    Err(e) => self.say(format!("the key could not be saved: {e}")),
+                }
+                self.open_models_for(b);
+            }
+            _ => {}
+        }
     }
 
     fn models_key(&mut self, k: KeyEvent) {
@@ -902,6 +999,18 @@ impl App {
                     .get(sel.min(choices.len().saturating_sub(1)))
                     .map(|c| c.0.clone());
                 self.overlay = Overlay::None;
+                if let Some(p) = picked.as_deref().and_then(|m| m.strip_prefix("key:")) {
+                    self.overlay = Overlay::KeyEntry {
+                        provider: p.to_string(),
+                        input: String::new(),
+                        for_backup,
+                    };
+                    return;
+                }
+                if picked.as_deref().is_some_and(|m| m.starts_with("info:")) {
+                    self.open_models_for(for_backup);
+                    return;
+                }
                 match (picked, for_backup) {
                     (Some(m), true) => {
                         self.settings.backup = if m == "none" { String::new() } else { m.clone() };
@@ -973,12 +1082,8 @@ impl App {
     fn set_key(&mut self, arg: &str) {
         let mut parts = arg.split_whitespace();
         let (Some(provider), key) = (parts.next(), parts.next().unwrap_or("")) else {
-            let names: Vec<&str> = crate::model::CLOUD.iter().map(|c| c.0).collect();
-            self.transcript.push(Kind::Notice(format!(
-                "Add a key with /key <provider> <key>, or remove one with /key <provider>. Providers: {}. Keys from the environment ({}) work too.",
-                names.join(", "),
-                "OPENAI_API_KEY and the like"
-            )));
+            // No provider named: the model list has a key row for every provider.
+            self.open_models();
             return;
         };
         let search = provider == "tavily" || provider == "brave";

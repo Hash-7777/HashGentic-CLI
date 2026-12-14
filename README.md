@@ -126,7 +126,9 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   computer or anywhere; its models appear in `/model` as `<name>/<model>`.
 - **Any model id:** type it in the `/model` list, like `openrouter/some-lab/new-model`, and
   it is used as typed.
-- **Cloud:** `/key openai <your key>` (or set `OPENAI_API_KEY`), then `/model`. Also
+- **Cloud:** open `/model` (it opens by itself the first time), pick a provider's
+  **add your key** row and paste the key; its models appear in the same list. Keys from the
+  environment (`OPENAI_API_KEY` and the like) work too. Also
   Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot, Cerebras and xAI.
   The model list comes from each provider, so it is never out of date. `/model` asks
   only the providers you gave a key to; your conversation goes only to the one you picked.

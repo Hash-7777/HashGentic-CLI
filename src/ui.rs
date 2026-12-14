@@ -243,14 +243,40 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usiz
                 None => format!("{what}: looking on this computer and with your keys ...  {query}"),
                 Some(_) => format!("{what} ({} found): {query}", found.len()),
             };
+            let shown: Vec<(String, String)> = items
+                .iter()
+                .map(|(id, label)| (App::row_name(id), label.clone()))
+                .collect();
             draw_list(
                 f,
                 &t,
                 mid,
                 &title,
-                &items,
+                &shown,
                 (*selected).min(items.len().saturating_sub(1)),
-                "type to narrow    enter use it    /key adds a cloud key    esc close",
+                "type to narrow    enter use it, or add a key    esc close",
+            );
+        }
+        Overlay::KeyEntry { provider, input, .. } => {
+            let label = crate::model::CLOUD
+                .iter()
+                .find(|c| c.0 == provider)
+                .map(|c| c.1)
+                .unwrap_or(provider.as_str());
+            let masked = if input.is_empty() {
+                "paste or type it here".to_string()
+            } else {
+                "*".repeat(input.chars().count().min(48))
+            };
+            let items = vec![(masked, String::new())];
+            draw_list(
+                f,
+                &t,
+                mid,
+                &format!("{label} key: kept only on this computer, never shown again"),
+                &items,
+                0,
+                "enter save    esc back",
             );
         }
         _ => {
@@ -309,17 +335,6 @@ fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
     // Every line wraps to the window, so nothing is ever cut at the edge.
     let para = |spans: Vec<Span<'static>>| wrap::wrap_spans(&spans, max, None, ind);
     let mut out = Vec::new();
-    let home = home_dir();
-    if home.as_deref() == Some(app.cwd.as_path()) {
-        out.extend(para(vec![
-            Span::styled("This is your home folder. ", t.gold()),
-            Span::styled(
-                "HashGentic works on the folder it starts in, so open it inside a project: cd into it first, or start it with -C <folder>.",
-                t.text(),
-            ),
-        ]));
-        out.push(Line::default());
-    }
     if app.model.is_empty() {
         out.extend(para(vec![
             Span::styled("First, pick a model: ", t.text()),
@@ -445,7 +460,7 @@ fn draw_list(
     selected: usize,
     hint: &str,
 ) {
-    let shown = items.len().min(10);
+    let shown = items.len().min((area.height as usize).saturating_sub(6).clamp(3, 24));
     let h = (shown as u16 + 4).min(area.height);
     let r = Rect {
         y: area.y + area.height - h,

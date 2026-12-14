@@ -26,7 +26,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "key",
-        help: "add a cloud key: /key openai <key>",
+        help: "add or change a provider key",
     },
     Command {
         name: "endpoint",
