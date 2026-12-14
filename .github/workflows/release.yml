@@ -5,6 +5,14 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build and publish again, like v0.1.0"
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -24,6 +32,8 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x86_64 }
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -32,7 +42,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          dir="hashgentic-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          dir="hashgentic-${TAG}-${{ matrix.name }}"
           mkdir "$dir"
           cp "target/${{ matrix.target }}/release/hashgentic" LICENSE README.md "$dir/"
           tar czf "$dir.tar.gz" "$dir"
@@ -41,7 +51,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $dir = "hashgentic-$env:GITHUB_REF_NAME-${{ matrix.name }}"
+          $dir = "hashgentic-$env:TAG-${{ matrix.name }}"
           New-Item -ItemType Directory $dir | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/hashgentic.exe", LICENSE, README.md $dir
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
@@ -49,13 +59,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: hashgentic-*
+          # Only the packed download and its checksum, never the folder it was packed from.
+          path: |
+            hashgentic-*.tar.gz
+            hashgentic-*.zip
+            hashgentic-*.sha256
 
   publish:
     needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -64,9 +80,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="docs/release-notes/${GITHUB_REF_NAME}.md"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          notes="docs/release-notes/${TAG}.md"
+          ls -l dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "HashGentic ${GITHUB_REF_NAME#v}" --notes-file "$notes" --prerelease
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --verify-tag --title "HashGentic ${TAG#v}" --notes-file "$notes" --prerelease
           fi
