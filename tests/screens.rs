@@ -212,7 +212,7 @@ fn prediction_shows_faint_after_the_caret() {
 fn the_welcome_screen_wraps_at_every_width() {
     for w in [30u16, 44, 60, 84, 120] {
         let mut a = app();
-        a.cwd = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()));
+        a.cwd = hashgentic::ui::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let s = shot(&mut a, w, 60);
         for line in s.lines() {
             let inner = line.trim_start_matches('"').trim_end_matches('"');

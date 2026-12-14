@@ -12,6 +12,13 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 use std::time::Instant;
 
+/// The person's home folder on every system (HOME, or USERPROFILE on Windows).
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+}
+
 /// The view settings for drawing the conversation at `width`.
 pub fn view_key(app: &App, width: u16) -> ViewKey {
     ViewKey {
@@ -94,7 +101,7 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         right.extend(meter(t, app.used, app.window(), if wide { 16 } else { 8 }));
     }
     let folder = app.cwd.display().to_string();
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
     let folder = if !home.is_empty() && folder.starts_with(&home) {
         format!("~{}", &folder[home.len()..])
     } else {
@@ -293,7 +300,7 @@ fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
     // Every line wraps to the window, so nothing is ever cut at the edge.
     let para = |spans: Vec<Span<'static>>| wrap::wrap_spans(&spans, max, None, ind);
     let mut out = Vec::new();
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = home_dir();
     if home.as_deref() == Some(app.cwd.as_path()) {
         out.extend(para(vec![
             Span::styled("This is your home folder. ", t.gold()),
