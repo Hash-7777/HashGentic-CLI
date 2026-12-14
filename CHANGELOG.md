@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — the agent
+
+- Local models through Ollama and LM Studio, and cloud models with your own key
+  (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot,
+  Cerebras, xAI). Answers, thinking and tool calls stream; model lists come from each
+  provider. `/model` picks, `/key` saves a key.
+- File tools under the permission level: read, list, find, search, edit, write, run.
+  A file changes only after it was read and if it has not changed since; `/undo` puts a
+  run's changes back.
+- Word, Excel and PowerPoint: read documents, workbooks (with every formula) and decks;
+  write workbooks with formulas, number formats, frozen headers and charts; edit a
+  workbook's cells and keep its formatting; check formula results with LibreOffice;
+  write documents and decks.
+- Proof by the project's own tests after a change, with failures sent back to fix.
+- The blocklist of private places and destructive commands, and the audit log.
+
 ## Unreleased — the screen
 
 The first preview: the whole terminal screen on a pretend model, which plays a scripted

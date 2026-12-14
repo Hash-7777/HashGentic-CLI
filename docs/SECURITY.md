@@ -1,37 +1,36 @@
 # Security
 
-HashGentic will run on your machine with your files, your shell and, if you choose, your
-API keys. This page says what protects you today and what does not exist yet. Every line
-points at the code that makes it true.
+HashGentic runs on your machine with your files, your shell and, if you choose, your
+API keys. This page says what protects you and what does not exist yet. Every line points
+at the code that makes it true.
 
-## Today: the screen preview
+## What protects you
 
 | What | Where |
 |---|---|
-| The pretend model changes no files and sends nothing anywhere. It only plays a scripted run. | `src/demo.rs` |
-| The screen opens no network connection. | no networking crate in `Cargo.toml` |
-| `!` commands are yours: they run in the project folder with the system shell (`sh -c`, or `cmd /C` on Windows), with input closed, output capped at 256 KB per stream, and are ended after 120 seconds. | `src/shell.rs` |
-| `@` lists project files only: it does not follow links, and skips version control, build output and dependency folders. | `src/menu.rs` |
-| Past messages are kept only in `~/.hashgentic/messages.json`, readable by you only on Linux and macOS. A message that looks like it holds a key is never kept. Turning off **Learn from my messages** deletes the file. | `src/store.rs`, `src/secrets.rs`, `src/predict.rs` |
-| Settings are written whole through a temporary file, readable by you only on Linux and macOS. | `src/settings.rs` |
-| Notch alerts write one record (an icon and a title, never content) to `~/.hashnotch/activities.json` on macOS only, replacing only HashGentic's own record. Off in Look. | `src/notch.rs` |
-| Copy (`/copy`) goes through the terminal's own clipboard sequence; no helper program is started. | `src/clipboard.rs` |
+| **Permission levels.** By default every file change and every command that does more than read waits for a yes (`y`, `a` for the rest of the session, `n` with a reason). Plan only changes nothing and runs only commands that read. Accept edits writes project files without asking. Auto also runs commands without asking, and still asks before changing a file outside the project. | `src/harness.rs` (`may_write`, `command`), `src/settings.rs` |
+| **Commands that only read** (`ls`, `cat`, `grep`, `git status`, `git diff` and the like, with no redirection or command substitution) run without asking. | `src/harness.rs` (`reads_only`) |
+| **The blocklist**, compiled into the binary, refuses private and system places (keys, credentials, keychains, shell start-up files, system folders, HashGentic's own folder) as files and inside commands, and refuses destructive commands, at every level. It is a list of strings, not a sandbox: a command written to hide what it does can get past string matching. | `src/denylist.rs` |
+| **Links are judged by where they lead**: a path is checked both as written and after links are followed. | `src/tools.rs` (`resolve`) |
+| **Read before change.** A file is changed only after it was read in the conversation and only if it has not changed on disk since, checked again just before writing. | `src/tools.rs` (`may_change`, `commit`) |
+| **Undo.** The old bytes of every changed file are kept in memory for the session; `/undo` puts the last run's changes back. | `src/tools.rs` (`Undo`) |
+| **Audit log.** Every permission question and answer, every command with its exit code, every written file and every command the blocklist refused is a line in `~/.hashgentic/audit.log`. File contents never are, and anything shaped like a key is hidden. | `src/harness.rs` (`audit`) |
+| **Where requests go.** A local model is reached only at its own address on this computer. `/model` asks the local servers and only the cloud providers you gave a key to for their model lists; a conversation goes only to the model you picked. | `src/model.rs` |
+| **Keys.** Read from the environment or from `~/.hashgentic/keys.toml`, written by `/key`, readable by you only on Linux and macOS. They are never shown, never kept in message history, and sent only to their own provider. | `src/keys.rs`, `src/model.rs` |
+| **Your own `!` commands** run in the project folder with the system shell, input closed, output capped at 256 KB per stream, ended after 120 seconds. The agent's commands are ended after 5 minutes. | `src/shell.rs`, `src/harness.rs` |
+| **Formula checks** run LibreOffice on a copy in a scratch folder with its own profile, ended after two minutes; your workbook is not changed. | `src/office.rs` (`recalculate`) |
+| **Past messages** are kept only in `~/.hashgentic/messages.json`, never one shaped like a key; turning off **Learn from my messages** deletes the file. | `src/store.rs`, `src/predict.rs` |
+| **Notch alerts** write one record (an icon and a title, never content) to `~/.hashnotch/activities.json` on macOS only. | `src/notch.rs` |
 
 On Windows, the files in `~/.hashgentic/` take the permissions of your user folder.
 
 ## Not here yet
 
-These arrive with the real agent and are not in this preview:
-
-- the sandbox that fences the agent's own commands into the project, with the network off
-  by default;
-- the blocklist of private folders (keys, credentials, system folders) for every file and
-  command the agent touches;
-- the audit log of every permission decision;
-- storage for cloud API keys.
-
-The settings for them already exist on the Permissions screen, so the choice is waiting
-for you; they do nothing until the agent that uses them ships.
+- **An operating-system sandbox** for the agent's commands. A command you allow runs with
+  your own rights. The setting exists and says so; it does nothing yet.
+- **Encrypted key storage.** Keys saved with `/key` are plain text, protected by your user
+  account.
+- **Signed builds.**
 
 ## Reporting a problem
 

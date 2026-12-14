@@ -13,6 +13,13 @@ predict.rs     text prediction from past messages
 menu.rs        the / command list and the @ file list
 settings.rs    every setting, its choices, the settings file
 agent.rs       the events an agent sends and the replies it waits for
+harness.rs     the real agent: system prompt, tools, permission, proof by tests, audit
+model.rs       local and cloud models, streaming answers, thinking and tool calls
+keys.rs        cloud keys from the environment or ~/.hashgentic/keys.toml
+tools.rs       reading, finding, searching and changing files; read-before-change; undo
+diff.rs        line diffs of a change
+office.rs      Word, Excel and PowerPoint: read, write, edit cells, check formulas
+denylist.rs    the blocklist of private places and destructive commands
 demo.rs        the pretend model: a scripted run in those events
 shell.rs       your own ! commands
 store.rs       past messages on disk
@@ -54,8 +61,23 @@ box.
 ## The agent boundary
 
 The screen only reads `AgentEvent`s and answers with `Reply`s (`agent.rs`). The pretend
-model in `demo.rs` speaks exactly that; the real agent will too, so the screen does not
-change when it arrives.
+model in `demo.rs` and the real agent in `harness.rs` speak exactly that, so the screen
+does not know which one is running.
+
+## A run of the real agent
+
+1. The model gets the system prompt (how to work, the project's `AGENTS.md`), the
+   conversation so far, and the tools.
+2. It streams its thinking, its answer and its tool calls. Each call goes through the
+   permission level and the blocklist; a change is prepared, shown as a diff, approved,
+   then written with its old bytes kept for undo.
+3. Tool results go back to the model, and the loop repeats until it answers without a
+   tool call, 60 steps at most.
+4. If files changed and **Prove with tests** is on, the project's own test command runs
+   (found from `Cargo.toml`, `package.json`, `go.mod`, Python test settings or a
+   `Makefile`). A failure goes back to the model, twice at most; a pass is shown as proven.
+5. Older tool results are shortened first when the conversation nears the **Tidy up at**
+   point of the context size.
 
 ## Tests
 

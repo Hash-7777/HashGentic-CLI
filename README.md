@@ -15,14 +15,17 @@ It plans, asks before it changes anything, and proves the change with your own t
 
 </div>
 
-> **Where it stands.** This first preview is the whole terminal screen, driven by a
-> **pretend model** that plays a scripted run: it thinks, plans, reads, asks, shows its
-> change, runs the tests and answers, all without touching a file. Every key, command,
-> setting and screen below works today. Real models (local and cloud) and the tools that
-> read and change your files are the next step; until then nothing here claims otherwise.
+> **Where it stands.** An early preview. It works on your files with local models
+> (Ollama, LM Studio) or cloud models with your own key, under your permission. Not built
+> yet: the operating-system sandbox for the agent's commands (they run with your own
+> rights; the blocklist and the permission level still apply) and ready-made downloads.
+> A **pretend model** that plays a scripted run and changes nothing is there to try every
+> screen first.
 
 ## Why HashGentic
 
+- **Your models.** Local models through Ollama or LM Studio, so nothing leaves your
+  computer, or a cloud model with your own key. `/model` lists what is in reach.
 - **Proven, not promised.** A change is not done when the model says so. It is done when
   your own tests pass after it, and the run says which ones did.
 - **You stay in charge.** It asks before every change by default, with one key: `y` yes,
@@ -32,6 +35,13 @@ It plans, asks before it changes anything, and proves the change with your own t
   folds to one line. `ctrl+o` opens all of it, any time.
 - **Questions with ready answers.** When a choice is yours, it asks with numbered answers,
   and typing your own is always the last one.
+- **Word, Excel and PowerPoint.** It reads documents, workbooks and decks, with every
+  formula shown; makes workbooks with real formulas, number formats and charts; edits a
+  workbook's cells while keeping its formatting; checks every formula's result with
+  LibreOffice when it is installed; and writes documents and decks.
+- **Careful with your files.** It changes a file only after reading it, refuses one that
+  changed since, never touches private or system places, and `/undo` puts the last run's
+  changes back.
 - **Smooth on any machine.** One small Rust binary. It draws only what changed and sends
   each frame to the terminal in one piece, so a fast stream never flickers.
 - **Yours, on your computer.** No account, no telemetry. Settings and past messages live in
@@ -74,6 +84,15 @@ hashgentic
 
 Ready-made downloads for Linux, macOS and Windows come with the first release.
 
+## Models
+
+- **On this computer:** start Ollama or LM Studio, then `/model` and pick one. Nothing
+  leaves your computer. A different address goes in `OLLAMA_HOST` or `LMSTUDIO_URL`.
+- **Cloud:** `/key openai <your key>` (or set `OPENAI_API_KEY`), then `/model`. Also
+  Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot, Cerebras and xAI.
+  The model list comes from each provider, so it is never out of date. `/model` asks
+  only the providers you gave a key to; your conversation goes only to the one you picked.
+
 ## Keys
 
 | Key | What it does |
@@ -94,7 +113,7 @@ Ready-made downloads for Linux, macOS and Windows come with the first release.
 
 ## Commands
 
-`/help` `/settings` `/model` `/thinking` `/permissions` `/plan` `/context` `/rewind`
+`/help` `/settings` `/model` `/key` `/thinking` `/permissions` `/plan` `/context` `/rewind`
 `/undo` `/copy` `/history` `/clear` `/status` `/quit`
 
 Type `/` and a few letters; the list narrows as you type.
@@ -135,23 +154,29 @@ are kept now and take effect with the real agent.
 
 ## Security, stated plainly
 
-Today, with the pretend model, HashGentic changes no files and sends nothing anywhere.
-The commands you type after `!` are yours: they run in the project folder with your
-system's own shell, input closed, output capped, ended after two minutes. Past messages
-are kept only on this computer, never one that looks like it holds a key, and the
-setting **Learn from my messages** turns that off and deletes them.
+- **You approve changes.** By default every file change and every command that does more
+  than read waits for your `y`. Plan only changes nothing; auto asks only before changes
+  outside the project.
+- **A blocklist compiled into the binary** refuses keys, credentials, shell start-up files,
+  system folders and HashGentic's own folder, as files or inside commands, and refuses
+  destructive commands, at every permission level.
+- **Read before change.** A file is changed only after the agent read it and only if it
+  has not changed since; the old bytes are kept so `/undo` can put them back.
+- **Audit log.** Every permission question and its answer, every command and every
+  written file is a line in
+  `~/.hashgentic/audit.log` on your computer.
+- **What it is not, yet:** there is no operating-system sandbox, so the commands you allow
+  run with your own rights; keys saved with `/key` are plain text in
+  `~/.hashgentic/keys.toml`, readable by you only, not encrypted; the build is not signed.
 
-What comes with the real agent, and is not here yet: the sandbox for the agent's own
-commands, the blocklist of private folders, and the audit log. Details in
-[docs/SECURITY.md](docs/SECURITY.md).
+Every line above points at code in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Roadmap
 
-1. **The screen** — this preview.
-2. **The agent** — local models through Ollama and LM Studio, cloud models with your own
-   key, and the tools that read, search and change files under your permission.
-3. **The fence** — the sandbox for the agent's commands on Linux, macOS and Windows, the
-   blocklist and the audit log.
+1. **The screen** — done.
+2. **The agent** — done: local and cloud models, file tools under your permission, Word,
+   Excel and PowerPoint, the blocklist, undo and the audit log.
+3. **The fence** — the sandbox for the agent's commands on Linux, macOS and Windows.
 4. **Release** — signed tags and downloads for all three systems.
 
 ## Building and checking
