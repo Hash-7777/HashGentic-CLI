@@ -145,7 +145,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   shows its processor use as a share of the whole processor (0 to 100%) with a small graph,
   and its memory as a bar (with what sits in the graphics chip, from Ollama), read from the
   system with nothing installed. `/drop` frees the local model from memory now; `/drop all`
-  frees every model Ollama holds.
+  frees every model Ollama holds; it is freed on quit too (Settings, Model).
 - **The context bar** measures against the model's own window when its provider says it,
   and counts the instructions and tools with the conversation. As it fills, the instructions
   and tools stay whole; older output gives way first, then older turns become a record of
@@ -183,6 +183,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 | `esc` | stop the run, keeping what is done; twice to go back to an earlier message |
 | `shift+tab` | permission level: manual, auto, god mode, plan only |
 | `ctrl+s` | while it works: send the message (or the oldest queued one) now; it is read at the next step |
+| `ctrl+k` | while it works: stop just the command that is running; the run goes on |
 | `ctrl+o` | read all thinking, or fold it again |
 | `ctrl+r` | search your past messages |
 | `up`, `down` | past messages; scroll at the edges |

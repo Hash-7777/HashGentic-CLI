@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- ctrl+k stops just the command that is running; the run goes on and is told it was stopped,
+  with the last line the command printed. A run stopped with esc is noted in the audit log.
+- The local model is freed when HashGentic closes (Settings, Model, Free local model on quit).
+- Code blocks in answers are shaded as one block, with the language as a quiet label at the
+  right of the first line instead of a line of its own.
+- The processor and memory readings are tested on Linux, macOS and Windows; on Linux without
+  lsof the listening program is found with ss.
+
 - `/drop` frees the local model from memory now (`/drop all`: every model Ollama holds).
 - Send now: while a run works, ctrl+s (or `/now`) sends the typed message, or the oldest
   queued one, into the run; it is read at the next step.

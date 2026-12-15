@@ -412,6 +412,17 @@ pub fn only_intends(answer: &str) -> bool {
     announces || a.ends_with(':')
 }
 
+/// One line in `~/.hashgentic/audit.log`, keys hidden.
+pub fn write_audit(what: &str) {
+    let line = format!("{} {}\n", unix_time(), crate::secrets::redact(what).replace('\n', " "));
+    let _ = std::fs::create_dir_all(crate::settings::home());
+    let path = crate::settings::home().join("audit.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        use std::io::Write;
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 /// The words of a panic, whatever it was raised with.
 pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>()
@@ -640,15 +651,8 @@ impl Run {
 
     /// One line in `~/.hashgentic/audit.log`: what was decided or done, never file contents.
     fn audit(&self, what: &str) {
-        if !self.cfg.audit {
-            return;
-        }
-        let line = format!("{} {}\n", unix_time(), crate::secrets::redact(what).replace('\n', " "));
-        let _ = std::fs::create_dir_all(crate::settings::home());
-        let path = crate::settings::home().join("audit.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            use std::io::Write;
-            let _ = f.write_all(line.as_bytes());
+        if self.cfg.audit {
+            write_audit(what);
         }
     }
 

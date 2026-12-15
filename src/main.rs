@@ -276,6 +276,14 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
     if !full {
         println!();
     }
+    // The local model is freed when HashGentic closes, unless the person keeps it.
+    if app.settings.on("model.free") {
+        if let Some((p, m)) = hashgentic::model::split(&app.model).filter(|(p, _)| p.local) {
+            if p.wire == hashgentic::model::Wire::Ollama {
+                let _ = tokio::time::timeout(Duration::from_secs(3), hashgentic::model::drop_model(&p, &m)).await;
+            }
+        }
+    }
     result
 }
 

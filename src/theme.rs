@@ -247,6 +247,13 @@ impl Theme {
     pub fn code(&self) -> Style {
         Style::default().fg(self.c(self.colours.code, Color::Reset))
     }
+    /// A code block: the code colour on a quiet shade, so the block reads as one.
+    pub fn code_block(&self) -> Style {
+        if self.is_mono() {
+            return self.code();
+        }
+        self.code().bg(self.c(self.colours.selected, Color::Reset))
+    }
 
     /// A rule of `n` cells.
     pub fn rule(&self, n: usize) -> String {

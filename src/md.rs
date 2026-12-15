@@ -16,6 +16,7 @@ pub fn render(src: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'st
     let mut item_lead: Option<String> = None;
     let mut in_code = false;
     let mut code_buf = String::new();
+    let mut code_lang = String::new();
     let mut ordered: Vec<Option<u64>> = Vec::new();
 
     let flush =
@@ -123,25 +124,14 @@ pub fn render(src: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'st
                 flush(&mut spans, &mut out, &mut item_lead, list_depth);
                 in_code = true;
                 code_buf.clear();
-                if let CodeBlockKind::Fenced(lang) = kind {
-                    if !lang.is_empty() {
-                        out.push(Line::from(vec![
-                            Span::raw(" ".repeat(indent + 2)),
-                            Span::styled(lang.to_string(), t.faint()),
-                        ]));
-                    }
-                }
+                code_lang = match kind {
+                    CodeBlockKind::Fenced(lang) => lang.split_whitespace().next().unwrap_or("").to_string(),
+                    _ => String::new(),
+                };
             }
             Event::End(TagEnd::CodeBlock) => {
                 in_code = false;
-                for l in code_buf.trim_end_matches('\n').split('\n') {
-                    for row in wrap::wrap_str(l, width.saturating_sub(indent + 2).max(8)) {
-                        out.push(Line::from(vec![
-                            Span::raw(" ".repeat(indent + 2)),
-                            Span::styled(row, t.code()),
-                        ]));
-                    }
-                }
+                out.extend(code_rows(&code_buf, &code_lang, width, indent, t));
                 out.push(Line::default());
             }
             Event::Text(text) => {
@@ -167,16 +157,45 @@ pub fn render(src: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'st
     }
     if in_code && !code_buf.is_empty() {
         // A code block still being written: show what has arrived.
-        for l in code_buf.split('\n') {
-            out.push(Line::from(vec![
-                Span::raw(" ".repeat(indent + 2)),
-                Span::styled(l.to_string(), t.code()),
-            ]));
-        }
+        out.extend(code_rows(&code_buf, &code_lang, width, indent, t));
     }
     flush(&mut spans, &mut out, &mut item_lead, list_depth);
     while out.last().is_some_and(|l| l.width() == 0) {
         out.pop();
+    }
+    out
+}
+
+/// A code block's rows: shaded to one width, the language as a quiet label at
+/// the right of the first row rather than a line of its own.
+fn code_rows(code: &str, lang: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'static>> {
+    let inner = width.saturating_sub(indent + 4).clamp(8, 100);
+    let mut rows: Vec<String> = Vec::new();
+    for l in code.trim_end_matches('\n').split('\n') {
+        rows.extend(wrap::wrap_str(l, inner));
+    }
+    let mut out = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let used = wrap::width(row);
+        let mut spans = vec![
+            Span::raw(" ".repeat(indent + 1)),
+            Span::styled(format!(" {row}"), t.code_block()),
+        ];
+        let label = if i == 0 && !lang.is_empty() && used + lang.len() + 3 <= inner {
+            lang
+        } else {
+            ""
+        };
+        let fill = inner.saturating_sub(used + label.len());
+        spans.push(Span::styled(" ".repeat(fill), t.code_block()));
+        if !label.is_empty() {
+            spans.push(Span::styled(
+                label.to_string(),
+                t.faint().patch(t.code_block()).fg(t.faint().fg.unwrap_or_default()),
+            ));
+        }
+        spans.push(Span::styled(" ", t.code_block()));
+        out.push(Line::from(spans));
     }
     out
 }
@@ -207,8 +226,7 @@ mod tests {
                 "  - one",
                 "  - two",
                 "",
-                "    js",
-                "    let a = 1;"
+                "    let a = 1;                      js "
             ]
         );
     }

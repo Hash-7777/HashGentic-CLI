@@ -191,11 +191,26 @@ impl Meter {
         }
         let port = self.port.to_string();
         let text = if cfg!(windows) {
-            output("netstat", &["-ano", "-p", "TCP"]).await?
+            output("netstat", &["-ano", "-p", "TCP"]).await.unwrap_or_default()
         } else {
-            output("lsof", &["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"]).await?
+            output("lsof", &["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
+                .await
+                .unwrap_or_default()
         };
-        let pid = listener_from(&text, self.port)?;
+        let pid = match listener_from(&text, self.port) {
+            Some(p) => p,
+            // Linux without lsof: ss names the listening program as pid=N.
+            None if cfg!(target_os = "linux") => {
+                let ss = output("ss", &["-ltnpH", &format!("sport = :{port}")]).await?;
+                ss.split("pid=")
+                    .nth(1)?
+                    .split(|c: char| !c.is_ascii_digit())
+                    .next()?
+                    .parse()
+                    .ok()?
+            }
+            None => return None,
+        };
         self.root = Some((pid, Instant::now()));
         Some(pid)
     }
@@ -375,6 +390,32 @@ mod tests {
         let v = serde_json::json!({ "models": [{ "size": 6_000_000_000u64, "size_vram": 4_500_000_000u64 }] });
         assert_eq!(read_ollama_ps(&v), Some((4_500_000_000, 6_000_000_000)));
         assert_eq!(read_ollama_ps(&serde_json::json!({ "models": [] })), None);
+    }
+
+    /// The meter finds and reads a program listening on a port: here, the
+    /// test itself. Runs on every system the checks run on.
+    #[tokio::test]
+    async fn reads_the_program_listening_on_a_port() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut m = Meter::new(&format!("http://127.0.0.1:{port}"), false).unwrap();
+        let first = m.read().await;
+        let busy = std::thread::spawn(|| {
+            let t = std::time::Instant::now();
+            let mut x = 0u64;
+            while t.elapsed() < Duration::from_millis(1200) {
+                x = x.wrapping_add(1);
+            }
+            x
+        });
+        let _ = busy.join();
+        let second = m.read().await;
+        drop(listener);
+        let (Some(_), Some(s)) = (first, second) else {
+            panic!("no reading of the listening program on this system");
+        };
+        assert!(s.memory > 0 && s.total > s.memory, "{s:?}");
+        assert!(s.cpu > 10.0, "one busy thread should show: {s:?}");
     }
 
     /// Reads a real server: `HASHGENTIC_METER_PORT=<port> cargo test --lib reads_a_live_server -- --ignored --nocapture`.

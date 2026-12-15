@@ -249,6 +249,21 @@ impl App {
         self.dirty = true;
     }
 
+    /// Whether a command the agent started is running now.
+    pub fn command_running(&self) -> bool {
+        self.is_running()
+            && self.transcript.cells.iter().rev().take(40).any(|c| {
+                matches!(
+                    &c.kind,
+                    Kind::Step {
+                        kind: crate::agent::StepKind::Run,
+                        state: StepState::Running(_),
+                        ..
+                    }
+                )
+            })
+    }
+
     /// A notice that stays in the conversation.
     pub fn notice(&mut self, text: impl Into<String>) {
         self.transcript.push(Kind::Notice(text.into()));
@@ -470,6 +485,10 @@ impl App {
             KeyCode::Char('s') if ctrl => {
                 self.send_now();
             }
+            KeyCode::Char('k') if ctrl && self.is_running() => {
+                crate::shell::stop_command();
+                self.say("stopping the command that is running; the run goes on");
+            }
             KeyCode::Char('o') if ctrl => {
                 self.expand_thinking = !self.expand_thinking;
                 self.say(if self.expand_thinking {
@@ -648,6 +667,7 @@ impl App {
             ("esc", "stop the run; twice to go back to an earlier message"),
             ("shift+tab", "permission level: manual, auto, god mode, plan only"),
             ("ctrl+s", "while it works: send the message now, read at its next step"),
+            ("ctrl+k", "while it works: stop just the command that is running"),
             ("ctrl+o", "read all thinking, or fold it"),
             ("ctrl+r", "search past messages"),
             ("up, down", "past messages; scroll at the edges"),
@@ -1244,6 +1264,28 @@ impl App {
 
     fn stop(&mut self, why: &str) {
         self.end_meter();
+        if self.run.is_some() && self.settings.on("permissions.audit") {
+            // Whatever was running is cut off: the log says so.
+            let running: Vec<String> = self
+                .transcript
+                .cells
+                .iter()
+                .filter_map(|c| match &c.kind {
+                    Kind::Step {
+                        target,
+                        state: StepState::Running(_),
+                        ..
+                    } => Some(target.clone()),
+                    _ => None,
+                })
+                .collect();
+            let cut = if running.is_empty() {
+                String::new()
+            } else {
+                format!(" while running: {}", running.join(", "))
+            };
+            crate::harness::write_audit(&format!("run stopped by the person ({why}){cut}"));
+        }
         if let Some(r) = self.run.take() {
             for a in r.abort {
                 a.abort();

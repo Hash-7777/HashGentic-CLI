@@ -27,6 +27,8 @@ pub const ROWS: &[Row] = &[
           help: "enter picks a second model, used when the main one cannot be reached or is overloaded." },
     Row { section: "Model", key: "model.window", label: "Context size", choices: &["32k", "64k", "128k", "256k"], default: 2,
           help: "The most a local model is given to read (more takes more memory). A model that does not say its own size is treated as this size." },
+    Row { section: "Model", key: "model.free", label: "Free local model on quit", choices: &["on", "off"], default: 0,
+          help: "When HashGentic closes, the local model it used is freed from memory (/drop does it any time)." },
     Row { section: "Model", key: "model.care", label: "Speed or care", choices: &["fast", "balanced", "careful"], default: 1,
           help: "Careful reads more before it changes anything." },
 

@@ -536,7 +536,11 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
     } else if app.waiting_question().is_some() {
         "1-9  pick      enter  go      esc  let it decide".to_string()
     } else if app.is_running() {
-        "esc  stop      enter  queue      ctrl+s  send now      ctrl+o  thinking".to_string()
+        if app.command_running() {
+            "esc  stop      enter  queue      ctrl+s  send now      ctrl+k  stop this command".to_string()
+        } else {
+            "esc  stop      enter  queue      ctrl+s  send now      ctrl+o  thinking".to_string()
+        }
     } else if width < 70 {
         "?  keys    /  commands".to_string()
     } else {

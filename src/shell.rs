@@ -12,6 +12,14 @@ use tokio::process::Command;
 
 const MOST_OUTPUT: usize = 256 * 1024;
 
+/// Set by the person (ctrl+k) to end the command running now; the run goes on.
+static STOP_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ends the command that is running now, if one is.
+pub fn stop_command() {
+    STOP_NOW.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn command_for(line: &str) -> Command {
     if cfg!(windows) {
         let mut c = Command::new("cmd");
@@ -48,6 +56,9 @@ pub async fn run_watched(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // A stop asked for before this command started is not for it.
+    STOP_NOW.store(false, std::sync::atomic::Ordering::Relaxed);
+    let started = std::time::Instant::now();
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return (format!("could not start: {e}"), -1),
@@ -69,9 +80,26 @@ pub async fn run_watched(
         }
         (text, status.ok().and_then(|s| s.code()).unwrap_or(-1))
     };
-    match tokio::time::timeout(limit, work).await {
-        Ok(r) => r,
-        Err(_) => (format!("ended after {} seconds", limit.as_secs()), -1),
+    let stop = async {
+        while !STOP_NOW.load(std::sync::atomic::Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    };
+    let last_line = || {
+        last.as_ref()
+            .and_then(|l| l.lock().ok().map(|g| g.clone()))
+            .unwrap_or_default()
+    };
+    tokio::select! {
+        r = tokio::time::timeout(limit, work) => match r {
+            Ok(r) => r,
+            Err(_) => (format!("ended after {} seconds; the last line it printed: {}", limit.as_secs(), last_line()), -1),
+        },
+        // The command is ended when its work is dropped (kill on drop).
+        _ = stop => {
+            STOP_NOW.store(false, std::sync::atomic::Ordering::Relaxed);
+            (format!("stopped by the person after {} seconds; the last line it printed: {}", started.elapsed().as_secs(), last_line()), -1)
+        }
     }
 }
 
@@ -112,6 +140,32 @@ mod tests {
         let (out, code) = run("echo hello", Path::new("."), Duration::from_secs(10)).await;
         assert_eq!(out.trim(), "hello");
         assert_eq!(code, 0);
+    }
+
+    #[tokio::test]
+    async fn the_person_can_stop_just_the_running_command() {
+        if cfg!(windows) {
+            return;
+        }
+        let stopper = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            stop_command();
+        });
+        let last = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let t = std::time::Instant::now();
+        let (out, code) = run_watched(
+            command_for("echo working; sleep 20"),
+            Duration::from_secs(30),
+            Some(last),
+        )
+        .await;
+        stopper.await.unwrap();
+        assert_eq!(code, -1);
+        assert!(
+            out.starts_with("stopped by the person") && out.contains("working"),
+            "{out}"
+        );
+        assert!(t.elapsed() < Duration::from_secs(5));
     }
 
     #[tokio::test]
