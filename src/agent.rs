@@ -104,6 +104,8 @@ pub enum AgentEvent {
         used: u64,
         window: u64,
     },
+    /// How fast the model wrote its last reply, in tokens a second.
+    Speed(f64),
     /// The run proved its change: the checks that ran and passed.
     Proven(String),
     /// Something the person should know that is not part of the answer.

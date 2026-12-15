@@ -32,6 +32,8 @@ pub enum Msg {
     },
     /// Models found by /model: `provider/model` and whether it runs on this computer.
     Models(Vec<(String, bool)>),
+    /// A reading of what the local model costs this computer.
+    Monitor(crate::monitor::Sample),
 }
 
 pub enum Overlay {
@@ -75,6 +77,13 @@ pub struct App {
     pub cwd: PathBuf,
     pub model: String,
     pub used: u64,
+    /// Tokens a second of the last reply, and the words streamed in this one
+    /// (characters, since when) for a live figure while it writes.
+    pub speed: Option<f64>,
+    /// Readings of the local model's processor and memory use, newest last.
+    pub graph: std::collections::VecDeque<(Instant, crate::monitor::Sample)>,
+    meter: Option<tokio::task::AbortHandle>,
+    pub live: Option<(usize, Instant)>,
     pub overlay: Overlay,
     pub popup_selected: usize,
     pub expand_thinking: bool,
@@ -141,6 +150,10 @@ impl App {
             cwd,
             model: settings.model.clone(),
             used: 0,
+            speed: None,
+            graph: Default::default(),
+            meter: None,
+            live: None,
             overlay: Overlay::None,
             popup_selected: 0,
             expand_thinking: false,
@@ -827,6 +840,7 @@ impl App {
                 }
             }
         });
+        self.start_meter();
         self.run = Some(RunHandle {
             id,
             reply: reply_tx,
@@ -1118,7 +1132,41 @@ impl App {
         }
     }
 
+    /// Readings start with a run on a local model (Settings, Look, Model
+    /// graphs) and stop with it.
+    fn start_meter(&mut self) {
+        self.end_meter();
+        if !self.settings.on("look.graphs") {
+            return;
+        }
+        let Some((p, _)) = crate::model::split(&self.model).filter(|(p, _)| p.local) else {
+            return;
+        };
+        let Some(mut m) = crate::monitor::Meter::new(&p.base, p.wire == crate::model::Wire::Ollama) else {
+            return;
+        };
+        let tx = self.tx.clone();
+        let h = tokio::spawn(async move {
+            loop {
+                if let Some(s) = m.read().await {
+                    if tx.send(Msg::Monitor(s)).is_err() {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        self.meter = Some(h.abort_handle());
+    }
+
+    fn end_meter(&mut self) {
+        if let Some(h) = self.meter.take() {
+            h.abort();
+        }
+    }
+
     fn stop(&mut self, why: &str) {
+        self.end_meter();
         if let Some(r) = self.run.take() {
             for a in r.abort {
                 a.abort();
@@ -1322,6 +1370,12 @@ impl App {
                     c.touch();
                 }
             }
+            Msg::Monitor(s) => {
+                self.graph.push_back((Instant::now(), s));
+                while self.graph.len() > 120 {
+                    self.graph.pop_front();
+                }
+            }
             Msg::Models(found) => {
                 if let Overlay::Models { list, .. } = &mut self.overlay {
                     *list = Some(found);
@@ -1337,10 +1391,18 @@ impl App {
     }
 
     fn on_agent(&mut self, e: AgentEvent) {
-        if !matches!(e, AgentEvent::Usage { .. }) {
+        if !matches!(e, AgentEvent::Usage { .. } | AgentEvent::Speed(_)) {
             self.waiting_since = None;
         }
         let now = Instant::now();
+        match &e {
+            AgentEvent::TextDelta(t) | AgentEvent::ThinkingDelta(t) => {
+                let (n, _) = self.live.get_or_insert((0, now));
+                *n += t.len();
+            }
+            AgentEvent::Speed(_) | AgentEvent::Done { .. } | AgentEvent::Error(_) => self.live = None,
+            _ => {}
+        }
         match e {
             AgentEvent::ThinkingStart => {
                 self.text_cell = None;
@@ -1466,6 +1528,7 @@ impl App {
                 crate::notch::post(crate::notch::Alert::NeedsYou, self.settings.on("look.notch"));
             }
             AgentEvent::Usage { used, .. } => self.used = used,
+            AgentEvent::Speed(s) => self.speed = Some(s),
             AgentEvent::History(h) => self.history = h,
             AgentEvent::Note(t) => {
                 self.text_cell = None;
@@ -1478,6 +1541,7 @@ impl App {
                 crate::notch::post(crate::notch::Alert::Finished, self.settings.on("look.notch"));
                 self.transcript.push(Kind::Done { took: elapsed });
                 self.run = None;
+                self.end_meter();
                 self.after_edit();
                 if let Some(next) = self.queue.pop_front() {
                     for c in self.transcript.cells.iter_mut() {

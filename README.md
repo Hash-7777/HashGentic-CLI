@@ -136,6 +136,10 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   spelt another usual way are put right before the tool runs. A small local model is given
   the tools a coding task needs (office, web, picture and memory tools only when the request
   speaks of them) and a few plain rules; a greeting gets no tools at all.
+- **Speed and cost:** the bottom line shows how many tokens a second the model writes, live
+  while it writes and measured after. While a model on this computer works, the top line
+  shows its processor use as a small graph and its memory as a bar (with what sits in the
+  graphics chip, from Ollama), read from the system with nothing installed.
 - **The context bar** measures against the model's own window when its provider says it,
   and counts the instructions and tools with the conversation. As it fills, the instructions
   and tools stay whole; older output gives way first, then older turns become a record of
@@ -201,7 +205,7 @@ Type `/` and a few letters; the list narrows as you type.
 | How it works | fit to the model's size, prove with tests, a second look at big changes, helpers, project notes |
 | Permissions | permission level, sandbox, network for commands, audit log |
 | Context | when older steps are summed up, what is kept |
-| Look | five themes, three styles of lines and marks, full screen or terminal scroll, motion, text prediction, key hints, mouse wheel, notch alerts |
+| Look | five themes, three styles of lines and marks, full screen or terminal scroll, motion, text prediction, model graphs, key hints, mouse wheel, notch alerts |
 
 **Themes:** Gold, Ivory (for light terminals), Slate, Forest, and Plain in your
 terminal's own colours. **Lines and marks:** thin, double or plain ASCII. The font itself is

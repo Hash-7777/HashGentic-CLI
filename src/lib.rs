@@ -18,6 +18,7 @@ pub mod media;
 pub mod memory;
 pub mod menu;
 pub mod model;
+pub mod monitor;
 pub mod notch;
 pub mod office;
 pub mod ollama;

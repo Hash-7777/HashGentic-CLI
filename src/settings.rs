@@ -100,6 +100,8 @@ pub const ROWS: &[Row] = &[
           help: "Finishes what you type from your own past messages. tab or right arrow takes it." },
     Row { section: "Look", key: "look.learn", label: "Learn from my messages", choices: &["on", "off"], default: 0,
           help: "Keeps your past messages on this computer for prediction and history. Never a message that holds a key." },
+    Row { section: "Look", key: "look.graphs", label: "Model graphs", choices: &["on", "off"], default: 0,
+          help: "While a model on this computer works, its processor and memory use in the top line." },
     Row { section: "Look", key: "look.hints", label: "Key hints", choices: &["on", "off"], default: 0,
           help: "The line of keys under the message box." },
     Row { section: "Look", key: "look.mouse", label: "Mouse wheel", choices: &["on", "off"], default: 0,

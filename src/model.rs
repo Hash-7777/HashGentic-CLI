@@ -216,6 +216,8 @@ pub enum Piece {
         input: u64,
         output: u64,
     },
+    /// Tokens a second, as the server timed them itself.
+    Speed(f64),
 }
 
 pub struct Request<'a> {

@@ -263,6 +263,12 @@ pub fn read_line(
             input: if read * 2 < estimate { estimate } else { read },
             output: v["eval_count"].as_u64().unwrap_or(0),
         });
+        // Ollama times its own writing, in nanoseconds.
+        if let (Some(n), Some(ns)) = (v["eval_count"].as_u64(), v["eval_duration"].as_u64()) {
+            if n >= 10 && ns > 0 {
+                on(Piece::Speed(n as f64 / (ns as f64 / 1e9)));
+            }
+        }
         return Ok(true);
     }
     Ok(false)
@@ -313,6 +319,23 @@ mod tests {
         assert!(all.contains("Text(\"Reading it.\")"), "{all}");
         assert!(all.contains("name: \"read_file\"") && all.contains("a.rs"), "{all}");
         assert!(all.contains("Usage { input: 5000, output: 42 }"), "{all}");
+    }
+
+    #[test]
+    fn ollamas_own_timing_gives_the_speed() {
+        let mut got = Vec::new();
+        let mut think = ThinkSplitter::default();
+        let mut n = 0;
+        let mut on = |p: Piece| got.push(format!("{p:?}"));
+        read_line(
+            r#"{"done":true,"prompt_eval_count":10,"eval_count":100,"eval_duration":2000000000}"#,
+            0,
+            &mut think,
+            &mut n,
+            &mut on,
+        )
+        .unwrap();
+        assert!(got.iter().any(|g| g == "Speed(50.0)"), "{got:?}");
     }
 
     #[test]

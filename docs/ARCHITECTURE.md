@@ -20,6 +20,7 @@ calls.rs       tool calls written as text in the usual styles; arguments put rig
                answered by the file tools
 context.rs     what the model is sent of a long conversation: older output, the record
 policy.rs      when a run is told to change course, and when it stops
+monitor.rs     a local model's processor and memory use, read from the system while it works
 ollama.rs      Ollama in its own way: window size per request, keep loaded, what a model supports
 window.rs      token counts of a request and the window a local model is given
 keys.rs        cloud keys from the environment or ~/.hashgentic/keys.toml

@@ -54,6 +54,7 @@ fn event_json(e: &AgentEvent) -> serde_json::Value {
         }
         AgentEvent::AskQuestion { question, .. } => json!({ "type": "question", "question": question }),
         AgentEvent::Usage { used, window } => json!({ "type": "usage", "used": used, "window": window }),
+        AgentEvent::Speed(s) => json!({ "type": "speed", "tokens_per_second": (s * 10.0).round() / 10.0 }),
         AgentEvent::Proven(t) => json!({ "type": "proven", "text": t }),
         AgentEvent::History(_) => json!({ "type": "history" }),
         AgentEvent::Note(t) => json!({ "type": "note", "text": t }),
@@ -129,6 +130,9 @@ pub async fn run(opts: Options, settings: Settings, cwd: PathBuf) -> i32 {
             }
             AgentEvent::Note(t) if !opts.json => {
                 let _ = writeln!(err, "{t}");
+            }
+            AgentEvent::Speed(sp) if opts.verbose && !opts.json => {
+                let _ = writeln!(err, "speed: {sp:.1} tokens a second");
             }
             AgentEvent::Proven(t) if !opts.json => {
                 let _ = writeln!(err, "[ proven ] {t}");

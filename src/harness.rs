@@ -694,6 +694,12 @@ impl Run {
         let mut paused = false;
         let tx = self.tx.clone();
         let mut counted = false;
+        // For the speed: when the first and last words came, and how much was written.
+        let mut first_word: Option<Instant> = None;
+        let mut last_word: Option<Instant> = None;
+        let mut thought_chars = 0usize;
+        let mut wrote: Option<u64> = None;
+        let mut timed: Option<f64> = None;
         {
             let req = model::Request {
                 provider: &self.provider,
@@ -708,6 +714,13 @@ impl Run {
             let mut used_in = 0u64;
             let mut got_any = false;
             let r = model::stream(&req, |p| {
+                if !matches!(p, Piece::Usage { .. } | Piece::Speed(_)) {
+                    first_word.get_or_insert_with(Instant::now);
+                    last_word = Some(Instant::now());
+                }
+                if let Piece::Thinking(t) = &p {
+                    thought_chars += t.len();
+                }
                 got_any = true;
                 match p {
                     Piece::Thinking(t) => {
@@ -750,9 +763,13 @@ impl Run {
                         }
                     }
                     Piece::Call(c) => calls.push(c),
+                    Piece::Speed(s) => timed = Some(s),
                     Piece::ThinkingBlock(b) => blocks.push(b),
                     Piece::Usage { input, output } => {
                         counted = true;
+                        if output > 0 {
+                            wrote = Some(output);
+                        }
                         if input > 0 {
                             used_in = input;
                         }
@@ -782,6 +799,20 @@ impl Run {
         }
         if thinking_open {
             self.send(AgentEvent::ThinkingEnd);
+        }
+        // Tokens a second: the server's own timing, or what was written over the
+        // time from the first word to the last.
+        let written = wrote.unwrap_or_else(|| {
+            crate::window::tokens(
+                text.len() + thought_chars + calls.iter().map(|c| c.args.to_string().len()).sum::<usize>(),
+            )
+        });
+        let speed = timed.or_else(|| {
+            let secs = last_word?.duration_since(first_word?).as_secs_f64();
+            (written >= 20 && secs >= 0.3).then(|| written as f64 / secs)
+        });
+        if let Some(s) = speed {
+            self.send(AgentEvent::Speed(s));
         }
         if !counted {
             // The server said nothing of what it read: the count stands in.

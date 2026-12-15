@@ -433,3 +433,121 @@ fn draw_review_samples() {
         std::fs::write(dir.join(format!("permission-{w}.svg")), svg(ww + 56.0, wh + 56.0, &g)).unwrap();
     }
 }
+
+/// Layout options for the local model's processor and memory graphs, drawn
+/// over the real screen for choosing. Written to target/samples.
+///   cargo test --test readme_art draw_graph_options -- --ignored
+#[test]
+#[ignore]
+fn draw_graph_options() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/samples");
+    std::fs::create_dir_all(&dir).unwrap();
+    let bars = |v: &[u32]| -> String {
+        const B: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        v.iter().map(|x| B[(*x as usize).min(7)]).collect()
+    };
+    let cpu = [
+        1, 1, 2, 4, 6, 7, 7, 6, 5, 6, 7, 7, 6, 5, 6, 7, 7, 7, 6, 6, 7, 7, 6, 5, 6, 7, 7, 6,
+    ];
+    let mem = [
+        5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+    ];
+    let draw = |name: &str, h: u16, paint: &dyn Fn(&mut Buffer, &hashgentic::theme::Theme, u16, u16)| {
+        let mut a = working();
+        a.model = "ollama/qwen2.5-coder:7b".into();
+        let w = 110u16;
+        let mut buf = buffer(&mut a, w, h);
+        let t = a.theme;
+        // The rule above the message box.
+        let rule = (0..h)
+            .rev()
+            .find(|&y| buf[(2, y)].symbol() == "─" && y > 4)
+            .unwrap_or(h - 5);
+        paint(&mut buf, &t, w, rule);
+        let (g, ww, wh) = window(&buf, name, 28.0, 28.0);
+        std::fs::write(dir.join(format!("graphs-{name}.svg")), svg(ww + 56.0, wh + 56.0, &g)).unwrap();
+    };
+    let c = bars(&cpu[..16]);
+    let m = bars(&mem[..16]);
+    draw("A-top-line", 34, &|b, t, w, _| {
+        let s = format!("cpu {c} 312%    memory {m} 5.1 of 8 GB    ");
+        let x = w.saturating_sub(2 + s.chars().count() as u16 + 8);
+        b.set_string(x, 1, &s, t.faint());
+    });
+    draw("B-bottom-line", 34, &|b, t, w, _| {
+        let s = format!("cpu {c} 312%   memory 5.1 of 8 GB   38.4 tok/s");
+        let x = w.saturating_sub(2 + s.chars().count() as u16);
+        b.set_string(x, 33, " ".repeat(60), t.faint());
+        b.set_string(x, 33, &s, t.faint());
+    });
+    let c2 = bars(&cpu);
+    let m2 = bars(&mem);
+    draw("C-panel", 34, &|b, t, _, rule| {
+        b.set_string(5, rule - 3, "processor", t.dim());
+        b.set_string(17, rule - 3, &c2, t.gold());
+        b.set_string(17 + 29, rule - 3, "312%  of 8 cores", t.faint());
+        b.set_string(5, rule - 2, "memory", t.dim());
+        b.set_string(17, rule - 2, &m2, t.gold());
+        b.set_string(
+            17 + 29,
+            rule - 2,
+            "5.1 of 8 GB   graphics chip 4.2 GB   38.4 tok/s",
+            t.faint(),
+        );
+    });
+    draw("D-window", 34, &|b, t, w, _| {
+        let (x0, y0, ww, hh) = (16u16, 8u16, w - 32, 14u16);
+        for y in y0..y0 + hh {
+            b.set_string(x0, y, " ".repeat(ww as usize), t.text());
+        }
+        b.set_string(x0 + 2, y0 + 1, "qwen2.5-coder:7b on this computer", t.dim());
+        b.set_string(x0 + ww - 22, y0 + 1, "ctrl+g  close", t.faint());
+        let tall = |v: &[u32], row: u16| -> String {
+            v.iter()
+                .map(|x| {
+                    let lvl = (*x as i32) - (row as i32) * 4;
+                    ['▁', '▂', '▃', '▄', '█'][lvl.clamp(0, 4) as usize]
+                })
+                .collect()
+        };
+        for r in 0..2u16 {
+            b.set_string(x0 + 4, y0 + 4 - r, tall(&cpu, r), t.gold());
+            b.set_string(x0 + 4, y0 + 9 - r, tall(&mem, r), t.gold());
+        }
+        b.set_string(x0 + 4, y0 + 5, "processor  312% of 8 cores", t.faint());
+        b.set_string(x0 + 4, y0 + 10, "memory  5.1 of 8 GB   graphics chip 4.2 GB", t.faint());
+        b.set_string(x0 + 4, y0 + 12, "speed  38.4 tok/s", t.faint());
+    });
+}
+
+/// The model graphs as built, at three widths, for review.
+///   cargo test --test readme_art draw_graphs_built -- --ignored
+#[test]
+#[ignore]
+fn draw_graphs_built() {
+    use hashgentic::monitor::Sample;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/samples");
+    std::fs::create_dir_all(&dir).unwrap();
+    for w in [130u16, 104, 80] {
+        let mut a = working();
+        a.model = "ollama/qwen2.5-coder:7b".into();
+        let cpu = [
+            40.0, 120.0, 260.0, 310.0, 330.0, 290.0, 315.0, 340.0, 300.0, 280.0, 320.0, 335.0, 310.0, 290.0, 305.0,
+            312.0,
+        ];
+        for c in cpu {
+            a.graph.push_back((
+                Instant::now(),
+                Sample {
+                    cpu: c,
+                    memory: 5_480_000_000,
+                    total: 8_589_934_592,
+                    gpu: Some((4_500_000_000, 5_480_000_000)),
+                },
+            ));
+        }
+        a.speed = Some(38.4);
+        let (g, ww, wh) = window(&buffer(&mut a, w, 34), "model graphs", 28.0, 28.0);
+        std::fs::write(dir.join(format!("graphs-built-{w}.svg")), svg(ww + 56.0, wh + 56.0, &g)).unwrap();
+    }
+}

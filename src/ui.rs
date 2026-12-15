@@ -116,7 +116,9 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         t.gold()
     };
     let perm_text = perm.label().to_string();
-    let room = (width as usize).saturating_sub(w(&perm_text) + 12);
+    let mut second = graphs(app, width);
+    second.push(Span::styled(perm_text.clone(), perm_style));
+    let room = (width as usize).saturating_sub(second.iter().map(|s| w(&s.content)).sum::<usize>() + 12);
     vec![
         lr(left, right, width),
         lr(
@@ -124,11 +126,76 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
                 Span::raw("     "),
                 Span::styled(wrap::truncate_left(&folder, room.max(8)), t.dim()),
             ],
-            vec![Span::styled(perm_text, perm_style)],
+            second,
             width,
         ),
         rule(t, width),
     ]
+}
+
+/// The local model's processor use as a small graph, and its memory as a bar
+/// like the context bar, while readings are fresh. Narrower windows keep the
+/// figures and drop the graph.
+fn graphs(app: &App, width: u16) -> Vec<Span<'static>> {
+    let t = &app.theme;
+    let Some((at, last)) = app.graph.back() else {
+        return vec![];
+    };
+    if at.elapsed() > std::time::Duration::from_secs(5) || width < 72 {
+        return vec![];
+    }
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+    let n = if width >= 120 {
+        16
+    } else if width >= 100 {
+        10
+    } else {
+        0
+    };
+    let mut out = vec![Span::styled("cpu ", t.dim())];
+    if n > 0 {
+        let top = app
+            .graph
+            .iter()
+            .map(|(_, s)| s.cpu)
+            .fold(100.0f64, f64::max)
+            .min(cores * 100.0);
+        let pts: Vec<f64> = app.graph.iter().rev().take(n).map(|(_, s)| s.cpu).collect();
+        let mut spark: String = " ".repeat(n - pts.len());
+        spark.extend(
+            pts.iter()
+                .rev()
+                .map(|c| BARS[((c / top) * 7.0).round().clamp(0.0, 7.0) as usize]),
+        );
+        out.push(Span::styled(spark, t.gold()));
+        out.push(Span::raw(" "));
+    }
+    out.push(Span::styled(format!("{:.0}%", last.cpu), t.faint()));
+    let gb = |b: u64| b as f64 / 1_073_741_824.0;
+    // The model's memory: what its programs hold, or what Ollama says it loaded.
+    let held = last.gpu.map_or(last.memory, |(_, all)| all.max(last.memory));
+    out.push(Span::styled("    memory ", t.dim()));
+    if n > 0 && last.total > 0 {
+        // The bar alone; red from 80% of the computer's memory, as the context bar.
+        out.extend(meter(t, held, last.total, n / 2 + 4).into_iter().take(2));
+        out.push(Span::raw(" "));
+    }
+    out.push(Span::styled(
+        if last.total > 0 {
+            format!("{:.1} of {:.0} GB", gb(held), gb(last.total))
+        } else {
+            format!("{:.1} GB", gb(held))
+        },
+        t.faint(),
+    ));
+    if let Some((vram, _)) = last.gpu.filter(|(v, _)| *v > 0) {
+        if width >= 120 {
+            out.push(Span::styled(format!("   graphics chip {:.1} GB", gb(vram)), t.faint()));
+        }
+    }
+    out.push(Span::raw("      "));
+    out
 }
 
 /// Full screen: the header, the conversation, the message box.
@@ -456,13 +523,35 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
     } else if let Some(p) = &app.last_passed {
         Span::styled(format!("{p} last run"), t.faint())
     } else {
-        Span::styled(format!("{} tokens", short_count(app.used)), t.faint())
+        Span::styled(
+            match speed_now(app) {
+                Some(s) => format!("{} tokens   {s} tok/s", short_count(app.used)),
+                None => format!("{} tokens", short_count(app.used)),
+            },
+            t.faint(),
+        )
     };
     lr(
         vec![Span::raw("     "), Span::styled(left, t.faint())],
         vec![right],
         width,
     )
+}
+
+/// Tokens a second: live while a reply is being written (from what has
+/// streamed so far), else the last reply's measured figure.
+pub fn speed_now(app: &App) -> Option<String> {
+    let live = app.live.and_then(|(chars, since)| {
+        let secs = since.elapsed().as_secs_f64();
+        (secs >= 1.0 && chars >= 64).then(|| crate::window::tokens(chars) as f64 / secs)
+    });
+    live.or(app.speed).map(|s| {
+        if s >= 100.0 {
+            format!("{s:.0}")
+        } else {
+            format!("{s:.1}")
+        }
+    })
 }
 
 /// A list drawn over the bottom of `area`, just above the message box.

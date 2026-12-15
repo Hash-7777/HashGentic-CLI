@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Tokens a second for every model: live in the bottom line while a reply is written, then
+  measured (Ollama's own timing where it gives one); in `--json` as a `speed` event and with
+  `-v` as a line.
+- Model graphs: while a model on this computer works, the top line shows its processor use
+  as a small graph and its memory as a bar against the computer's, with the part in the
+  graphics chip from Ollama. Read from the server's own programs (found by its port) with
+  the system's tools; Settings, Look, Model graphs turns it off.
+
 - Safety net: a failure while handling a key, a message or a frame is shown as a notice in
   the conversation and the program goes on; a failure inside a run ends that run with the
   reason instead of leaving it working forever, in the terminal and in headless runs; shared
