@@ -27,7 +27,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-const MOST_STEPS: usize = 60;
 const MOST_RESULT: usize = 24 * 1024;
 const COMMAND_TIME: Duration = Duration::from_secs(300);
 
@@ -125,6 +124,9 @@ pub struct Run {
     on_backup: bool,
     /// The window of the model answering, once known: (provider and model, tokens).
     window: Option<(String, u64)>,
+    /// What watches the run's steps, and why it stopped the run.
+    watch: crate::policy::Watch,
+    stop_reason: Option<String>,
 }
 
 /// The tools the model is given.
@@ -421,6 +423,8 @@ impl Run {
             helper: false,
             on_backup: false,
             window: None,
+            watch: Default::default(),
+            stop_reason: None,
         })
     }
 
@@ -542,7 +546,7 @@ impl Run {
             system.push_str(OFFICE_RULES);
         }
         let mut result = Ok(());
-        for _ in 0..MOST_STEPS {
+        for _ in 0..=crate::policy::HARD_LIMIT {
             match self.turn(&system, &specs).await {
                 Ok(true) => continue,
                 Ok(false) => {
@@ -555,6 +559,19 @@ impl Run {
                     result = Err(e);
                     break;
                 }
+            }
+        }
+        // A run stopped by the watch still answers: what is done and what is not.
+        if let (Some(why), Ok(())) = (self.stop_reason.take(), &result) {
+            self.audit(&format!("run stopped: {why}"));
+            self.send(AgentEvent::Note(format!("Stopping: {why}.")));
+            if let Some(Msg::Tool { content, .. }) = self.history.last_mut() {
+                content.push_str(
+                    "\n\n[Note from HashGentic: the run stops here. Do not call tools. Say in plain words what is done, what is not, and what should happen next.]",
+                );
+            }
+            if let Err(e) = self.turn(&system, &[]).await {
+                result = Err(e);
             }
         }
         if let Err(e) = result {
@@ -766,18 +783,59 @@ impl Run {
         if calls.is_empty() {
             return Ok(false);
         }
+        let mut seen = Vec::new();
         for c in calls {
             let out = self.tool(&c).await;
+            seen.push(self.seen(&c, &out));
             self.history.push(Msg::Tool {
                 id: c.id.clone(),
                 name: c.name.clone(),
                 content: cut(&out, MOST_RESULT),
             });
         }
+        // The watch over the run (src/policy.rs).
+        match self.watch.step(&seen) {
+            crate::policy::Verdict::Go => {}
+            crate::policy::Verdict::Note(n) => {
+                if let Some(Msg::Tool { content, .. }) = self.history.last_mut() {
+                    content.push_str(&format!("\n\n[Note from HashGentic: {n}]"));
+                }
+                self.audit(&format!("told the model: {n}"));
+            }
+            crate::policy::Verdict::Extend => {
+                self.send(AgentEvent::Note(format!(
+                    "Still making progress, so the run goes on past {} steps.",
+                    crate::policy::SOFT_LIMIT
+                )));
+            }
+            crate::policy::Verdict::Stop(why) => {
+                self.stop_reason = Some(why);
+            }
+        }
         if !self.pictures.is_empty() {
             self.history.push(Msg::Images(std::mem::take(&mut self.pictures)));
         }
-        Ok(true)
+        Ok(self.stop_reason.is_none())
+    }
+
+    /// One call as the watch sees it.
+    fn seen(&mut self, c: &ToolCall, out: &str) -> crate::policy::Seen {
+        let signature = format!("{}{}", c.name, c.args);
+        let ok = !out.starts_with("Error:");
+        let changed = (ok && crate::context::CHANGES.iter().any(|(n, _)| *n == c.name))
+            .then(|| Self::arg(c, "path").to_string())
+            .filter(|p| !p.is_empty())
+            .or_else(|| (ok && c.name == "move_file").then(|| Self::arg(c, "to").to_string()));
+        let passed = c.name == "run_command" && out.starts_with("exit code 0") && passed_count(out).is_some();
+        let new = self.watch.is_new(&signature);
+        crate::policy::Seen {
+            label: crate::context::describe(c),
+            signature,
+            ok,
+            progress: ok && (changed.is_some() || passed || new),
+            changed,
+            passed,
+        }
     }
 
     /// Keeps the request inside the model's window (src/context.rs). The

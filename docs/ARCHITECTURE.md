@@ -19,6 +19,7 @@ model.rs       local and cloud models, streaming answers, thinking and tool call
 calls.rs       tool calls written as text in the usual styles; arguments put right; cat and ls
                answered by the file tools
 context.rs     what the model is sent of a long conversation: older output, the record
+policy.rs      when a run is told to change course, and when it stops
 ollama.rs      Ollama in its own way: window size per request, keep loaded, what a model supports
 window.rs      token counts of a request and the window a local model is given
 keys.rs        cloud keys from the environment or ~/.hashgentic/keys.toml
@@ -77,7 +78,11 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
    permission level and the blocklist; a change is prepared, shown as a diff, approved,
    then written with its old bytes kept for undo.
 3. Tool results go back to the model, and the loop repeats until it answers without a
-   tool call, 60 steps at most.
+   tool call. A watch over the steps (`policy.rs`) tells the model when it repeats a call
+   or keeps changing one file without a passing check, and stops a run that goes on
+   repeating, whose last steps all failed, or that reaches 60 steps without progress
+   (100 at most); a stopped run is asked once more, without tools, to say what is done.
+   Cloud requests across the program are capped at 60 a minute and 6 at once.
 4. If files changed and **Prove with tests** is on, the project's own test command runs
    (found from `Cargo.toml`, `package.json`, `go.mod`, Python test settings or a
    `Makefile`). A failure goes back to the model, twice at most; a pass is shown as proven.

@@ -22,6 +22,7 @@ pub mod notch;
 pub mod office;
 pub mod ollama;
 pub mod pdf;
+pub mod policy;
 pub mod predict;
 pub mod sandbox;
 pub mod secrets;

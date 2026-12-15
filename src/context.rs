@@ -33,7 +33,7 @@ const OLD_RESULT: usize = 600;
 const OLD_ARG: usize = 400;
 
 /// Tools that change files, and the word for what they did.
-const CHANGES: &[(&str, &str)] = &[
+pub const CHANGES: &[(&str, &str)] = &[
     ("edit_file", "edited"),
     ("write_file", "written"),
     ("move_file", "moved"),

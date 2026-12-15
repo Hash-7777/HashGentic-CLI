@@ -251,10 +251,59 @@ pub(crate) fn client() -> reqwest::Client {
 /// Streams one model turn, calling `on` for every piece. Returns an error
 /// string a person can read.
 pub async fn stream(req: &Request<'_>, mut on: impl FnMut(Piece)) -> Result<(), String> {
+    // Cloud requests pass the cap; a local model costs nothing to ask.
+    let _slot = if req.provider.local {
+        None
+    } else {
+        Some(cloud_slot().await)
+    };
     match req.provider.wire {
         Wire::OpenAi => stream_openai(req, &mut on).await,
         Wire::Anthropic => stream_anthropic(req, &mut on, true).await,
         Wire::Ollama => crate::ollama::stream(req, &mut on).await,
+    }
+}
+
+/// Cloud requests across the whole program, helpers included: at most this
+/// many in any minute, and this many at once. A run that goes wrong, or text
+/// that talks the agent into repeating itself, then spends a quota no faster
+/// than this. A request over the cap waits for a place.
+pub const CLOUD_PER_MINUTE: usize = 60;
+pub const CLOUD_AT_ONCE: usize = 6;
+
+/// A place under the cap, held until the request's answer is read.
+pub async fn cloud_slot() -> tokio::sync::SemaphorePermit<'static> {
+    static AT_ONCE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    static SENT: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<std::time::Instant>>> =
+        std::sync::OnceLock::new();
+    let permit = AT_ONCE
+        .get_or_init(|| tokio::sync::Semaphore::new(CLOUD_AT_ONCE))
+        .acquire()
+        .await
+        .expect("never closed");
+    let sent = SENT.get_or_init(Default::default);
+    loop {
+        let wait = {
+            let mut q = sent.lock().unwrap_or_else(|e| e.into_inner());
+            let now = std::time::Instant::now();
+            while q
+                .front()
+                .is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60))
+            {
+                q.pop_front();
+            }
+            if q.len() < CLOUD_PER_MINUTE {
+                q.push_back(now);
+                None
+            } else {
+                q.front()
+                    .map(|t| Duration::from_secs(60).saturating_sub(now.duration_since(*t)))
+            }
+        };
+        match wait {
+            None => return permit,
+            Some(w) => tokio::time::sleep(w.max(Duration::from_millis(50))).await,
+        }
     }
 }
 
@@ -982,6 +1031,19 @@ mod tests {
         );
         assert_eq!(window_in_entry(&json!({ "id": "a" })), None);
         assert_eq!(window_in_entry(&json!({ "context_length": 0 })), None);
+    }
+
+    #[tokio::test]
+    async fn cloud_requests_are_held_to_a_number_at_once() {
+        let mut held = Vec::new();
+        for _ in 0..CLOUD_AT_ONCE {
+            held.push(cloud_slot().await);
+        }
+        let more = tokio::time::timeout(Duration::from_millis(150), cloud_slot()).await;
+        assert!(more.is_err(), "a seventh request waits");
+        held.pop();
+        let more = tokio::time::timeout(Duration::from_millis(500), cloud_slot()).await;
+        assert!(more.is_ok(), "a place freed is taken");
     }
 
     #[test]

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- A watch over each run: the model is told when it repeats a call or keeps changing one
+  file without a passing check; a run that goes on repeating, whose last steps all fail, or
+  that reaches 60 steps without progress stops with the reason (100 steps at most), and the
+  model then says what is done and what is not instead of ending in silence.
+- Cloud requests across the program, helpers included, are capped at 60 a minute and 6 at
+  once; a request over the cap waits for a place.
+
 - Local servers besides Ollama and LM Studio are found on the ports they usually take, and
   on any named in `HASHGENTIC_LOCAL_PORTS`; their models appear in /model as
   `local-<port>/<model>`, with the window their server states.
