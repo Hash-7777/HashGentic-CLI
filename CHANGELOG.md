@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- When the model ran the tests itself after its last change and they passed, the run shows
+  the proven mark with that command, as it does for the tests HashGentic runs.
+- The speed reading is written after the answer ends, never inside its last line.
 - ctrl+k stops just the command that is running; the run goes on and is told it was stopped,
   with the last line the command printed. A run stopped with esc is noted in the audit log.
 - The local model is freed when HashGentic closes (Settings, Model, Free local model on quit).

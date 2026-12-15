@@ -113,6 +113,8 @@ pub struct Run {
     next_id: u64,
     changed: bool,
     tests_after_change: bool,
+    /// The test command the model itself ran, passing, after the last change.
+    passed_by: Option<String>,
     proof_tries: u32,
     /// The folder the next command runs in, when not the start folder.
     cwd: Option<PathBuf>,
@@ -595,6 +597,7 @@ impl Run {
             next_id: 1000,
             changed: false,
             tests_after_change: false,
+            passed_by: None,
             proof_tries: 0,
             cwd: None,
             pictures: Vec::new(),
@@ -779,6 +782,13 @@ impl Run {
                 Ok(false) => {
                     if self.needs_proof() && self.prove(&root).await {
                         continue;
+                    }
+                    // The model ran the tests itself and they passed: that run is
+                    // the proof, shown with the command exactly as it ran.
+                    if self.cfg.prove && self.changed && self.tests_after_change {
+                        if let Some(cmd) = self.passed_by.take() {
+                            self.send(AgentEvent::Proven(format!("{cmd} passed after the change")));
+                        }
                     }
                     // Asked to change something, nothing changed yet, and the
                     // answer only says what it will do: send it back to do it.
@@ -1089,9 +1099,6 @@ impl Run {
             let secs = last_word?.duration_since(first_word?).as_secs_f64();
             (written >= 20 && secs >= 0.3).then(|| written as f64 / secs)
         });
-        if let Some(s) = speed {
-            self.send(AgentEvent::Speed(s));
-        }
         if !counted {
             // The server said nothing of what it read: the count stands in.
             let output =
@@ -1139,6 +1146,10 @@ impl Run {
         }
         if text_open {
             self.send(AgentEvent::TextEnd);
+        }
+        // After the answer has ended, so a reading never lands inside its last line.
+        if let Some(s) = speed {
+            self.send(AgentEvent::Speed(s));
         }
         self.history.push(Msg::Assistant {
             text,
@@ -1693,6 +1704,7 @@ impl Run {
                 self.audit(&format!("wrote {}", pending.shown));
                 self.changed = true;
                 self.tests_after_change = false;
+                self.passed_by = None;
                 let detail = match &pending.diff {
                     Some((_, a, r)) => format!("+{a} -{r}"),
                     None => crate::tools::human(pending.after.len() as u64),
@@ -1881,6 +1893,7 @@ impl Run {
         if is_proof || test_command(&root).is_some_and(|t| cmd.contains(t.split_whitespace().last().unwrap_or("test")))
         {
             self.tests_after_change = code == 0;
+            self.passed_by = (code == 0 && !is_proof).then(|| cmd.to_string());
         }
         Ok((out, code))
     }

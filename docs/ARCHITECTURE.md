@@ -89,6 +89,8 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
 4. If files changed and **Prove with tests** is on, the project's own test command runs
    (found from `Cargo.toml`, `package.json`, `go.mod`, Python test settings or a
    `Makefile`). A failure goes back to the model, twice at most; a pass is shown as proven.
+   When the model ran the tests itself after its last change and they passed, that run is
+   the proof, shown as proven with the command as it ran.
 5. When the request (instructions, tools and conversation, counted at 3.2 characters a
    token) nears the **Tidy up at** point of the model's window (its provider's figure, or
    Context size when it gives none; a local model's never above Context size; never past
