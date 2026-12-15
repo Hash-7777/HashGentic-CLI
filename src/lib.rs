@@ -1,4 +1,5 @@
 //! HashGentic: a local-first coding agent for the terminal.
+#![forbid(unsafe_code)]
 
 pub mod agent;
 pub mod app;

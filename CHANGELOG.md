@@ -4,6 +4,8 @@
 
 The first release. Everything below is in it.
 
+- The compiler refuses unsafe code anywhere in HashGentic's own source, and the README
+  says what being written in Rust gives you.
 - On Windows the memory bar has the computer's total memory: PowerShell gets time for its
   first start, and a reading that failed is tried again instead of being kept as zero.
 - The installer for macOS and Linux puts `hashgentic` in a folder already on your PATH when

@@ -4,10 +4,10 @@
 
 # HashGentic
 
-### The coding agent for your terminal. Proven by your own tests.
+### The coding agent for your terminal, written in Rust. Proven by your own tests.
 
 Any model. Asks before it changes a file. Done only when your tests pass.<br>
-One small binary for Linux, macOS and Windows. No account, no telemetry.
+One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemetry.
 
 <a href="https://github.com/Hash-7777/HashGentic-CLI"><img alt="Star on GitHub" src="https://img.shields.io/github/stars/Hash-7777/HashGentic-CLI?style=flat-square&label=Star&logo=github&color=8b6d2c&labelColor=373e47&logoColor=e8eaed"></a>
 <a href="https://github.com/Hash-7777/HashGentic-CLI/releases/latest"><img alt="Download" src="https://img.shields.io/badge/Download-238636?style=flat-square&logo=github&logoColor=ffffff"></a>
@@ -43,6 +43,19 @@ One small binary for Linux, macOS and Windows. No account, no telemetry.
 <tr><td width="28%" valign="top"><b>Smooth to use</b></td><td valign="top">Live thinking, a gliding scroll, text prediction, five themes. Nothing flickers.</td></tr>
 <tr><td width="28%" valign="top"><b>Does more than code</b></td><td valign="top">Word, Excel, PowerPoint and PDF, the web, pictures, and video as frames when ffmpeg is installed.</td></tr>
 </table>
+
+## Built in Rust
+
+Rust is why HashGentic is one file you download and run, and why it holds up when the
+model, the terminal or the network does not.
+
+| | |
+|---|---|
+| **Nothing to install first** | One compiled binary. No Node, no Python, no runtime, no package manager: five builds for Linux, macOS and Windows on Intel and ARM. |
+| **Memory-safe by the compiler** | Not one line of `unsafe` in HashGentic's own code, and the compiler refuses any that is added (`#![forbid(unsafe_code)]`). |
+| **Built to stay smooth** | An async core keeps the screen drawing while the model streams and commands run. Each frame reaches the terminal in one piece, and only the lines on screen are drawn. |
+| **Guards you cannot edit away** | The blocklist for keys, `.env` files, credentials and destructive commands is compiled into the binary, not read from a file. Commands run in the system sandbox on macOS and in bubblewrap on Linux. |
+| **Failures stay small** | A failure in one step becomes a notice on screen and a line in `~/.hashgentic/crash.log`, and the program keeps going. |
 
 ## Install
 

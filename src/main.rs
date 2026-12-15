@@ -1,6 +1,7 @@
 //! The `hashgentic` command: sets up the terminal, runs the loop that turns
 //! keys and agent events into frames, and puts the terminal back as it was on
 //! every way out, a crash included.
+#![forbid(unsafe_code)]
 
 use clap::Parser;
 use crossterm::event::{
