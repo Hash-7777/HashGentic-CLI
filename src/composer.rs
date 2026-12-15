@@ -101,7 +101,7 @@ impl Composer {
     pub fn word_left(&mut self) {
         let before = &self.text[..self.caret];
         let trimmed = before.trim_end();
-        self.caret = trimmed.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
+        self.caret = after_last_space(trimmed);
     }
 
     pub fn word_right(&mut self) {
@@ -212,7 +212,7 @@ impl Composer {
     /// with its byte range, so a menu can complete it.
     pub fn token_at_caret(&self, mark: char) -> Option<(usize, String)> {
         let before = &self.text[..self.caret];
-        let start = before.rfind(char::is_whitespace).map(|i| i + 1).unwrap_or(0);
+        let start = after_last_space(before);
         let word = &before[start..];
         if word.starts_with(mark) {
             Some((start, word[mark.len_utf8()..].to_string()))
@@ -283,9 +283,34 @@ fn at_col(text: &str, start: usize, end: usize, col: usize) -> usize {
     at
 }
 
+/// Where the last word of `s` starts: just past its last space, whatever
+/// that space is (some are several bytes long, like the narrow one in
+/// screenshot file names).
+fn after_last_space(s: &str) -> usize {
+    s.char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_space_in_a_dropped_file_name_is_safe() {
+        let mut c = Composer::default();
+        c.insert("/Desktop/Screenshot at 10.00.40\u{202f}PM.png");
+        assert_eq!(c.token_at_caret('@'), None);
+        c.insert(" @PM\u{202f}x");
+        assert_eq!(c.token_at_caret('@'), None);
+        c.insert("\u{202f}@sr");
+        assert_eq!(c.token_at_caret('@').map(|t| t.1), Some("sr".to_string()));
+        c.word_left();
+        c.insert("Z");
+        assert!(c.text.ends_with("\u{202f}Z@sr"), "{}", c.text);
+    }
 
     #[test]
     fn edits_by_grapheme() {
