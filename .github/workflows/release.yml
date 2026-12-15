@@ -85,5 +85,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --clobber
           else
-            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --verify-tag --title "HashGentic ${TAG#v}" --notes-file "$notes" --prerelease
+            # A tag with a dash (v1.1.0-rc.1) is a pre-release; a plain one is the latest release.
+            pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --verify-tag --title "HashGentic ${TAG#v}" --notes-file "$notes" $pre
           fi

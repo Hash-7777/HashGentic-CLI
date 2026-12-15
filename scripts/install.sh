@@ -1,12 +1,21 @@
 #!/bin/sh
-# Installs the latest HashGentic for this Linux or macOS machine into
-# ~/.local/bin (or $HASHGENTIC_INSTALL_DIR), after checking its checksum.
+# Installs the latest HashGentic for this Linux or macOS machine, after
+# checking its checksum, into a folder already on your PATH when there is one
+# you can write to (or $HASHGENTIC_INSTALL_DIR). Otherwise it uses
+# ~/.local/bin and adds that to your shell's start-up file.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
 set -eu
 
 repo="Hash-7777/HashGentic-CLI"
-dir="${HASHGENTIC_INSTALL_DIR:-$HOME/.local/bin}"
+on_path() { case ":$PATH:" in *":$1:"*) return 0 ;; esac; return 1; }
+dir="${HASHGENTIC_INSTALL_DIR:-}"
+if [ -z "$dir" ]; then
+  for d in "$HOME/.local/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin; do
+    if on_path "$d" && [ -d "$d" ] && [ -w "$d" ]; then dir="$d"; break; fi
+  done
+fi
+dir="${dir:-$HOME/.local/bin}"
 
 case "$(uname -s)" in
   Linux) os=linux ;;
@@ -39,7 +48,16 @@ chmod +x "$dir/hashgentic"
 [ "$os" = macos ] && xattr -d com.apple.quarantine "$dir/hashgentic" 2>/dev/null || true
 
 echo "Installed to $dir/hashgentic"
-case ":$PATH:" in
-  *":$dir:"*) echo "Type hashgentic in any project folder." ;;
-  *) echo "Add $dir to your PATH, then type hashgentic in any project folder." ;;
-esac
+if on_path "$dir"; then
+  echo "Done. Open a project folder and type: hashgentic"
+else
+  case "${SHELL:-}" in
+    */zsh) rc="$HOME/.zshrc" ;;
+    */bash) [ "$os" = macos ] && rc="$HOME/.bash_profile" || rc="$HOME/.bashrc" ;;
+    *) rc="$HOME/.profile" ;;
+  esac
+  line="export PATH=\"$dir:\$PATH\""
+  grep -qsF "$line" "$rc" || printf '\n# HashGentic\n%s\n' "$line" >> "$rc"
+  echo "Added $dir to your PATH in $rc."
+  echo "Done. Open a new terminal, go to a project folder and type: hashgentic"
+fi
