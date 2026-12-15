@@ -300,7 +300,7 @@ fn runs(text: &str, size: Option<usize>, bold_all: bool) -> Vec<docx_rs::Run> {
     let mut out = Vec::new();
     let mut rest = text;
     let make = |t: &str, b: bool, i: bool| {
-        let mut r = docx_rs::Run::new().add_text(t);
+        let mut r = docx_rs::Run::new().add_text(t).fonts(doc_font());
         if b || bold_all {
             r = r.bold();
         }
@@ -351,13 +351,28 @@ fn runs(text: &str, size: Option<usize>, bold_all: bool) -> Vec<docx_rs::Run> {
     out
 }
 
+/// One font for the whole document, so titles, text and tables match in Word
+/// and in LibreOffice alike.
+fn doc_font() -> docx_rs::RunFonts {
+    const F: &str = "Calibri";
+    docx_rs::RunFonts::new().ascii(F).hi_ansi(F).cs(F).east_asia(F)
+}
+
+// The library brings its own numbered list under id 1, and the first
+// definition of an id wins, so ours keep well clear of it.
+const BULLETS: usize = 100;
+const NUMBERS: usize = 101;
+
 /// A Word document from blocks: heading, paragraph, bullets, numbered, table, page_break.
 pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
     use docx_rs::*;
     let blocks = spec["blocks"].as_array().ok_or("blocks must be a list")?;
     let mut doc = Docx::new()
+        .default_fonts(doc_font())
+        .default_size(22)
+        .default_line_spacing(LineSpacing::new().after(160).line(264).line_rule(LineSpacingType::Auto))
         .add_abstract_numbering(
-            AbstractNumbering::new(1).add_level(
+            AbstractNumbering::new(BULLETS).add_level(
                 Level::new(
                     0,
                     Start::new(1),
@@ -368,9 +383,9 @@ pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
                 .indent(Some(720), Some(SpecialIndentType::Hanging(360)), None, None),
             ),
         )
-        .add_numbering(Numbering::new(1, 1))
+        .add_numbering(Numbering::new(BULLETS, BULLETS))
         .add_abstract_numbering(
-            AbstractNumbering::new(2).add_level(
+            AbstractNumbering::new(NUMBERS).add_level(
                 Level::new(
                     0,
                     Start::new(1),
@@ -382,12 +397,15 @@ pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
             ),
         );
     let mut counts = (0, 0, 0);
-    let mut lists = 2usize;
+    let mut lists = NUMBERS;
     if let Some(t) = spec["title"].as_str() {
         doc = doc.add_paragraph(
-            runs(t, Some(48), true)
-                .into_iter()
-                .fold(Paragraph::new().style("Title"), |p, r| p.add_run(r)),
+            runs(t, Some(48), true).into_iter().fold(
+                Paragraph::new()
+                    .style("Title")
+                    .line_spacing(LineSpacing::new().after(240)),
+                |p, r| p.add_run(r),
+            ),
         );
     }
     for b in blocks {
@@ -397,7 +415,10 @@ pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
                 let level = b["level"].as_u64().unwrap_or(1).clamp(1, 4) as usize;
                 let size = [36, 30, 26, 24][level - 1];
                 let p = runs(text, Some(size), true).into_iter().fold(
-                    Paragraph::new().style(&format!("Heading{level}")).keep_next(true),
+                    Paragraph::new()
+                        .style(&format!("Heading{level}"))
+                        .keep_next(true)
+                        .line_spacing(LineSpacing::new().before(240).after(120)),
                     |p, r| p.add_run(r),
                 );
                 doc = doc.add_paragraph(p);
@@ -408,10 +429,10 @@ pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
                 let id = if numbered {
                     // Each numbered list starts again at 1.
                     lists += 1;
-                    doc = doc.add_numbering(Numbering::new(lists, 2));
+                    doc = doc.add_numbering(Numbering::new(lists, NUMBERS));
                     lists
                 } else {
-                    1
+                    BULLETS
                 };
                 for item in b["items"].as_array().into_iter().flatten() {
                     let t = item.as_str().unwrap_or("");
@@ -441,7 +462,9 @@ pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
                             let mut cell = TableCell::new().add_paragraph(
                                 runs(&t, None, header && ri == 0)
                                     .into_iter()
-                                    .fold(Paragraph::new(), |p, r| p.add_run(r)),
+                                    .fold(Paragraph::new().line_spacing(LineSpacing::new().after(0)), |p, r| {
+                                        p.add_run(r)
+                                    }),
                             );
                             if header && ri == 0 {
                                 cell = cell.shading(Shading::new().fill("E8E4DC"));
@@ -451,7 +474,11 @@ pub fn write_docx(spec: &Value) -> Result<(Vec<u8>, String), String> {
                         .collect();
                     trs.push(TableRow::new(cells));
                 }
-                doc = doc.add_table(Table::new(trs));
+                doc = doc.add_table(
+                    Table::new(trs)
+                        .width(5000, WidthType::Pct)
+                        .margins(TableCellMargins::new().margin(80, 120, 80, 120)),
+                );
                 doc = doc.add_paragraph(Paragraph::new());
                 counts.2 += 1;
             }
@@ -1247,6 +1274,50 @@ mod tests {
         assert!(text.contains("Sales rose 12% in March."), "{text}");
         assert!(text.contains("- North"), "{text}");
         assert!(text.contains("| Region | Units |"), "{text}");
+    }
+
+    #[test]
+    fn bullets_are_bullets_and_numbered_lists_are_numbers() {
+        let spec = json!({ "blocks": [
+            { "type": "bullets", "items": ["North"] },
+            { "type": "numbered", "items": ["First"] }
+        ] });
+        let (bytes, _) = write_docx(&spec).unwrap();
+        let mut z = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut part = |name: &str| {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut z.by_name(name).unwrap(), &mut s).unwrap();
+            s.split_whitespace().collect::<String>()
+        };
+        let numbering = part("word/numbering.xml");
+        let doc = part("word/document.xml");
+        // The format each list's numId points at, through its abstract list.
+        let format_of = |num_id: &str| {
+            let num = numbering.split(&format!("<w:numw:numId=\"{num_id}\">")).nth(1).unwrap();
+            let abs = num
+                .split("w:abstractNumIdw:val=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap();
+            let lvl = numbering.split(&format!("w:abstractNumId=\"{abs}\">")).nth(1).unwrap();
+            lvl.split("w:numFmtw:val=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let ids: Vec<&str> = doc
+            .split("<w:numIdw:val=\"")
+            .skip(1)
+            .map(|r| r.split('"').next().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 2, "{doc}");
+        assert_eq!(format_of(ids[0]), "bullet");
+        assert_eq!(format_of(ids[1]), "decimal");
     }
 
     #[test]

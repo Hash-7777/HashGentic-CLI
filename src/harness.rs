@@ -1416,7 +1416,7 @@ impl Run {
                     p => self.reachable(p).await?,
                 };
                 let shown = self.ws.lock().expect("ws").shown(&from);
-                let id = self.step_start(StepKind::Create, &format!("{shown} as .{to}"));
+                let id = self.step_start(StepKind::Create, &format!("a {to} copy of {shown}"));
                 let r = office::convert(&from, &to).await;
                 self.step_end(id, if r.is_ok() { "converted" } else { "not converted" }, r.is_ok());
                 let (bytes, summary) = r?;
