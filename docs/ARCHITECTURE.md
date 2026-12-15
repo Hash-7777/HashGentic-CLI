@@ -15,6 +15,8 @@ settings.rs    every setting, its choices, the settings file
 agent.rs       the events an agent sends and the replies it waits for
 harness.rs     the real agent: system prompt, tools, permission, proof by tests, audit
 model.rs       local and cloud models, streaming answers, thinking and tool calls
+ollama.rs      Ollama in its own way: window size per request, keep loaded, what a model supports
+window.rs      token counts of a request and the window a local model is given
 keys.rs        cloud keys from the environment or ~/.hashgentic/keys.toml
 tools.rs       reading, finding, searching and changing files; read-before-change; undo
 diff.rs        line diffs of a change
@@ -75,7 +77,9 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
 4. If files changed and **Prove with tests** is on, the project's own test command runs
    (found from `Cargo.toml`, `package.json`, `go.mod`, Python test settings or a
    `Makefile`). A failure goes back to the model, twice at most; a pass is shown as proven.
-5. When the conversation nears the **Tidy up at** point of the context size, the older
+5. When the request (instructions, tools and conversation, counted at 3.2 characters a
+   token) nears the **Tidy up at** point of the model's window (its provider's figure, or
+   Context size when it gives none; a local model's never above Context size), the older
    turns are summed up by the model into one message, cut where a person's message starts
    so no tool result loses its call; the newest turns stay word for word. If that fails,
    older tool results are shortened instead. With Anthropic models the system prompt, the

@@ -1,7 +1,7 @@
 //! Talking to models: local ones (Ollama, LM Studio) and cloud ones with the
-//! person's own key. Two ways of speaking cover them all: the OpenAI-style chat
-//! API (Ollama, LM Studio and most cloud providers) and Anthropic's messages
-//! API. Both stream, so answers, thinking and tool calls arrive as they are
+//! person's own key. Three ways of speaking cover them all: the OpenAI-style
+//! chat (LM Studio and most cloud providers), Anthropic's messages, and
+//! Ollama's own (src/ollama.rs), which takes a window size. All stream, so answers, thinking and tool calls arrive as they are
 //! written.
 //!
 //! Model lists are asked of each provider, never written into the code: a
@@ -26,6 +26,7 @@ pub struct Provider {
 pub enum Wire {
     OpenAi,
     Anthropic,
+    Ollama,
 }
 
 /// Cloud providers: id, label, API base, and the key name looked up.
@@ -59,7 +60,7 @@ pub fn ollama_base() -> String {
     } else {
         format!("http://{h}")
     };
-    format!("{}/v1", h.trim_end_matches('/'))
+    h.trim_end_matches('/').trim_end_matches("/v1").to_string()
 }
 
 pub fn lmstudio_base() -> String {
@@ -75,7 +76,7 @@ pub fn provider(id: &str) -> Option<Provider> {
         wire,
     };
     match id {
-        "ollama" => Some(make("ollama", "Ollama", ollama_base(), true, Wire::OpenAi)),
+        "ollama" => Some(make("ollama", "Ollama", ollama_base(), true, Wire::Ollama)),
         "lmstudio" => Some(make("lmstudio", "LM Studio", lmstudio_base(), true, Wire::OpenAi)),
         _ => CLOUD
             .iter()
@@ -196,11 +197,13 @@ pub struct Request<'a> {
     /// "off", "low", "medium", "high" or "max".
     pub effort: &'a str,
     pub keys: &'a Keys,
+    /// The most tokens a local model may be given (Settings, Model, Context size).
+    pub ceiling: u64,
 }
 
 /// One client for every model request: connections and TLS sessions are
 /// reused, so a turn does not pay to connect again.
-fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT
         .get_or_init(|| {
@@ -221,6 +224,7 @@ pub async fn stream(req: &Request<'_>, mut on: impl FnMut(Piece)) -> Result<(), 
     match req.provider.wire {
         Wire::OpenAi => stream_openai(req, &mut on).await,
         Wire::Anthropic => stream_anthropic(req, &mut on, true).await,
+        Wire::Ollama => crate::ollama::stream(req, &mut on).await,
     }
 }
 
@@ -239,7 +243,7 @@ fn key_for(req: &Request) -> Result<Option<String>, String> {
 /// Reads server-sent events from a response, calling `on_data` with each
 /// `data:` payload.
 /// How long a model may stay silent, before its first word or between two.
-const SILENT_FOR: Duration = Duration::from_secs(120);
+pub(crate) const SILENT_FOR: Duration = Duration::from_secs(120);
 
 async fn sse(resp: reqwest::Response, mut on_data: impl FnMut(&str) -> bool) -> Result<(), String> {
     let mut body = resp.bytes_stream();
@@ -269,7 +273,7 @@ async fn sse(resp: reqwest::Response, mut on_data: impl FnMut(&str) -> bool) -> 
     Ok(())
 }
 
-async fn check(resp: reqwest::Response, label: &str) -> Result<reqwest::Response, String> {
+pub(crate) async fn check(resp: reqwest::Response, label: &str) -> Result<reqwest::Response, String> {
     if resp.status().is_success() {
         return Ok(resp);
     }
@@ -388,7 +392,8 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
             .map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.schema } }))
             .collect();
     }
-    if !req.provider.local {
+    // Cloud providers and LM Studio say what they read and wrote at the end.
+    if !req.provider.local || req.provider.id == "lmstudio" {
         body["stream_options"] = json!({ "include_usage": true });
     }
     if req.provider.id == "openai" && req.effort != "off" {
@@ -700,7 +705,7 @@ async fn stream_anthropic(req: &Request<'_>, on: &mut impl FnMut(Piece), with_th
     .await
 }
 
-fn unreachable_msg(p: &Provider, e: &reqwest::Error) -> String {
+pub(crate) fn unreachable_msg(p: &Provider, e: &reqwest::Error) -> String {
     if p.local {
         format!("{} is not answering at {} (is it running?)", p.label, p.base)
     } else if e.is_timeout() {
@@ -714,19 +719,7 @@ fn unreachable_msg(p: &Provider, e: &reqwest::Error) -> String {
 
 /// The models a provider has, asked of the provider itself.
 pub async fn list(p: &Provider, keys: &Keys) -> Result<Vec<String>, String> {
-    let mut r = client()
-        .get(format!("{}/models", p.base))
-        .timeout(Duration::from_secs(6));
-    if !p.local {
-        let k = keys.get(&p.id).ok_or("no key")?;
-        r = match p.wire {
-            Wire::Anthropic => r.header("x-api-key", k).header("anthropic-version", "2023-06-01"),
-            Wire::OpenAi => r.bearer_auth(k),
-        };
-    }
-    let resp = r.send().await.map_err(|e| unreachable_msg(p, &e))?;
-    let resp = check(resp, &p.label).await?;
-    let v: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let v = model_list(p, keys).await?;
     let mut ids: Vec<String> = v["data"]
         .as_array()
         .or_else(|| v["models"].as_array())
@@ -748,6 +741,88 @@ pub async fn list(p: &Provider, keys: &Keys) -> Result<Vec<String>, String> {
     });
     ids.sort();
     Ok(ids)
+}
+
+/// A provider's own model list, as it sent it.
+async fn model_list(p: &Provider, keys: &Keys) -> Result<Value, String> {
+    let url = match p.wire {
+        Wire::Ollama => format!("{}/api/tags", p.base),
+        _ => format!("{}/models", p.base),
+    };
+    let mut r = client().get(url).timeout(Duration::from_secs(6));
+    if !p.local {
+        let k = keys.get(&p.id).ok_or("no key")?;
+        r = match p.wire {
+            Wire::Anthropic => r.header("x-api-key", k).header("anthropic-version", "2023-06-01"),
+            _ => r.bearer_auth(k),
+        };
+    }
+    let resp = r.send().await.map_err(|e| unreachable_msg(p, &e))?;
+    let resp = check(resp, &p.label).await?;
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+/// The window a model's entry in its provider's list gives, under whichever
+/// name the provider uses for it.
+pub fn window_in_entry(m: &Value) -> Option<u64> {
+    [
+        "loaded_context_length",
+        "context_length",
+        "context_window",
+        "max_context_length",
+        "max_input_tokens",
+        "inputTokenLimit",
+    ]
+    .iter()
+    .find_map(|k| m[*k].as_u64().or_else(|| m["top_provider"][*k].as_u64()))
+    .filter(|n| *n >= 1024)
+}
+
+/// How many tokens a model can read, from the provider itself, or `None`
+/// when it does not say. Asked once per model and remembered.
+pub async fn window_of(p: &Provider, model: &str, keys: &Keys) -> Option<u64> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<u64>>>> =
+        std::sync::OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let key = format!("{}|{model}", p.base);
+    if let Some(w) = seen.lock().ok().and_then(|m| m.get(&key).copied()) {
+        return w;
+    }
+    let w = match p.wire {
+        Wire::Ollama => crate::ollama::info(&p.base, model).await.window,
+        _ if p.id == "lmstudio" => {
+            // LM Studio's own list says the window a model is loaded with.
+            let host = p.base.trim_end_matches('/').trim_end_matches("/v1");
+            let got = client()
+                .get(format!("{host}/api/v0/models/{model}"))
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await
+                .ok();
+            match got {
+                Some(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| window_in_entry(&v)),
+                _ => None,
+            }
+        }
+        _ => model_list(p, keys).await.ok().and_then(|v| {
+            v["data"]
+                .as_array()
+                .or_else(|| v["models"].as_array())?
+                .iter()
+                .find(|m| {
+                    m["id"]
+                        .as_str()
+                        .or_else(|| m["name"].as_str())
+                        .map(|s| s.trim_start_matches("models/"))
+                        == Some(model)
+                })
+                .and_then(window_in_entry)
+        }),
+    };
+    if let Ok(mut m) = seen.lock() {
+        m.insert(key, w);
+    }
+    w
 }
 
 /// Every model that can be reached now: local servers that answer, and cloud
@@ -780,6 +855,39 @@ pub async fn discover(keys: &Keys) -> Vec<(String, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_models_window_under_each_providers_name_for_it() {
+        assert_eq!(
+            window_in_entry(&json!({ "id": "a", "context_length": 131072 })),
+            Some(131072)
+        );
+        assert_eq!(
+            window_in_entry(&json!({ "id": "a", "context_window": 8192 })),
+            Some(8192)
+        );
+        assert_eq!(
+            window_in_entry(&json!({ "id": "a", "max_context_length": 32000 })),
+            Some(32000)
+        );
+        assert_eq!(
+            window_in_entry(&json!({ "loaded_context_length": 4096, "max_context_length": 32768 })),
+            Some(4096)
+        );
+        assert_eq!(
+            window_in_entry(&json!({ "top_provider": { "context_length": 64000 } })),
+            Some(64000)
+        );
+        assert_eq!(window_in_entry(&json!({ "id": "a" })), None);
+        assert_eq!(window_in_entry(&json!({ "context_length": 0 })), None);
+    }
+
+    #[test]
+    fn ollama_is_spoken_to_in_its_own_way_at_its_own_address() {
+        let p = provider("ollama").unwrap();
+        assert_eq!(p.wire, Wire::Ollama);
+        assert!(!p.base.ends_with("/v1"), "{}", p.base);
+    }
 
     #[test]
     fn splits_thinking_tags_across_chunks() {

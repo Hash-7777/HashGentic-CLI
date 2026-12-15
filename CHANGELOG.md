@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Ollama is spoken to in its own way: each request carries a window sized to it (in steps,
+  within the model's own limit and Settings, Model, Context size) and keeps the model loaded
+  for the run, so long conversations no longer lose their instructions; a request that cannot
+  fit is refused in words. Models without tool support get the tools in their instructions.
+- The context bar uses each model's real window when its provider says it, and counts the
+  instructions and tools; servers that report no counts are estimated.
+
 - Permission levels: manual, auto, god mode and plan only, cycled with Shift+Tab. A
   permission question is a list picked with the arrows and enter; `1` `2` `3` and `y` `a` `n`
   still work, and typing starts the "what to do instead" reply. Headless runs take `--god`.

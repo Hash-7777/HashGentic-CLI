@@ -26,7 +26,7 @@ pub const ROWS: &[Row] = &[
     Row { section: "Model", key: "model.backup", label: "Backup model", choices: &["none"], default: 0,
           help: "enter picks a second model, used when the main one cannot be reached or is overloaded." },
     Row { section: "Model", key: "model.window", label: "Context size", choices: &["32k", "64k", "128k", "256k"], default: 2,
-          help: "How much of the conversation the model can hold at once." },
+          help: "The most a local model is given to read (more takes more memory). A model that does not say its own size is treated as this size." },
     Row { section: "Model", key: "model.care", label: "Speed or care", choices: &["fast", "balanced", "careful"], default: 1,
           help: "Careful reads more before it changes anything." },
 

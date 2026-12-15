@@ -117,6 +117,8 @@ pub struct Run {
     pub helper: bool,
     /// The run moved to the backup model.
     on_backup: bool,
+    /// The window of the model answering, once known: (provider and model, tokens).
+    window: Option<(String, u64)>,
 }
 
 /// The tools the model is given.
@@ -409,6 +411,7 @@ impl Run {
             seen_urls: HashSet::new(),
             helper: false,
             on_backup: false,
+            window: None,
         })
     }
 
@@ -567,9 +570,31 @@ impl Run {
         true
     }
 
+    /// How many tokens the answering model can read: what its provider says,
+    /// within the person's ceiling for a local model; the setting when the
+    /// provider does not say.
+    async fn model_window(&mut self) -> u64 {
+        let who = format!("{}/{}", self.provider.id, self.model_id);
+        if let Some((w, n)) = &self.window {
+            if *w == who {
+                return *n;
+            }
+        }
+        let said = model::window_of(&self.provider, &self.model_id, &self.cfg.keys).await;
+        let n = match said {
+            Some(m) if self.provider.local => m.min(self.cfg.window),
+            Some(m) => m,
+            None => self.cfg.window,
+        };
+        self.window = Some((who, n));
+        n
+    }
+
     /// One model turn. Returns whether the model asked for tools (so another turn follows).
     async fn turn(&mut self, system: &str, specs: &[ToolSpec]) -> Result<bool, String> {
-        self.tidy_context(system).await;
+        let window = self.model_window().await;
+        self.tidy_context(system, specs, window).await;
+        let estimate = crate::window::request_tokens(system, &self.history, specs);
         let mut text = String::new();
         let mut calls: Vec<ToolCall> = Vec::new();
         let mut blocks: Vec<Value> = Vec::new();
@@ -579,7 +604,7 @@ impl Run {
         // until the turn ends, so it is never shown as an answer.
         let mut holding: Option<bool> = None;
         let tx = self.tx.clone();
-        let window = self.cfg.window;
+        let mut counted = false;
         {
             let req = model::Request {
                 provider: &self.provider,
@@ -589,6 +614,7 @@ impl Run {
                 tools: specs,
                 effort: &self.cfg.effort,
                 keys: &self.cfg.keys,
+                ceiling: self.cfg.window,
             };
             let mut used_in = 0u64;
             let mut got_any = false;
@@ -629,6 +655,7 @@ impl Run {
                     Piece::Call(c) => calls.push(c),
                     Piece::ThinkingBlock(b) => blocks.push(b),
                     Piece::Usage { input, output } => {
+                        counted = true;
                         if input > 0 {
                             used_in = input;
                         }
@@ -658,6 +685,15 @@ impl Run {
         }
         if thinking_open {
             self.send(AgentEvent::ThinkingEnd);
+        }
+        if !counted {
+            // The server said nothing of what it read: the count stands in.
+            let output =
+                crate::window::tokens(text.len() + calls.iter().map(|c| c.args.to_string().len()).sum::<usize>());
+            self.send(AgentEvent::Usage {
+                used: estimate + output,
+                window,
+            });
         }
         if calls.is_empty() {
             // Some local models write tool calls as JSON text instead of using
@@ -701,9 +737,10 @@ impl Run {
     /// part is summed up by the model into one message, and the newest turns
     /// are kept word for word. When summing up fails, older tool results are
     /// shortened instead.
-    async fn tidy_context(&mut self, system: &str) {
-        let size: usize = self.history.iter().map(msg_len).sum();
-        let limit = (self.cfg.window as f64 * self.cfg.tidy_at * 3.5) as usize;
+    async fn tidy_context(&mut self, system: &str, specs: &[ToolSpec], window: u64) {
+        // Instructions and tools are counted too: they are sent every turn and never cut.
+        let size = crate::window::request_tokens(system, &self.history, specs);
+        let limit = (window as f64 * self.cfg.tidy_at) as u64;
         if size <= limit && !self.cfg.compact_now {
             return;
         }
@@ -733,7 +770,7 @@ impl Run {
                 return;
             }
         }
-        let mut over = size.saturating_sub(limit);
+        let mut over = ((size.saturating_sub(limit)) as f64 * crate::window::CHARS_PER_TOKEN) as usize;
         let n = self.history.len();
         for m in self.history.iter_mut().take(n.saturating_sub(6)) {
             if over == 0 {
@@ -772,6 +809,7 @@ impl Run {
             tools: &[],
             effort: "off",
             keys: &self.cfg.keys,
+            ceiling: self.cfg.window,
         };
         let ok = model::stream(&req, |p| {
             if let Piece::Text(t) = p {
@@ -1734,17 +1772,6 @@ fn reason(why: &str) -> String {
         String::new()
     } else {
         format!(". They said: {}", why.trim())
-    }
-}
-
-fn msg_len(m: &Msg) -> usize {
-    match m {
-        Msg::Images(p) => p.len() * 6000,
-        Msg::User(t) => t.len(),
-        Msg::Assistant { text, calls, .. } => {
-            text.len() + calls.iter().map(|c| c.args.to_string().len()).sum::<usize>()
-        }
-        Msg::Tool { content, .. } => content.len(),
     }
 }
 
