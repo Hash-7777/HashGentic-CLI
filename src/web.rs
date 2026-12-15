@@ -220,18 +220,41 @@ pub async fn search(query: &str, keys: &Keys, most: usize) -> Result<(Vec<Hit>, 
             .collect();
         return Ok((hits, "Brave"));
     }
-    // The free search page, read as HTML.
-    let html = c
-        .post("https://html.duckduckgo.com/html/")
-        .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
-        .form(&[("q", query)])
-        .send()
-        .await
-        .map_err(|e| format!("search could not be reached: {e}"))?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok((parse_free(&html, most), "the free search page"))
+    // The free search page, read as HTML. It answers a second search sent
+    // within a moment of the first with an empty page, so searches are spaced
+    // out, and an empty answer is tried once more after a pause.
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    for attempt in 0..2 {
+        let wait = {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            let gap = std::time::Duration::from_millis(if attempt == 0 { 1200 } else { 2500 });
+            let w = last.map(|t| gap.saturating_sub(t.elapsed())).unwrap_or_default();
+            *last = Some(std::time::Instant::now() + w);
+            w
+        };
+        tokio::time::sleep(wait).await;
+        let html = c
+            .post("https://html.duckduckgo.com/html/")
+            .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15")
+            .form(&[("q", query)])
+            .send()
+            .await
+            .map_err(|e| format!("search could not be reached: {e}"))?;
+        // 202 is the page's way of saying "slow down": no results in it.
+        if html.status().as_u16() == 202 {
+            continue;
+        }
+        let html = html.text().await.map_err(|e| e.to_string())?;
+        let hits = parse_free(&html, most);
+        if !hits.is_empty() || attempt == 1 {
+            return Ok((hits, "the free search page"));
+        }
+    }
+    Err(
+        "the free search page asked to slow down and gave no results; try again in a minute, \
+         or add a Tavily or Brave key with /key for steady searching"
+            .into(),
+    )
 }
 
 fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<(&'a str, &'a str)> {
@@ -366,5 +389,21 @@ mod tests {
         assert_eq!(first.len(), PAGE_CHARS);
         assert_eq!(next, Some(PAGE_CHARS));
         assert_eq!(part(&t, PAGE_CHARS).1, None);
+    }
+
+    /// Two searches at once, as an agent sends them: both answer.
+    ///   cargo test --lib two_searches_in_a_row -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn two_searches_in_a_row() {
+        let keys = crate::keys::Keys::default();
+        let a = search("best personal portfolio website design trends 2025", &keys, 8)
+            .await
+            .unwrap();
+        let b = search("developer portfolio design inspiration bento grid dark mode", &keys, 8)
+            .await
+            .unwrap();
+        println!("first {} second {}", a.0.len(), b.0.len());
+        assert!(!a.0.is_empty() && !b.0.is_empty());
     }
 }
