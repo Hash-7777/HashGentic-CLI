@@ -355,7 +355,7 @@ fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
             Span::styled("First, pick a model: ", t.text()),
             Span::styled("/model", t.gold_bright()),
             Span::styled(
-                " lists the ones on this computer (Ollama, LM Studio) and in the cloud (/key adds a key). /endpoint adds any other server.",
+                " lists the ones on this computer (Ollama, LM Studio and other local servers) and in the cloud (/key adds a key). /endpoint adds any other server.",
                 t.text(),
             ),
         ]));

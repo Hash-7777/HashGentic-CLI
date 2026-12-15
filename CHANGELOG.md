@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Local servers besides Ollama and LM Studio are found on the ports they usually take, and
+  on any named in `HASHGENTIC_LOCAL_PORTS`; their models appear in /model as
+  `local-<port>/<model>`, with the window their server states.
+
 - The harness fits the model's size: a small local model (by Ollama's own figure or its
   name) gets the coding tools, office, web, picture and memory tools only when the request
   speaks of them, and a few plain rules; a greeting is answered without tools; the office

@@ -1093,7 +1093,7 @@ impl App {
             return;
         };
         let search = provider == "tavily" || provider == "brave";
-        if !search && (crate::model::provider(provider).is_none() || provider == "ollama" || provider == "lmstudio") {
+        if !search && crate::model::provider(provider).is_none_or(|p| p.local) {
             self.say(format!("{provider} is not a cloud provider HashGentic knows"));
             return;
         }

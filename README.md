@@ -126,6 +126,9 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 
 - **On this computer:** start Ollama or LM Studio, then `/model` and pick one. Nothing
   leaves your computer. A different address goes in `OLLAMA_HOST` or `LMSTUDIO_URL`.
+  Other local servers that answer in the OpenAI style (llama.cpp's server, llamafile,
+  vLLM, Jan, KoboldCpp, GPT4All and the like) are found on the ports they usually take;
+  more ports go in `HASHGENTIC_LOCAL_PORTS` (for example `9000,9001`).
   Ollama is told how large a window to use for each request, sized to what is sent and kept
   within the model's own limit and Settings, Model, Context size, so the instructions are
   never cut off; a request that cannot fit is refused in words. Tool calls that local

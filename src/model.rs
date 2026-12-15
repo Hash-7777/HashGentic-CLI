@@ -67,6 +67,25 @@ pub fn lmstudio_base() -> String {
     std::env::var("LMSTUDIO_URL").unwrap_or_else(|_| "http://localhost:1234/v1".into())
 }
 
+/// Ports where local model servers usually answer in the OpenAI style, besides
+/// Ollama's and LM Studio's: the common defaults of llama.cpp's server,
+/// llamafile, vLLM, Jan, KoboldCpp, GPT4All and text-generation servers.
+/// More can be named in `HASHGENTIC_LOCAL_PORTS` (comma-separated).
+pub const LOCAL_PORTS: &[u16] = &[8080, 8000, 1337, 5000, 5001, 4891, 8001];
+
+/// The ports looked at for local servers.
+pub fn local_ports() -> Vec<u16> {
+    let mut ports: Vec<u16> = LOCAL_PORTS.to_vec();
+    if let Ok(extra) = std::env::var("HASHGENTIC_LOCAL_PORTS") {
+        for p in extra.split([',', ' ']).filter_map(|p| p.trim().parse().ok()) {
+            if !ports.contains(&p) {
+                ports.push(p);
+            }
+        }
+    }
+    ports
+}
+
 pub fn provider(id: &str) -> Option<Provider> {
     let make = |id: &str, label: &str, base: String, local: bool, wire: Wire| Provider {
         id: id.to_string(),
@@ -78,6 +97,17 @@ pub fn provider(id: &str) -> Option<Provider> {
     match id {
         "ollama" => Some(make("ollama", "Ollama", ollama_base(), true, Wire::Ollama)),
         "lmstudio" => Some(make("lmstudio", "LM Studio", lmstudio_base(), true, Wire::OpenAi)),
+        // A server found on a port of this computer: local-8080 and the like.
+        _ if id.strip_prefix("local-").and_then(|p| p.parse::<u16>().ok()).is_some() => {
+            let port = &id["local-".len()..];
+            Some(make(
+                id,
+                &format!("Local server :{port}"),
+                format!("http://127.0.0.1:{port}/v1"),
+                true,
+                Wire::OpenAi,
+            ))
+        }
         _ => CLOUD
             .iter()
             .find(|c| c.0 == id)
@@ -744,6 +774,9 @@ pub(crate) fn unreachable_msg(p: &Provider, e: &reqwest::Error) -> String {
 /// The models a provider has, asked of the provider itself.
 pub async fn list(p: &Provider, keys: &Keys) -> Result<Vec<String>, String> {
     let v = model_list(p, keys).await?;
+    if p.id.starts_with("local-") && !v["data"].is_array() {
+        return Err("not a model server".into());
+    }
     let mut ids: Vec<String> = v["data"]
         .as_array()
         .or_else(|| v["models"].as_array())
@@ -773,7 +806,9 @@ async fn model_list(p: &Provider, keys: &Keys) -> Result<Value, String> {
         Wire::Ollama => format!("{}/api/tags", p.base),
         _ => format!("{}/models", p.base),
     };
-    let mut r = client().get(url).timeout(Duration::from_secs(6));
+    // A port that may hold anything is given less time than a known server.
+    let wait = if p.id.starts_with("local-") { 2 } else { 6 };
+    let mut r = client().get(url).timeout(Duration::from_secs(wait));
     if !p.local {
         let k = keys.get(&p.id).ok_or("no key")?;
         r = match p.wire {
@@ -792,6 +827,7 @@ pub fn window_in_entry(m: &Value) -> Option<u64> {
     [
         "loaded_context_length",
         "context_length",
+        "max_model_len",
         "context_window",
         "max_context_length",
         "max_input_tokens",
@@ -814,6 +850,34 @@ pub async fn window_of(p: &Provider, model: &str, keys: &Keys) -> Option<u64> {
     }
     let w = match p.wire {
         Wire::Ollama => crate::ollama::info(&p.base, model).await.window,
+        _ if p.id.starts_with("local-") => {
+            // llama.cpp's server says its window in its settings; vLLM in its model list.
+            let host = p.base.trim_end_matches('/').trim_end_matches("/v1");
+            let props = client()
+                .get(format!("{host}/props"))
+                .timeout(Duration::from_secs(3))
+                .send()
+                .await
+                .ok();
+            let from_props = match props {
+                Some(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| {
+                    v.pointer("/default_generation_settings/n_ctx")
+                        .or_else(|| v.get("n_ctx"))
+                        .and_then(Value::as_u64)
+                }),
+                _ => None,
+            };
+            match from_props {
+                Some(n) => Some(n),
+                None => model_list(p, keys).await.ok().and_then(|v| {
+                    v["data"]
+                        .as_array()?
+                        .iter()
+                        .find(|m| m["id"].as_str() == Some(model))
+                        .and_then(window_in_entry)
+                }),
+            }
+        }
         _ if p.id == "lmstudio" => {
             // LM Studio's own list says the window a model is loaded with.
             let host = p.base.trim_end_matches('/').trim_end_matches("/v1");
@@ -853,6 +917,20 @@ pub async fn window_of(p: &Provider, model: &str, keys: &Keys) -> Option<u64> {
 /// providers that have a key. Runs the lookups together.
 pub async fn discover(keys: &Keys) -> Vec<(String, bool)> {
     let mut providers: Vec<Provider> = vec![provider("ollama").expect("known"), provider("lmstudio").expect("known")];
+    // Other servers on this computer, on the ports they usually take, unless
+    // that port is already Ollama's, LM Studio's or a named endpoint's.
+    let taken: Vec<String> = providers
+        .iter()
+        .map(|p| p.base.clone())
+        .chain(endpoints().into_iter().map(|e| e.1))
+        .collect();
+    for port in local_ports() {
+        if let Some(p) = provider(&format!("local-{port}")) {
+            if !taken.iter().any(|t| t.contains(&format!(":{port}"))) {
+                providers.push(p);
+            }
+        }
+    }
     for c in CLOUD {
         if keys.get(c.0).is_some() {
             providers.push(provider(c.0).expect("known"));
@@ -904,6 +982,21 @@ mod tests {
         );
         assert_eq!(window_in_entry(&json!({ "id": "a" })), None);
         assert_eq!(window_in_entry(&json!({ "context_length": 0 })), None);
+    }
+
+    #[test]
+    fn a_server_on_a_local_port_is_a_provider() {
+        let p = provider("local-8080").unwrap();
+        assert_eq!(
+            (p.base.as_str(), p.local, p.wire),
+            ("http://127.0.0.1:8080/v1", true, Wire::OpenAi)
+        );
+        assert!(provider("local-notaport").is_none());
+        assert!(local_ports().contains(&8080) && local_ports().contains(&1337));
+        assert_eq!(
+            window_in_entry(&json!({ "id": "m", "max_model_len": 16384 })),
+            Some(16384)
+        );
     }
 
     #[test]
