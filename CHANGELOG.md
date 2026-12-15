@@ -8,7 +8,9 @@ The first release. Everything below is in it.
   it can write to one, and otherwise adds its folder to your shell's start-up file once, so
   the command works in a new terminal with nothing else to do.
 - Release builds of plain version tags are full releases; a tag with a dash is a pre-release.
-- The README starts with a three-step install and keeps the details folded below.
+- A short README: what it is, a real proven run, a three-step install, pictures and a few
+  answers. The full reference (models, files, keys, commands, settings, scripts, security)
+  is in docs/GUIDE.md.
 
 - Scrolling glides: the wheel and page keys set where the view goes, and it moves there at
   about 60 frames a second, quick at first and settling softly. The wheel moves one line a
