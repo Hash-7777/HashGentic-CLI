@@ -334,7 +334,38 @@ pub fn passed_count(output: &str) -> Option<String> {
             }
         }
     }
-    found.then(|| format!("{total} passed"))
+    if found {
+        return Some(format!("{total} passed"));
+    }
+    unittest_count(output).map(|n| format!("{n} passed"))
+}
+
+/// Python's unittest says "Ran 2 tests in 0.01s" and then "OK", or
+/// "FAILED (failures=1, errors=1)".
+fn unittest_count(output: &str) -> Option<u64> {
+    let mut ran = None;
+    for line in output.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("Ran ") {
+            if let Some(n) = rest.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()) {
+                ran = Some(n);
+            }
+            continue;
+        }
+        let Some(n) = ran else { continue };
+        if line == "OK" || line.starts_with("OK (") {
+            return Some(n);
+        }
+        if let Some(inner) = line.strip_prefix("FAILED (").and_then(|r| r.strip_suffix(')')) {
+            let bad: u64 = inner
+                .split(',')
+                .filter_map(|kv| kv.trim().split_once('='))
+                .filter(|(k, _)| *k == "failures" || *k == "errors")
+                .filter_map(|(_, v)| v.parse::<u64>().ok())
+                .sum();
+            return Some(n.saturating_sub(bad));
+        }
+    }
+    None
 }
 
 fn cut(s: &str, most: usize) -> String {
@@ -1783,6 +1814,15 @@ mod tests {
             Some("14 passed".into())
         );
         assert_eq!(passed_count("all good"), None);
+        assert_eq!(
+            passed_count("..\n----\nRan 2 tests in 0.001s\n\nOK\n"),
+            Some("2 passed".into())
+        );
+        assert_eq!(
+            passed_count("Ran 5 tests in 0.2s\n\nFAILED (failures=1, errors=1, skipped=1)\n"),
+            Some("3 passed".into())
+        );
+        assert_eq!(passed_count("Ran 0 tests in 0.000s\n\nNO TESTS RAN"), None);
     }
 
     #[test]
