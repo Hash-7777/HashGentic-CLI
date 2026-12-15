@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — 16 December 2026
+
+The first release. Everything below is in it.
+
+- The installer for macOS and Linux puts `hashgentic` in a folder already on your PATH when
+  it can write to one, and otherwise adds its folder to your shell's start-up file once, so
+  the command works in a new terminal with nothing else to do.
+- Release builds of plain version tags are full releases; a tag with a dash is a pre-release.
+- The README starts with a three-step install and keeps the details folded below.
 
 - Scrolling glides: the wheel and page keys set where the view goes, and it moves there at
   about 60 frames a second, quick at first and settling softly. The wheel moves one line a
@@ -161,7 +169,7 @@
 - Any model: `/endpoint <name> <url> [key]` adds any OpenAI-style server, any model id can
   be typed into the list, and models used before come first.
 
-## Unreleased — the agent
+### Earlier in 1.0.0: the agent
 
 - Local models through Ollama and LM Studio, and cloud models with your own key
   (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot,
@@ -181,7 +189,7 @@
   places closed; network off, ask or on. Without a sandbox, every command is asked first.
 - Tool calls written as text by local models are understood.
 
-## Unreleased — the screen
+### Earlier in 1.0.0: the screen
 
 The first preview: the whole terminal screen on a pretend model, which plays a scripted
 run and changes no files.

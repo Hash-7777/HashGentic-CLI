@@ -2,24 +2,121 @@
 
 <img src="docs/assets/hero.svg" alt="Four HashGentic terminal windows: the settings in the light Ivory theme, a run showing its change and asking Change this file?, a finished run proven by the project's tests, and an Excel task that made a workbook with 41 formulas and 0 errors" width="100%">
 
-# HashGentic CLI
+# HashGentic
 
-**A local-first coding agent for your terminal.**<br>
-It plans, asks before it changes anything, and proves the change with your own tests.
+### The coding agent for your terminal. Proven by your own tests.
 
-<a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-2d333b?style=flat-square"></a>
-<img alt="Written in Rust" src="https://img.shields.io/badge/rust-one%20binary-2d333b?style=flat-square">
-<img alt="Linux, macOS and Windows" src="https://img.shields.io/badge/linux%20%7C%20macos%20%7C%20windows-2d333b?style=flat-square">
-<img alt="No account, no telemetry" src="https://img.shields.io/badge/telemetry-none-2d333b?style=flat-square">
-<img alt="Early preview" src="https://img.shields.io/badge/status-early%20preview-a07b3c?style=flat-square">
+Any model, local or cloud. It plans, asks before it changes anything,<br>
+and is done only when your tests pass. One small binary, no account, no telemetry.
+
+**In the making since 14 December 2026.**
+
+If HashGentic is useful to you, a [star on GitHub](https://github.com/Hash-7777/HashGentic-CLI) helps other people find it.
+
+<a href="https://github.com/Hash-7777/HashGentic-CLI"><img alt="Star on GitHub" src="https://img.shields.io/github/stars/Hash-7777/HashGentic-CLI?style=flat-square&label=Star&logo=github&color=8b6d2c&labelColor=373e47&logoColor=e8eaed"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/latest"><img alt="Download" src="https://img.shields.io/badge/Download-238636?style=flat-square&logo=github&logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml"><img alt="Checks" src="https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml/badge.svg"></a>
+<br>
+<img alt="MIT" src="https://img.shields.io/badge/MIT-2d333b?style=flat-square">
+<img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&logo=linux&logoColor=c9d1d9">
+<img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&logo=apple&logoColor=c9d1d9">
+<img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square&logo=windows&logoColor=c9d1d9">
+<img alt="Written in Rust" src="https://img.shields.io/badge/Rust-2d333b?style=flat-square&logo=rust&logoColor=c9d1d9">
+<img alt="Version 1.0.0" src="https://img.shields.io/badge/v1.0.0-2d333b?style=flat-square">
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/Hash-7777/HashGentic-CLI/total?style=flat-square&label=downloads&color=2d333b&labelColor=2d333b&logo=github&logoColor=c9d1d9"></a>
 
 </div>
 
-> **Where it stands.** An early preview. It works on your files with local models
-> (Ollama, LM Studio) or cloud models with your own key, under your permission, and fences
-> the agent's commands with the system sandbox on macOS and Linux.
+<br>
 
-## Why HashGentic
+<table>
+<tr><td width="28%" valign="top"><b>Proven, not promised</b></td><td valign="top">A change is done when your own tests pass after it, and the run names the command that proved it. A run whose tests still fail says "Not proven".</td></tr>
+<tr><td width="28%" valign="top"><b>Any model</b></td><td valign="top">Ollama, LM Studio and other local servers, so nothing leaves your computer, or ten cloud providers with your own key, any server with <code>/endpoint</code>, and a backup model when the main one is out of reach.</td></tr>
+<tr><td width="28%" valign="top"><b>You stay in charge</b></td><td valign="top">It asks before every change by default. Four levels with <code>shift+tab</code>: manual, auto, god mode, plan only. A blocklist built into the binary holds at every level, and a sandbox fences its commands on macOS and Linux.</td></tr>
+<tr><td width="28%" valign="top"><b>Smooth in any terminal</b></td><td valign="top">Live thinking that folds to one line, a gliding scroll, text prediction, five themes. Each frame goes to the terminal in one piece, so a fast stream never flickers.</td></tr>
+<tr><td width="28%" valign="top"><b>Nothing phones home</b></td><td valign="top">No account, no telemetry. Settings, history and the action log live in <code>~/.hashgentic/</code>, readable by you only. MIT, one Rust binary for Linux, macOS and Windows.</td></tr>
+</table>
+
+> **Version 1.0.0, out now.** Proven runs, any model, a sandbox on macOS and Linux, Word, Excel, PowerPoint and PDF, the web, and a screen that glides. [What is new](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.0.0).
+
+## Install
+
+**1. Get it.** Paste one line into your terminal.
+
+macOS and Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
+```
+
+No Rust, no admin rights. The installer downloads the build for your system, checks its
+checksum, and puts `hashgentic` on your path (it says so if you need to open a new terminal).
+
+**2. Open it in a project.**
+
+```bash
+cd your-project
+hashgentic
+```
+
+**3. Pick a model.** The model list opens by itself the first time.
+
+- **Free, on your computer:** install [Ollama](https://ollama.com), run `ollama pull qwen2.5-coder:7b`,
+  and pick it in the list.
+- **Cloud:** pick a provider's **add your key** row and paste your key.
+
+Then type what to build or fix, and press enter.
+
+<details>
+<summary><b>Update, uninstall, or build from source</b></summary>
+
+<br>
+
+**Update:** run the same install line again.
+
+**Uninstall:** delete the `hashgentic` file it printed at install (`rm "$(command -v hashgentic)"` on
+macOS and Linux; `%LOCALAPPDATA%\HashGentic` on Windows), and `~/.hashgentic/` for your settings and history.
+
+**Build from source** with Rust 1.85 or newer:
+
+```bash
+cargo install --git https://github.com/Hash-7777/HashGentic-CLI
+```
+
+**The builds are not signed.** The installers check each download's checksum against the
+`.sha256` file beside it. After a manual download on macOS, run
+`xattr -d com.apple.quarantine hashgentic` once; on Windows, choose **More info**, then
+**Run anyway** if SmartScreen asks.
+
+</details>
+
+## See it
+
+<img src="docs/assets/screen-run.svg" alt="A run: the request, the folded thinking, a plan of three parts, two files read, the change as added and removed lines, and the question Change this file? with y, a and n" width="100%">
+
+<img src="docs/assets/screen-proven.svg" alt="A finished run: the file changed, npm test ran with 14 passed, the plan done, a proven mark, the answer, and a faint suggested reply in the message box" width="100%">
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/screen-question.svg" alt="A question with two ready answers and Type my own answer last" width="100%"></td>
+<td width="50%"><img src="docs/assets/screen-settings.svg" alt="The settings screen at the Thinking section: thinking effort, show thinking, fold when done, plan first, ask me questions" width="100%"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/screen-commands.svg" alt="The command list opened with a slash" width="100%"></td>
+<td width="50%"><img src="docs/assets/screen-predict.svg" alt="Text prediction: the rest of a past message shown faint after the caret" width="100%"></td>
+</tr>
+</table>
+
+Every picture here is drawn from the real screen buffer by
+[`tests/readme_art.rs`](tests/readme_art.rs), so the pictures cannot drift from the tool.
+
+## Everything it does
 
 - **Your models.** Local models through Ollama or LM Studio, so nothing leaves your
   computer, or a cloud model with your own key. `/model` lists what is in reach.
@@ -64,67 +161,12 @@ It plans, asks before it changes anything, and proves the change with your own t
 - **Yours, on your computer.** No account, no telemetry. Settings and past messages live in
   `~/.hashgentic/`, readable by you only.
 
-## See it
-
-<img src="docs/assets/screen-run.svg" alt="A run: the request, the folded thinking, a plan of three parts, two files read, the change as added and removed lines, and the question Change this file? with y, a and n" width="100%">
-
-<img src="docs/assets/screen-proven.svg" alt="A finished run: the file changed, npm test ran with 14 passed, the plan done, a proven mark, the answer, and a faint suggested reply in the message box" width="100%">
-
-<table>
-<tr>
-<td width="50%"><img src="docs/assets/screen-question.svg" alt="A question with two ready answers and Type my own answer last" width="100%"></td>
-<td width="50%"><img src="docs/assets/screen-settings.svg" alt="The settings screen at the Thinking section: thinking effort, show thinking, fold when done, plan first, ask me questions" width="100%"></td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/assets/screen-commands.svg" alt="The command list opened with a slash" width="100%"></td>
-<td width="50%"><img src="docs/assets/screen-predict.svg" alt="Text prediction: the rest of a past message shown faint after the caret" width="100%"></td>
-</tr>
-</table>
-
-Every picture here is drawn from the real screen buffer by
-[`tests/readme_art.rs`](tests/readme_art.rs), so the pictures cannot drift from the tool.
-
-## Install
-
-**Linux and macOS:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
-```
-
-**Windows (PowerShell):**
-
-```powershell
-irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
-```
-
-Both download the build for your system from the latest release, check its checksum,
-and put `hashgentic` on your path. Or build it yourself with Rust 1.85 or newer:
-
-```bash
-cargo install --git https://github.com/Hash-7777/HashGentic-CLI
-```
-
-Then, in any project folder:
-
-```bash
-hashgentic
-```
-
-## Headless, for scripts
-
-```bash
-hashgentic -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --auto
-```
-
-The answer goes to standard output, steps to standard error; `--json` prints every event
-as a JSON line. Nobody is there to answer a question, so by default anything that would be
-asked is refused and the agent is told why; `--auto` lets it change files and run commands
-in the project (`--allow-edits` is the same), `--god` never holds it back. The blocklist
-applies as always. Exit
-codes: 0 done, 1 stopped on an error, 2 could not start.
-
 ## Models
+
+<details>
+<summary><b>Local models, speed readings, the context bar, any server, cloud keys</b></summary>
+
+<br>
 
 - **On this computer:** start Ollama or LM Studio, then `/model` and pick one. Nothing
   leaves your computer. A different address goes in `OLLAMA_HOST` or `LMSTUDIO_URL`.
@@ -162,6 +204,21 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot, Cerebras and xAI.
   The model list comes from each provider, so it is never out of date. `/model` asks
   only the providers you gave a key to; your conversation goes only to the one you picked.
+
+</details>
+
+## Headless, for scripts
+
+```bash
+hashgentic -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --auto
+```
+
+The answer goes to standard output, steps to standard error; `--json` prints every event
+as a JSON line. Nobody is there to answer a question, so by default anything that would be
+asked is refused and the agent is told why; `--auto` lets it change files and run commands
+in the project (`--allow-edits` is the same), `--god` never holds it back. The blocklist
+applies as always. Exit
+codes: 0 done, 1 stopped on an error, 2 could not start.
 
 ## Files it handles
 
@@ -226,9 +283,6 @@ box-drawing characters works.
 HashGentic posts a short alert when a run finishes or needs your yes. Only a title and an
 icon, never what you or the model wrote.
 
-The Look settings, the permission level and how thinking is shown work today. The rest
-are kept now and take effect with the real agent.
-
 ## Two ways to see it
 
 - **Full screen** (default): the conversation scrolls inside the window, the message box
@@ -267,13 +321,19 @@ are kept now and take effect with the real agent.
 
 Every line above points at code in [docs/SECURITY.md](docs/SECURITY.md).
 
-## Roadmap
+## FAQ
 
-1. **The screen** — done.
-2. **The agent** — done: local and cloud models, file tools under your permission, Word,
-   Excel and PowerPoint, the blocklist, undo and the audit log.
-3. **The fence** — done on macOS and Linux; Windows asks before every command.
-4. **Release** — signed tags and downloads for all three systems.
+**Is it free?** Yes. MIT, no paid tier. You pay your model provider directly, or nothing with a local model.
+
+**Does it work offline?** Yes, with Ollama, LM Studio or another local server. Web search, web pages and cloud models need the internet.
+
+**Which systems?** Linux, macOS and Windows, on x86-64 and arm64 (Windows on x86-64). The sandbox is on macOS and Linux; on Windows every command is asked first.
+
+**Does my code leave my computer?** Only inside a request to the model you picked. There is no HashGentic server.
+
+**Are my keys encrypted?** No. Keys saved with `/key` sit in `~/.hashgentic/keys.toml`, readable by you only. Keys in the environment work too and are never written down.
+
+**Which model should I start with?** On a laptop, `qwen2.5-coder:7b` through Ollama runs well and is free. For larger tasks a cloud model with your key goes further.
 
 ## Building and checking
 
@@ -285,8 +345,31 @@ cargo clippy --all-targets -- -D warnings
 
 `cargo test` includes pictures of every screen at several widths
 ([`tests/screens.rs`](tests/screens.rs)); a change to how anything is drawn shows up as a
-changed picture.
+changed picture. [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
-## Licence
+## The Hash ecosystem
 
-MIT. See [LICENSE](LICENSE).
+| Tool | What it is | Licence |
+|---|---|---|
+| **HashGentic** *(you are here)* | The coding agent for your terminal | MIT |
+| [**HashCortx**](https://github.com/Hash-7777/HashCortX) | The local-first AI workspace on your desktop | MIT |
+| [**HashCerebrum**](https://github.com/Hash-7777/HashCerebrum) | Medical research workbench with a 3D brain interface | AGPL-3.0 |
+| [**HashMeterAi**](https://github.com/Hash-7777/HashMeterAi) | An honest local meter for your AI usage | Apache-2.0 |
+| [**HashNotch**](https://github.com/Hash-7777/HashNotch) | Turns the MacBook notch into a live activity island | GPL-3.0 |
+
+They connect through files on your disk, not a service: HashGentic posts a short "finished" or
+"needs your yes" notice, a title and never what you or the model wrote, for **HashNotch**.
+
+## Stars over time
+
+<a href="https://star-history.com/#Hash-7777/HashGentic-CLI&Date"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Hash-7777/HashGentic-CLI&type=Date&theme=dark"><img alt="HashGentic stars over time" src="https://api.star-history.com/svg?repos=Hash-7777/HashGentic-CLI&type=Date" width="600"></picture></a>
+
+<br>
+
+<div align="center">
+
+**HashGentic** · since 14 December 2026 · by [Seif Hashish](https://github.com/Hash-7777) · [MIT](LICENSE)
+
+[Download](https://github.com/Hash-7777/HashGentic-CLI/releases/latest) · [Changelog](CHANGELOG.md) · [Security](docs/SECURITY.md)
+
+</div>
