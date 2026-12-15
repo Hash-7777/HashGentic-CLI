@@ -1200,7 +1200,6 @@ dependencies = [
  "futures",
  "html2text",
  "image",
- "infer",
  "insta",
  "pdf-extract",
  "printpdf",
@@ -1209,7 +1208,6 @@ dependencies = [
  "ratatui",
  "reqwest",
  "rust_xlsxwriter",
- "serde",
  "serde_json",
  "tokio",
  "toml",
@@ -1589,15 +1587,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a37b2691796cffeb8a8cd305ac66e65841559f147f4e63231d0eafa4db5384d1"
 dependencies = [
  "rustversion",
-]
-
-[[package]]
-name = "infer"
-version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4200d433cbd5178df7797c9c2e75b348b728e39631cf14520d1e2fc424201f4"
-dependencies = [
- "cfb 0.14.0",
 ]
 
 [[package]]
