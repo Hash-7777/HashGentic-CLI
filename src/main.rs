@@ -59,9 +59,12 @@ struct Args {
     /// Headless: let it change project files without asking.
     #[arg(long, requires = "print")]
     allow_edits: bool,
-    /// Headless: let it change files and run commands without asking.
+    /// Headless: let it change files and run commands in the project without asking.
     #[arg(long, requires = "print")]
     auto: bool,
+    /// Headless: god mode, it never asks (the blocklist still holds).
+    #[arg(long, requires = "print")]
+    god: bool,
     /// Headless: also print the thinking and every step.
     #[arg(short = 'v', long, requires = "print")]
     verbose: bool,
@@ -103,6 +106,7 @@ async fn main() {
             json: args.json,
             allow_edits: args.allow_edits,
             auto: args.auto,
+            god: args.god,
             verbose: args.verbose,
         };
         std::process::exit(hashgentic::headless::run(opts, settings, cwd).await);
@@ -283,9 +287,21 @@ fn flush_finished(term: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) 
         beat: false,
     };
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut prev = app.transcript.cells[..app.flushed]
+        .iter()
+        .rev()
+        .find(|c| !c.lines(&view).is_empty())
+        .map(|c| &c.kind);
     for c in &app.transcript.cells[app.flushed..first_live] {
-        lines.push(Line::default());
-        lines.extend(c.lines(&view));
+        let cell = c.lines(&view);
+        if cell.is_empty() {
+            continue;
+        }
+        if hashgentic::transcript::gap_between(prev, &c.kind, &view) {
+            lines.push(Line::default());
+        }
+        lines.extend(cell);
+        prev = Some(&c.kind);
     }
     app.flushed = first_live;
     insert_lines(term, lines)

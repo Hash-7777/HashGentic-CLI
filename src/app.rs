@@ -561,10 +561,10 @@ impl App {
 
     fn cycle_permission(&mut self) {
         let next = match self.settings.permission() {
-            Permission::AskBeforeChanges => Permission::AcceptEdits,
-            Permission::AcceptEdits => Permission::PlanOnly,
-            Permission::PlanOnly => Permission::Auto,
-            Permission::Auto => Permission::AskBeforeChanges,
+            Permission::Manual => Permission::Auto,
+            Permission::Auto => Permission::God,
+            Permission::God => Permission::PlanOnly,
+            Permission::PlanOnly => Permission::Manual,
         };
         self.settings.set_permission(next);
         let _ = self.settings.save();
@@ -576,10 +576,7 @@ impl App {
             ("enter", "send, or queue while it works"),
             ("shift+enter", "new line (also alt+enter, ctrl+j)"),
             ("esc", "stop the run; twice to go back to an earlier message"),
-            (
-                "shift+tab",
-                "ask less or more: asks before changes, accepts edits, plan only, auto",
-            ),
+            ("shift+tab", "permission level: manual, auto, god mode, plan only"),
             ("ctrl+o", "read all thinking, or fold it"),
             ("ctrl+r", "search past messages"),
             ("up, down", "past messages; scroll at the edges"),
@@ -671,7 +668,7 @@ impl App {
             "permissions" => self.overlay = Overlay::Settings(settings::Screen::open_at("Permissions")),
             "plan" => {
                 let p = if self.settings.permission() == Permission::PlanOnly {
-                    Permission::AskBeforeChanges
+                    Permission::Manual
                 } else {
                     Permission::PlanOnly
                 };
@@ -1155,30 +1152,61 @@ impl App {
     }
 
     fn permission_key(&mut self, cell: usize, k: KeyEvent) -> bool {
-        let Kind::Permission { id, .. } = self.transcript.cells[cell].kind else {
+        let Kind::Permission { id, selected, .. } = self.transcript.cells[cell].kind else {
             return false;
         };
-        let (answer, decision) = match k.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => ("allowed", Some(Decision::Yes)),
-            KeyCode::Char('a') | KeyCode::Char('A') => {
-                ("allowed, and not asked again in this folder", Some(Decision::Always))
-            }
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
-                self.awaiting_reason = Some(id);
-                self.composer.take();
-                self.say("say why not, then enter; or enter to just say no");
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        let pick = match k.code {
+            KeyCode::Up | KeyCode::BackTab => {
+                self.set_permission_choice(cell, (selected + 2) % 3);
                 return true;
             }
-            _ => return k.code != KeyCode::Char('c') || !k.modifiers.contains(KeyModifiers::CONTROL),
+            KeyCode::Down | KeyCode::Tab => {
+                self.set_permission_choice(cell, (selected + 1) % 3);
+                return true;
+            }
+            KeyCode::Enter => selected,
+            KeyCode::Char('1') | KeyCode::Char('y') | KeyCode::Char('Y') => 0,
+            KeyCode::Char('2') | KeyCode::Char('a') | KeyCode::Char('A') => 1,
+            KeyCode::Char('3') | KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => 2,
+            // Anything else typed is the start of what to do instead.
+            KeyCode::Char(c) => {
+                self.set_permission_choice(cell, 2);
+                self.awaiting_reason = Some(id);
+                self.composer.take();
+                let mut b = [0u8; 4];
+                self.composer.insert(c.encode_utf8(&mut b));
+                return true;
+            }
+            _ => return true,
+        };
+        self.set_permission_choice(cell, pick);
+        if pick == 2 {
+            self.awaiting_reason = Some(id);
+            self.composer.take();
+            self.say("say what to do instead, then enter; or enter to just say no");
+            return true;
+        }
+        let (answer, decision) = if pick == 0 {
+            ("allowed", Decision::Yes)
+        } else {
+            ("allowed, and not asked again", Decision::Always)
         };
         if let Kind::Permission { answer: a, .. } = &mut self.transcript.cells[cell].kind {
             *a = Some(answer.to_string());
         }
         self.transcript.cells[cell].touch();
-        if let Some(d) = decision {
-            self.reply(Reply::Permission(id, d));
-        }
+        self.reply(Reply::Permission(id, decision));
         true
+    }
+
+    fn set_permission_choice(&mut self, cell: usize, i: usize) {
+        if let Kind::Permission { selected, .. } = &mut self.transcript.cells[cell].kind {
+            *selected = i;
+        }
+        self.transcript.cells[cell].touch();
     }
 
     fn finish_reason(&mut self, text: String) {
@@ -1398,32 +1426,14 @@ impl App {
             }
             AgentEvent::AskPermission { id, action, target } => {
                 self.text_cell = None;
-                let p = self.settings.permission();
-                if matches!(p, Permission::AcceptEdits | Permission::Auto) {
-                    self.transcript.push(Kind::Permission {
-                        id,
-                        action,
-                        target,
-                        answer: Some(format!("allowed by {}", p.label())),
-                    });
-                    self.reply(Reply::Permission(id, Decision::Yes));
-                } else if p == Permission::PlanOnly {
-                    self.transcript.push(Kind::Permission {
-                        id,
-                        action,
-                        target,
-                        answer: Some("not changed: plan only".into()),
-                    });
-                    self.reply(Reply::Permission(
-                        id,
-                        Decision::No("plan only is on, so nothing is changed".into()),
-                    ));
-                } else {
+                // The agent asks only when its level says a person must answer.
+                {
                     self.transcript.push(Kind::Permission {
                         id,
                         action,
                         target,
                         answer: None,
+                        selected: 0,
                     });
                     crate::clipboard::bell();
                     crate::notch::post(crate::notch::Alert::NeedsYou, self.settings.on("look.notch"));

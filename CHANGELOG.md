@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Permission levels: manual, auto, god mode and plan only, cycled with Shift+Tab. A
+  permission question is a list picked with the arrows and enter; `1` `2` `3` and `y` `a` `n`
+  still work, and typing starts the "what to do instead" reply. Headless runs take `--god`.
+  Settings written with the old level names still read.
+- Python's unittest results show as "N passed" like other test runners.
+- A quieter run: steps and finished thoughts form one list with no blank line between them,
+  thoughts under two seconds take no line (`ctrl+o` still opens them), a command shows its
+  first line and how many lines follow, and live thinking keeps to a reading width.
+- Word documents: one font throughout, space between paragraphs, padded full-width tables,
+  and bullet lists drawn as bullets.
+- Typing or pasting a file name with a narrow space in it (as in screenshot names) no longer
+  stops the program.
+- Headless `-v` labels the thinking, apart from the answer.
+
 - Keys and models in one place: the model list has an "add your key" row for every
   provider and the web-search services; the key is typed hidden and its models appear at
   once. `/key` alone opens the list.

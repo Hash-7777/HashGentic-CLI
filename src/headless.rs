@@ -5,9 +5,9 @@
 //! error. With `--json`, every event is one JSON line on standard output.
 //! Nobody is there to answer a question, so the permission level is fixed by
 //! flags: by default every change and command that would be asked about is
-//! refused and the agent is told why; `--allow-edits` lets it change project
-//! files; `--auto` also lets it run commands. The blocklist and the sandbox
-//! apply as always.
+//! refused and the agent is told why; `--auto` lets it change files and run
+//! commands in the project (`--allow-edits` is the same); `--god` never holds
+//! it back. The blocklist always applies.
 //!
 //! Exit codes: 0 done, 1 the run stopped on an error, 2 it could not start.
 
@@ -28,6 +28,7 @@ pub struct Options {
     pub json: bool,
     pub allow_edits: bool,
     pub auto: bool,
+    pub god: bool,
     pub verbose: bool,
 }
 
@@ -63,12 +64,12 @@ fn event_json(e: &AgentEvent) -> serde_json::Value {
 
 pub async fn run(opts: Options, settings: Settings, cwd: PathBuf) -> i32 {
     let mut settings = settings;
-    settings.set_permission(if opts.auto {
+    settings.set_permission(if opts.god {
+        Permission::God
+    } else if opts.auto || opts.allow_edits {
         Permission::Auto
-    } else if opts.allow_edits {
-        Permission::AcceptEdits
     } else {
-        Permission::AskBeforeChanges
+        Permission::Manual
     });
     let model = opts.model.clone().unwrap_or_else(|| settings.model.clone());
     if model.is_empty() {

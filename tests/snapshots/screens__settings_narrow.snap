@@ -3,7 +3,7 @@ source: tests/screens.rs
 expression: "shot(&mut a, 64, 34)"
 ---
 "  #  HashGentic                                                 "
-"     /work/shop                            asks before changes  "
+"     /work/shop                                         manual  "
 "  ────────────────────────────────────────────────────────────  "
 "                                                                "
 "     ‹ Look ›                                                   "

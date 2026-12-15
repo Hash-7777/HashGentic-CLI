@@ -815,6 +815,11 @@ impl Run {
     /// folder is part of the workspace for the rest of the session.
     async fn allow_folder(&mut self, path: &Path) -> Result<(), String> {
         let folder = Workspace::folder_of(path);
+        if self.cfg.permission == Permission::God {
+            self.ws.lock().expect("ws").add_root(&folder)?;
+            self.audit(&format!("added folder {} (god mode)", folder.display()));
+            return Ok(());
+        }
         match self.ask("Work in this folder?", &folder.display().to_string()).await {
             Decision::Yes | Decision::Always => {
                 self.ws.lock().expect("ws").add_root(&folder)?;
@@ -848,7 +853,8 @@ impl Run {
             Permission::PlanOnly => {
                 return Err("plan only is on: no file is changed. Describe the change instead.".into())
             }
-            Permission::AcceptEdits | Permission::Auto if place == Place::Inside => return Ok(()),
+            Permission::God => return Ok(()),
+            Permission::Auto if place == Place::Inside => return Ok(()),
             _ => {}
         }
         if place == Place::Inside && self.grants.lock().expect("grants").edits {
@@ -942,7 +948,7 @@ impl Run {
     async fn may_change_file(&mut self, action: &str, target: &str) -> Result<(), String> {
         match self.cfg.permission {
             Permission::PlanOnly => return Err("plan only is on: no file is changed".into()),
-            Permission::AcceptEdits | Permission::Auto => return Ok(()),
+            Permission::Auto | Permission::God => return Ok(()),
             _ => {}
         }
         if self.grants.lock().expect("grants").edits {
@@ -965,7 +971,7 @@ impl Run {
         let known = self.seen_urls.iter().any(|u| {
             u.split(['?', '#']).next().unwrap_or(u).trim_end_matches('/') == plain && (u == url || !url.contains('?'))
         });
-        if known || self.grants.lock().expect("grants").fetch_any {
+        if known || self.grants.lock().expect("grants").fetch_any || self.cfg.permission == Permission::God {
             return Ok(());
         }
         if crate::secrets::looks_like_key(url) {
@@ -1037,7 +1043,9 @@ impl Run {
         let fenced = self.cfg.sandbox && crate::sandbox::available();
         // Without a fence, every command that does more than read is asked about, even in auto.
         let unfenced_needs_yes = self.cfg.sandbox && !fenced && !read;
+        let god = self.cfg.permission == Permission::God;
         let allowed = read
+            || god
             || (self.cfg.permission == Permission::Auto && !unfenced_needs_yes)
             || self.grants.lock().expect("grants").commands.contains(&first);
         if !allowed {
@@ -1064,6 +1072,7 @@ impl Run {
             (self.cwd.clone().unwrap_or_else(|| ws.root.clone()), ws.roots.clone())
         };
         let net = match self.cfg.network.as_str() {
+            _ if god => crate::sandbox::Net::On,
             "on" => crate::sandbox::Net::On,
             "ask" if fenced && crate::sandbox::wants_network(cmd) => {
                 if self.grants.lock().expect("grants").network.contains(&first) {

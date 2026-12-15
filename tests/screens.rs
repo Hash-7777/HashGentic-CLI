@@ -92,6 +92,7 @@ fn working(a: &mut App) {
         action: "Change this file?".into(),
         target: "src/settings.js".into(),
         answer: None,
+        selected: 0,
     });
 }
 
@@ -287,4 +288,33 @@ fn a_key_is_never_shown_while_typed() {
     assert!(!s.contains("secret"), "{s}");
     assert!(s.contains("***************"), "{s}");
     assert!(s.contains("OpenAI key"), "{s}");
+}
+
+#[test]
+fn a_long_run_of_steps_reads_as_one_quiet_list() {
+    let mut a = app();
+    let tr = &mut a.transcript;
+    tr.push(Kind::User {
+        text: "sum the sales sheet by region".into(),
+        queued: false,
+    });
+    let script = "python3 -c \"import openpyxl\nwb = openpyxl.load_workbook('sales.xlsx')\nfor ws in wb.worksheets:\n    print(ws.title, ws.max_row)\"";
+    for (i, took) in [0u64, 1, 6, 0].into_iter().enumerate() {
+        tr.push(Kind::Thinking {
+            text: "Look at the sheets first.".into(),
+            started: Instant::now(),
+            took: Some(Duration::from_secs(took)),
+        });
+        tr.push(Kind::Step {
+            id: i as u64,
+            kind: StepKind::Run,
+            target: script.into(),
+            state: StepState::Done("done".into()),
+        });
+    }
+    let s = shot(&mut a, 100, 18);
+    assert!(!s.contains("thought    0s") && !s.contains("thought    1s"), "{s}");
+    assert!(s.contains("thought    6s"), "{s}");
+    assert!(s.contains("ran        python3 -c \"import openpyxl  +3 lines"), "{s}");
+    insta::assert_snapshot!(s);
 }

@@ -1,0 +1,22 @@
+---
+source: tests/screens.rs
+expression: s
+---
+"  #  HashGentic                          no model yet: /model      context  ━━──────────────   14%  "
+"     /work/shop                                                                             manual  "
+"  ────────────────────────────────────────────────────────────────────────────────────────────────  "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"     sum the sales sheet by region                                                                  "
+"                                                                                                    "
+"     ran        python3 -c "import openpyxl  +3 lines        done                                   "
+"     ran        python3 -c "import openpyxl  +3 lines        done                                   "
+"     thought    6s                                                                                  "
+"     ran        python3 -c "import openpyxl  +3 lines        done                                   "
+"     ran        python3 -c "import openpyxl  +3 lines        done                                   "
+"  ────────────────────────────────────────────────────────────────────────────────────────────────  "
+"                                                                                                    "
+"  ›  what next?                                                                                     "
+"                                                                                                    "
+"     shift+tab  ask less      /  commands      @  files      ?  keys                    18k tokens  "

@@ -217,6 +217,7 @@ fn working() -> App {
         action: "Change this file?".into(),
         target: "src/settings.js".into(),
         answer: None,
+        selected: 0,
     });
     a
 }
@@ -382,4 +383,53 @@ fn draw_readme_pictures() {
     p.composer.set("add a dark");
     p.composer.ghost = hashgentic::predict::complete(&p.past, "add a dark");
     one(&mut p, 100, 14, "it finishes what you type", "screen-predict.svg");
+}
+
+/// Pictures of the screens a change touched, for looking at before it is
+/// accepted. Written to target/samples, never committed.
+///   cargo test --test readme_art draw_review_samples -- --ignored
+#[test]
+#[ignore]
+fn draw_review_samples() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/samples");
+    std::fs::create_dir_all(&dir).unwrap();
+    let steps = || {
+        let mut a = app();
+        a.transcript.push(Kind::User {
+            text: "sum the sales sheet by region".into(),
+            queued: false,
+        });
+        let script = "python3 -c \"import openpyxl\nwb = openpyxl.load_workbook('sales.xlsx')\nfor ws in wb.worksheets:\n    print(ws.title, ws.max_row)\"";
+        a.transcript.push(Kind::Step {
+            id: 0,
+            kind: StepKind::Read,
+            target: "sales.xlsx".into(),
+            state: StepState::Done("714 lines".into()),
+        });
+        for (i, took) in [0u64, 6, 1].into_iter().enumerate() {
+            a.transcript.push(Kind::Thinking {
+                text: "Group rows by region, then check the sums.".into(),
+                started: Instant::now(),
+                took: Some(Duration::from_secs(took)),
+            });
+            a.transcript.push(Kind::Step {
+                id: i as u64 + 1,
+                kind: StepKind::Run,
+                target: script.into(),
+                state: StepState::Done("done".into()),
+            });
+        }
+        a.transcript.push(Kind::Thinking {
+            text: "Rows with no address are group headers, so each region's total is the sum of the rows under it until the next header.\n\nSome leaf rows may have no address too. Check the sums against the sheet's own totals before writing the answer.".into(),
+            started: Instant::now(),
+            took: None,
+        });
+        a
+    };
+    for (w, h) in [(110u16, 26u16), (64, 30)] {
+        let (g, ww, wh) = window(&buffer(&mut steps(), w, h), "steps and thinking", 28.0, 28.0);
+        std::fs::write(dir.join(format!("steps-{w}.svg")), svg(ww + 56.0, wh + 56.0, &g)).unwrap();
+        let (g, ww, wh) = window(&buffer(&mut working(), w, 34), "permission question", 28.0, 28.0);
+        std::fs::write(dir.join(format!("permission-{w}.svg")), svg(ww + 56.0, wh + 56.0, &g)).unwrap();
+    }
 }

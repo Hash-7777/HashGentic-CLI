@@ -25,11 +25,14 @@ It plans, asks before it changes anything, and proves the change with your own t
   computer, or a cloud model with your own key. `/model` lists what is in reach.
 - **Proven, not promised.** A change is not done when the model says so. It is done when
   your own tests pass after it, and the run says which ones did.
-- **You stay in charge.** It asks before every change by default, with one key: `y` yes,
-  `a` yes and stop asking here, `n` no and say why. Shift+Tab moves between asking
-  before changes, accepting edits, plan only and auto.
+- **You stay in charge.** It asks before every change by default: pick yes, yes and stop
+  asking, or no with the arrows and enter (or `1` `2` `3`, `y` `a` `n`), and type what to
+  do instead. Shift+Tab moves between four levels: manual asks before every change and
+  command; auto works on its own inside your folders and asks for anything new; god mode
+  never asks; plan only changes nothing.
 - **Thinking you can read.** Its thinking streams live in quiet italics with a timer, then
-  folds to one line. `ctrl+o` opens all of it, any time.
+  folds to one line among the steps; a moment's thought takes no line at all. `ctrl+o`
+  opens all of it, any time.
 - **Questions with ready answers.** When a choice is yours, it asks with numbered answers,
   and typing your own is always the last one.
 - **Searches and reads the web.** Free web search out of the box (or Tavily or Brave with
@@ -109,13 +112,14 @@ hashgentic
 ## Headless, for scripts
 
 ```bash
-hashgentic -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --allow-edits
+hashgentic -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --auto
 ```
 
 The answer goes to standard output, steps to standard error; `--json` prints every event
 as a JSON line. Nobody is there to answer a question, so by default anything that would be
-asked is refused and the agent is told why; `--allow-edits` lets it change project files,
-`--auto` also lets it run commands. The blocklist and the sandbox apply as always. Exit
+asked is refused and the agent is told why; `--auto` lets it change files and run commands
+in the project (`--allow-edits` is the same), `--god` never holds it back. The blocklist
+applies as always. Exit
 codes: 0 done, 1 stopped on an error, 2 could not start.
 
 ## Models
@@ -153,7 +157,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 | `enter` | send; while it works, queue the message for after the run |
 | `shift+enter` | new line (also `alt+enter`, `ctrl+j`) |
 | `esc` | stop the run, keeping what is done; twice to go back to an earlier message |
-| `shift+tab` | asks before changes, accepts edits, plan only, auto |
+| `shift+tab` | permission level: manual, auto, god mode, plan only |
 | `ctrl+o` | read all thinking, or fold it again |
 | `ctrl+r` | search your past messages |
 | `up`, `down` | past messages; scroll at the edges |
@@ -207,9 +211,12 @@ are kept now and take effect with the real agent.
 
 ## Security, stated plainly
 
-- **You approve changes.** By default every file change and every command that does more
-  than read waits for your `y`. Plan only changes nothing; auto asks only before changes
-  outside the project.
+- **You approve changes.** By default (manual) every file change and every command that
+  does more than read waits for your yes. Plan only changes nothing. Auto works on its own
+  inside your folders and asks before a new folder, an unknown web address or a change
+  outside. God mode never asks: it adds folders, runs commands with the internet open and
+  fetches pages on its own; the sandbox still fences commands to your folders, and the
+  blocklist still holds.
 - **A blocklist compiled into the binary** refuses keys, credentials, shell start-up files,
   system folders and HashGentic's own folder, as files or inside commands, and refuses
   destructive commands, at every permission level.

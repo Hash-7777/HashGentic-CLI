@@ -52,8 +52,8 @@ pub const ROWS: &[Row] = &[
     Row { section: "How it works", key: "harness.notes", label: "Project notes", choices: &["read AGENTS.md", "ignore"], default: 0,
           help: "Reads the project's notes for agents when a conversation starts." },
 
-    Row { section: "Permissions", key: "permissions.level", label: "Permission level", choices: &["ask before changes", "accept edits", "plan only", "auto"], default: 0,
-          help: "shift+tab changes it while you work. Auto still asks before anything outside the project." },
+    Row { section: "Permissions", key: "permissions.level", label: "Permission level", choices: &["manual", "auto", "god mode", "plan only"], default: 0,
+          help: "Manual asks before every change and command. Auto works on its own inside your folders and asks for anything new. God mode never asks. shift+tab cycles." },
     Row { section: "Permissions", key: "permissions.sandbox", label: "Sandbox", choices: &["on", "off"], default: 0,
           help: "Fences the agent's commands: writes only in the project, private places closed, internet as set below. macOS sandbox, or bubblewrap on Linux; elsewhere each command is asked first." },
     Row { section: "Permissions", key: "permissions.network", label: "Network for commands", choices: &["off", "ask", "on"], default: 0,
@@ -116,19 +116,24 @@ pub enum ThinkingShow {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
-    AskBeforeChanges,
-    AcceptEdits,
-    PlanOnly,
+    /// Asks before every change and every command that does more than read.
+    Manual,
+    /// Works on its own inside the workspace; asks for new folders, unknown
+    /// web addresses and changes outside.
     Auto,
+    /// Never asks. The blocklist still holds.
+    God,
+    /// Reads and plans; changes nothing.
+    PlanOnly,
 }
 
 impl Permission {
     pub fn label(&self) -> &'static str {
         match self {
-            Permission::AskBeforeChanges => "asks before changes",
-            Permission::AcceptEdits => "accepts edits",
-            Permission::PlanOnly => "plan only",
+            Permission::Manual => "manual",
             Permission::Auto => "auto",
+            Permission::God => "god mode",
+            Permission::PlanOnly => "plan only",
         }
     }
 }
@@ -211,19 +216,19 @@ impl Settings {
 
     pub fn permission(&self) -> Permission {
         match self.index("permissions.level") {
-            1 => Permission::AcceptEdits,
-            2 => Permission::PlanOnly,
-            3 => Permission::Auto,
-            _ => Permission::AskBeforeChanges,
+            1 => Permission::Auto,
+            2 => Permission::God,
+            3 => Permission::PlanOnly,
+            _ => Permission::Manual,
         }
     }
 
     pub fn set_permission(&mut self, p: Permission) {
         let i = match p {
-            Permission::AskBeforeChanges => 0,
-            Permission::AcceptEdits => 1,
-            Permission::PlanOnly => 2,
-            Permission::Auto => 3,
+            Permission::Manual => 0,
+            Permission::Auto => 1,
+            Permission::God => 2,
+            Permission::PlanOnly => 3,
         };
         self.set_index("permissions.level", i);
     }
@@ -271,6 +276,12 @@ impl Settings {
             let (sec, name) = r.key.split_once('.').expect("key has a section");
             let Some(v) = table.get(sec).and_then(|t| t.get(name)).and_then(|v| v.as_str()) else {
                 continue;
+            };
+            // Words earlier versions wrote for the permission level.
+            let v = match (r.key, v) {
+                ("permissions.level", "ask before changes") => "manual",
+                ("permissions.level", "accept edits") => "auto",
+                _ => v,
             };
             match r.choices.iter().position(|c| *c == v) {
                 Some(i) => {
@@ -384,6 +395,22 @@ mod tests {
         assert_eq!(back.model, "ollama/qwen2.5-coder:7b");
         assert_eq!(back.backup, "openai/some-model");
         assert!(Settings::from_toml("[model]\nbackup = \"none\"\n").backup.is_empty());
+    }
+
+    #[test]
+    fn older_permission_words_still_read() {
+        assert_eq!(
+            Settings::from_toml("[permissions]\nlevel = \"ask before changes\"\n").permission(),
+            Permission::Manual
+        );
+        assert_eq!(
+            Settings::from_toml("[permissions]\nlevel = \"accept edits\"\n").permission(),
+            Permission::Auto
+        );
+        assert_eq!(
+            Settings::from_toml("[permissions]\nlevel = \"god mode\"\n").permission(),
+            Permission::God
+        );
     }
 
     #[test]

@@ -51,6 +51,8 @@ pub enum Kind {
         action: String,
         target: String,
         answer: Option<String>,
+        /// The choice the arrows are on: 0 yes, 1 always, 2 no.
+        selected: usize,
     },
     Question {
         id: u64,
@@ -197,23 +199,18 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             let show = v.key.show;
             let folded = !live && v.key.fold && !v.key.expand;
             if folded || show == ThinkingShow::Hidden && !v.key.expand {
-                let label = if live { "thinking  " } else { "thought for " };
-                let st = if live && v.beat {
-                    t.dim()
-                } else if live {
-                    t.gold()
-                } else {
-                    t.dim()
-                };
-                return vec![row_lr(
-                    vec![pad(), Span::styled(label, st), Span::styled(secs(elapsed), t.dim())],
-                    if text.is_empty() {
-                        vec![]
-                    } else {
-                        vec![Span::styled("ctrl+o  read it", t.faint())]
-                    },
-                    right_edge,
-                )];
+                if !live && elapsed < QUIET_THOUGHT {
+                    // A moment's thought between two steps is not worth a row;
+                    // ctrl+o still opens it.
+                    return vec![];
+                }
+                let label = if live { "thinking" } else { "thought" };
+                let st = if live && !v.beat { t.gold() } else { t.faint() };
+                return vec![Line::from(vec![
+                    pad(),
+                    Span::styled(format!("{label:<11}"), st),
+                    Span::styled(secs(elapsed), t.faint()),
+                ])];
             }
             let head = if live {
                 let st = if v.beat { t.dim() } else { t.gold() };
@@ -235,16 +232,17 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
                 return out;
             }
             out.push(Line::default());
+            // A reading column, not the whole width: long lines of thought are hard to follow.
             let mut body = wrap::wrap_spans(
                 &[Span::styled(text.trim().to_string(), t.thinking())],
-                width.saturating_sub(4),
+                width.saturating_sub(4).min(ind + 2 + THOUGHT_COLUMN),
                 None,
                 ind + 2,
             );
             let limit = match (show, v.key.expand) {
                 (_, true) | (ThinkingShow::Full, _) => usize::MAX,
                 (ThinkingShow::Short, _) => 2,
-                _ => 6,
+                _ => 5,
             };
             if body.len() > limit {
                 let cut = body.len() - limit;
@@ -298,14 +296,27 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             };
             let col = ind + 11;
             let avail = width.saturating_sub(col + 2 + w(&detail) + 3).max(10);
-            let tgt = wrap::truncate_left(target, avail);
-            let mut spans = vec![
-                pad(),
-                Span::styled(format!("{verb:<11}"), vs),
-                Span::styled(tgt.clone(), target_style),
-            ];
+            let mut spans = vec![pad(), Span::styled(format!("{verb:<11}"), vs)];
+            let shown = if *kind == StepKind::Run {
+                // A command reads from its start; a long script shows its first
+                // line and how many more there are.
+                let (first, more) = command_head(target);
+                let more = if more > 0 {
+                    format!("  +{more} lines")
+                } else {
+                    String::new()
+                };
+                let head = wrap::truncate(&first, avail.saturating_sub(w(&more)).max(10));
+                spans.push(Span::styled(head.clone(), target_style));
+                spans.push(Span::styled(more.clone(), t.faint()));
+                format!("{head}{more}")
+            } else {
+                let tgt = wrap::truncate_left(target, avail);
+                spans.push(Span::styled(tgt.clone(), target_style));
+                tgt
+            };
             if !detail.is_empty() {
-                let used = col + w(&tgt);
+                let used = col + w(&shown);
                 let at = (ind + 60).min(right_edge).max(used + 2);
                 let gap = at.saturating_sub(used + w(&detail));
                 spans.push(Span::raw(" ".repeat(gap.max(2))));
@@ -349,28 +360,38 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             out
         }
         Kind::Permission {
-            action, target, answer, ..
+            action,
+            target,
+            answer,
+            selected,
+            ..
         } => match answer {
             None => {
-                let mut first = vec![pad(), Span::styled(action.clone(), t.gold_bright())];
-                if width >= 100 {
-                    first.push(Span::raw("     "));
-                    first.extend(keys_line(t));
-                    vec![
-                        Line::from(first),
-                        Line::from(vec![pad(), Span::styled(target.clone(), t.faint())]),
-                    ]
-                } else {
-                    first.push(Span::raw("  "));
-                    first.push(Span::styled(target.clone(), t.faint()));
-                    let mut l2 = vec![pad()];
-                    if width < 70 {
-                        l2.extend(keys_short(t));
-                    } else {
-                        l2.extend(keys_line(t));
-                    }
-                    vec![Line::from(first), Line::default(), Line::from(l2)]
+                let mut out = vec![Line::from(vec![pad(), Span::styled(action.clone(), t.gold_bright())])];
+                out.extend(wrap::wrap_spans(
+                    &[Span::styled(target.clone(), t.text())],
+                    width.saturating_sub(2),
+                    None,
+                    ind + 2,
+                ));
+                out.push(Line::default());
+                let options = [
+                    "Yes",
+                    "Yes, and don't ask again for this",
+                    "No, and tell it what to do instead",
+                ];
+                for (i, o) in options.iter().enumerate() {
+                    let on = i == *selected;
+                    out.push(Line::from(vec![
+                        pad(),
+                        Span::styled(
+                            format!("{} {}  ", if on { t.marks.prompt } else { ' ' }, i + 1),
+                            if on { t.gold_bright() } else { t.dim() },
+                        ),
+                        Span::styled(o.to_string(), if on { t.gold_bright() } else { t.text() }),
+                    ]));
                 }
+                out
             }
             Some(a) => vec![Line::from(vec![
                 pad(),
@@ -503,28 +524,33 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
     }
 }
 
-fn keys_line(t: &Theme) -> Vec<Span<'static>> {
-    vec![
-        Span::styled("y", t.gold_bright()),
-        Span::styled("  yes", t.text()),
-        Span::raw("      "),
-        Span::styled("a", t.dim()),
-        Span::styled("  yes, always here", t.text()),
-        Span::raw("      "),
-        Span::styled("n", t.dim()),
-        Span::styled("  no, and say why", t.text()),
-    ]
+/// Finished thoughts shorter than this get no row when thinking is folded.
+const QUIET_THOUGHT: Duration = Duration::from_secs(2);
+/// The widest line of live thinking, in cells.
+const THOUGHT_COLUMN: usize = 92;
+
+/// A command's first line with something in it, and how many more lines follow.
+fn command_head(cmd: &str) -> (String, usize) {
+    let mut lines = cmd.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or("").to_string();
+    (first, lines.count())
 }
 
-fn keys_short(t: &Theme) -> Vec<Span<'static>> {
-    vec![
-        Span::styled("y", t.gold_bright()),
-        Span::styled(" yes    ", t.text()),
-        Span::styled("a", t.dim()),
-        Span::styled(" always    ", t.text()),
-        Span::styled("n", t.dim()),
-        Span::styled(" no", t.text()),
-    ]
+/// Steps and folded thoughts form one list, so no blank line between them.
+fn is_list_row(kind: &Kind, v: &View) -> bool {
+    match kind {
+        Kind::Step { .. } => true,
+        Kind::Thinking { took: Some(_), .. } => (v.key.show == ThinkingShow::Hidden || v.key.fold) && !v.key.expand,
+        _ => false,
+    }
+}
+
+/// Whether a blank line goes between the cell drawn last and the next one.
+pub fn gap_between(prev: Option<&Kind>, next: &Kind, v: &View) -> bool {
+    match prev {
+        Some(p) => !(is_list_row(p, v) && is_list_row(next, v)),
+        None => true,
+    }
 }
 
 fn detail_style(t: &Theme, d: &str) -> ratatui::style::Style {
@@ -570,11 +596,17 @@ impl Transcript {
     /// Lines of the cells from `from` on.
     pub fn lines_from(&self, from: usize, v: &View) -> Vec<Line<'static>> {
         let mut out = Vec::new();
-        for (i, c) in self.cells.iter().enumerate().skip(from) {
-            if i > from {
+        let mut prev: Option<&Kind> = None;
+        for c in self.cells.iter().skip(from) {
+            let lines = c.lines(v);
+            if lines.is_empty() {
+                continue;
+            }
+            if prev.is_some() && gap_between(prev, &c.kind, v) {
                 out.push(Line::default());
             }
-            out.extend(c.lines(v));
+            out.extend(lines);
+            prev = Some(&c.kind);
         }
         out
     }

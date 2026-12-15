@@ -108,7 +108,9 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         folder
     };
     let perm = app.settings.permission();
-    let perm_style = if perm == settings::Permission::AskBeforeChanges {
+    let perm_style = if perm == settings::Permission::God {
+        t.bad()
+    } else if perm == settings::Permission::Manual {
         t.dim()
     } else {
         t.gold()
@@ -435,7 +437,7 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
         return Line::default();
     }
     let left = if app.waiting_permission().is_some() {
-        "y  yes      a  always here      n  no".to_string()
+        "↑↓  choose      enter  answer      or type what to do instead".to_string()
     } else if app.waiting_question().is_some() {
         "1-9  pick      enter  go      esc  let it decide".to_string()
     } else if app.is_running() {
