@@ -111,8 +111,14 @@ pub async fn run(opts: Options, settings: Settings, cwd: PathBuf) -> i32 {
             AgentEvent::TextEnd if !opts.json => {
                 let _ = writeln!(out);
             }
+            AgentEvent::ThinkingStart if opts.verbose && !opts.json => {
+                let _ = write!(err, "thinking: ");
+            }
             AgentEvent::ThinkingDelta(t) if opts.verbose && !opts.json => {
                 let _ = write!(err, "{t}");
+            }
+            AgentEvent::ThinkingEnd if opts.verbose && !opts.json => {
+                let _ = writeln!(err, "\n");
             }
             AgentEvent::StepStart { kind, target, .. } if !opts.json => {
                 let _ = writeln!(err, "{} {target}", kind.verb(false));
