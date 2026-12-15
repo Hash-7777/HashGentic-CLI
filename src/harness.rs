@@ -2172,7 +2172,12 @@ impl Run {
                         Ok(crate::guard::as_data("web search results", &out))
                     }
                     Err(e) => {
-                        self.step_end(id, "no results", false);
+                        let why = if e.contains("slow down") {
+                            "paused: the page asked to slow down"
+                        } else {
+                            "no results"
+                        };
+                        self.step_end(id, why, false);
                         Err(e)
                     }
                 }

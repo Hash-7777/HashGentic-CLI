@@ -140,7 +140,7 @@ pub async fn fetch(url: &str) -> Result<Page, String> {
             }
         }
         let text = if kind.contains("html") || kind.is_empty() && body.starts_with(b"<") {
-            html2text::from_read(&body[..], 100).unwrap_or_default()
+            tidy(&html2text::from_read(&body[..], 100).unwrap_or_default())
         } else if kind.contains("json") || kind.starts_with("text/") || kind.contains("xml") {
             String::from_utf8_lossy(&body).to_string()
         } else {
@@ -157,6 +157,22 @@ pub async fn fetch(url: &str) -> Result<Page, String> {
         });
     }
     Err("too many redirects".into())
+}
+
+/// A page's text without the rule lines drawn between table rows and
+/// without trailing spaces: they carry nothing and fill the model's window.
+fn tidy(text: &str) -> String {
+    let rule = |l: &str| {
+        !l.trim().is_empty()
+            && l.chars()
+                .all(|c| matches!(c, '─' | '┼' | '┬' | '┴' | '├' | '┤' | '│' | '┌' | '┐' | '└' | '┘' | ' '))
+    };
+    let mut out = String::with_capacity(text.len());
+    for l in text.lines().filter(|l| !rule(l)) {
+        out.push_str(l.trim_end());
+        out.push('\n');
+    }
+    out
 }
 
 /// A part of a page's text, `PAGE_CHARS` long, from `offset`.
@@ -224,6 +240,15 @@ pub async fn search(query: &str, keys: &Keys, most: usize) -> Result<(Vec<Hit>, 
     // within a moment of the first with an empty page, so searches are spaced
     // out, and an empty answer is tried once more after a pause.
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    // Once the page has asked to slow down, it is left alone for a while:
+    // asking again only keeps the slow-down going.
+    static RESTING: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    if let Some(until) = *RESTING.lock().unwrap_or_else(|e| e.into_inner()) {
+        let now = std::time::Instant::now();
+        if now < until {
+            return Err(resting_message(until - now));
+        }
+    }
     for attempt in 0..2 {
         let wait = {
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -250,10 +275,20 @@ pub async fn search(query: &str, keys: &Keys, most: usize) -> Result<(Vec<Hit>, 
             return Ok((hits, "the free search page"));
         }
     }
-    Err(
-        "the free search page asked to slow down and gave no results; try again in a minute, \
-         or add a Tavily or Brave key with /key for steady searching"
-            .into(),
+    *RESTING.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + REST);
+    Err(resting_message(REST))
+}
+
+/// How long the free search page is left alone after it asks to slow down.
+const REST: Duration = Duration::from_secs(120);
+
+fn resting_message(left: Duration) -> String {
+    format!(
+        "the free search page asked to slow down, so web_search is paused for about {} more seconds. \
+         Do not wait or retry the search in this run: read a page you know with fetch_url instead \
+         (an official site, its downloads or releases page). A Tavily or Brave key added with /key \
+         gives steady searching.",
+        left.as_secs().max(1)
     )
 }
 
@@ -333,6 +368,23 @@ pub fn parse_free(html: &str, most: usize) -> Vec<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_rules_and_trailing_spaces_leave_page_text() {
+        let t = "Title\n────┬────\n    │Head   \n────┼────\nNov │[Post][1]   \n\nText ─ with a dash\n";
+        assert_eq!(tidy(t), "Title\n    │Head\nNov │[Post][1]\n\nText ─ with a dash\n");
+    }
+
+    #[test]
+    fn a_paused_search_points_to_reading_pages() {
+        let m = resting_message(Duration::from_secs(90));
+        assert!(m.contains("90 more seconds"), "{m}");
+        assert!(
+            m.contains("fetch_url") && m.contains("slow down") && m.contains("Do not wait"),
+            "{m}"
+        );
+        assert!(resting_message(Duration::ZERO).contains("1 more seconds"));
+    }
 
     #[test]
     fn a_link_with_a_stray_percent_and_other_alphabets_is_read_safely() {

@@ -5,6 +5,12 @@
 - When the model ran the tests itself after its last change and they passed, the run shows
   the proven mark with that command, as it does for the tests HashGentic runs.
 - The speed reading is written after the answer ends, never inside its last line.
+- When the free search page asks to slow down, web search rests for two minutes instead of
+  asking again, and the model is told to read pages it knows with fetch_url; the step says
+  the search is paused rather than "no results".
+- Fetched pages drop the rule lines drawn between table rows and trailing spaces, so a long
+  page takes far less of the model's window.
+
 - ctrl+k stops just the command that is running; the run goes on and is told it was stopped,
   with the last line the command printed. A run stopped with esc is noted in the audit log.
 - The local model is freed when HashGentic closes (Settings, Model, Free local model on quit).
