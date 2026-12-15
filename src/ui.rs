@@ -74,31 +74,54 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         Span::raw("  "),
         Span::styled("HashGentic", t.strong()),
     ];
-    let mut right: Vec<Span<'static>> = Vec::new();
+    // The right side gives way piece by piece rather than all at once: the
+    // place word first, then a shorter context bar, then the model's name is
+    // cut from its start (its end tells models apart).
+    let lw: usize = left.iter().map(|s| w(&s.content)).sum();
+    let room = (width as usize).saturating_sub(lw + 4);
+    let build = |place: bool, cells: usize, name_room: Option<usize>| -> Vec<Span<'static>> {
+        let mut right: Vec<Span<'static>> = Vec::new();
+        if width >= 64 {
+            if app.model.is_empty() {
+                right.push(Span::styled("no model yet: /model", t.gold()));
+            } else {
+                let name = match name_room {
+                    Some(n) => wrap::truncate_left(&app.model, n.max(8)),
+                    None => app.model.clone(),
+                };
+                right.push(Span::styled(name, t.dim()));
+            }
+        }
+        if place && !app.model.is_empty() {
+            let local = crate::model::split(&app.model).is_some_and(|(p, _)| p.local);
+            right.push(Span::styled(
+                if local { "   on this computer" } else { "   cloud" },
+                t.faint(),
+            ));
+        }
+        if app.settings.on("context.bar") {
+            if width >= 64 {
+                right.push(Span::raw("      "));
+                right.push(Span::styled("context  ", t.dim()));
+            } else {
+                right.push(Span::raw("  "));
+            }
+            right.extend(meter(t, app.used, app.window(), cells));
+        }
+        right
+    };
+    let fits = |r: &[Span<'static>]| r.iter().map(|s| w(&s.content)).sum::<usize>() <= room;
     let wide = width >= 96;
-    let mid = width >= 64;
-    if mid {
-        if app.model.is_empty() {
-            right.push(Span::styled("no model yet: /model", t.gold()));
-        } else {
-            right.push(Span::styled(app.model.clone(), t.dim()));
+    let mut right = build(wide, if wide { 16 } else { 8 }, None);
+    for (place, cells) in [(false, 16), (false, 8)] {
+        if fits(&right) {
+            break;
         }
+        right = build(place, cells, None);
     }
-    if wide && !app.model.is_empty() {
-        let local = crate::model::split(&app.model).is_some_and(|(p, _)| p.local);
-        right.push(Span::styled(
-            if local { "   on this computer" } else { "   cloud" },
-            t.faint(),
-        ));
-    }
-    if app.settings.on("context.bar") {
-        if mid {
-            right.push(Span::raw("      "));
-            right.push(Span::styled("context  ", t.dim()));
-        } else {
-            right.push(Span::raw("  "));
-        }
-        right.extend(meter(t, app.used, app.window(), if wide { 16 } else { 8 }));
+    if !fits(&right) {
+        let others: usize = build(false, 8, Some(0)).iter().skip(1).map(|s| w(&s.content)).sum();
+        right = build(false, 8, Some(room.saturating_sub(others)));
     }
     let folder = app.cwd.display().to_string();
     let home = home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
@@ -145,7 +168,10 @@ fn graphs(app: &App, width: u16) -> Vec<Span<'static>> {
         return vec![];
     }
     const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    // The system counts each core as 100%; shown here is the share of the
+    // whole processor, 0 to 100, which is what "how busy is my computer" means.
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+    let share = |c: f64| (c / cores).clamp(0.0, 100.0);
     let n = if width >= 120 {
         16
     } else if width >= 100 {
@@ -155,23 +181,17 @@ fn graphs(app: &App, width: u16) -> Vec<Span<'static>> {
     };
     let mut out = vec![Span::styled("cpu ", t.dim())];
     if n > 0 {
-        let top = app
-            .graph
-            .iter()
-            .map(|(_, s)| s.cpu)
-            .fold(100.0f64, f64::max)
-            .min(cores * 100.0);
-        let pts: Vec<f64> = app.graph.iter().rev().take(n).map(|(_, s)| s.cpu).collect();
+        let pts: Vec<f64> = app.graph.iter().rev().take(n).map(|(_, s)| share(s.cpu)).collect();
         let mut spark: String = " ".repeat(n - pts.len());
         spark.extend(
             pts.iter()
                 .rev()
-                .map(|c| BARS[((c / top) * 7.0).round().clamp(0.0, 7.0) as usize]),
+                .map(|c| BARS[((c / 100.0) * 7.0).round().clamp(0.0, 7.0) as usize]),
         );
         out.push(Span::styled(spark, t.gold()));
         out.push(Span::raw(" "));
     }
-    out.push(Span::styled(format!("{:.0}%", last.cpu), t.faint()));
+    out.push(Span::styled(format!("{:.0}%", share(last.cpu)), t.faint()));
     let gb = |b: u64| b as f64 / 1_073_741_824.0;
     // The model's memory: what its programs hold, or what Ollama says it loaded.
     let held = last.gpu.map_or(last.memory, |(_, all)| all.max(last.memory));
@@ -182,10 +202,18 @@ fn graphs(app: &App, width: u16) -> Vec<Span<'static>> {
         out.push(Span::raw(" "));
     }
     out.push(Span::styled(
-        if last.total > 0 {
-            format!("{:.1} of {:.0} GB", gb(held), gb(last.total))
-        } else {
-            format!("{:.1} GB", gb(held))
+        {
+            // Under a gigabyte, megabytes say more than "0.0".
+            let amount = if gb(held) < 1.0 {
+                format!("{:.0} MB", held as f64 / 1_048_576.0)
+            } else {
+                format!("{:.1}", gb(held))
+            };
+            match (last.total > 0, gb(held) < 1.0) {
+                (true, _) => format!("{amount} of {:.0} GB", gb(last.total)),
+                (false, true) => amount,
+                (false, false) => format!("{amount} GB"),
+            }
         },
         t.faint(),
     ));
@@ -508,7 +536,7 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
     } else if app.waiting_question().is_some() {
         "1-9  pick      enter  go      esc  let it decide".to_string()
     } else if app.is_running() {
-        "esc  stop      enter  queue a message      ctrl+o  thinking".to_string()
+        "esc  stop      enter  queue      ctrl+s  send now      ctrl+o  thinking".to_string()
     } else if width < 70 {
         "?  keys    /  commands".to_string()
     } else {

@@ -528,9 +528,22 @@ fn draw_graphs_built() {
     use hashgentic::monitor::Sample;
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/samples");
     std::fs::create_dir_all(&dir).unwrap();
-    for w in [130u16, 104, 80] {
+    for w in [130u16, 109, 80] {
         let mut a = working();
-        a.model = "ollama/qwen2.5-coder:7b".into();
+        a.model = "ollama/qwen2.5-coder:7b-instruct-q4_K_M".into();
+        a.transcript.push(Kind::Permission {
+            id: 90,
+            action: "Allow the internet for curl?".into(),
+            target: "date; echo x; curl -s https://example.org/repos | jq -r '.[] | .name'".into(),
+            answer: Some("allowed".into()),
+            selected: 0,
+        });
+        a.transcript.push(Kind::Step {
+            id: 91,
+            kind: StepKind::Run,
+            target: "node shot.js".into(),
+            state: StepState::Running("37s   Downloading browser 54%".into()),
+        });
         let cpu = [
             40.0, 120.0, 260.0, 310.0, 330.0, 290.0, 315.0, 340.0, 300.0, 280.0, 320.0, 335.0, 310.0, 290.0, 305.0,
             312.0,

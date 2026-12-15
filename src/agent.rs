@@ -106,6 +106,11 @@ pub enum AgentEvent {
     },
     /// How fast the model wrote its last reply, in tokens a second.
     Speed(f64),
+    /// A running step's progress: time so far and the last line it printed.
+    StepProgress {
+        id: u64,
+        detail: String,
+    },
     /// The run proved its change: the checks that ran and passed.
     Proven(String),
     /// Something the person should know that is not part of the answer.
@@ -131,4 +136,6 @@ pub enum Decision {
 pub enum Reply {
     Permission(u64, Decision),
     Answer(u64, String),
+    /// A message the person sent now, for the run to read at its next step.
+    Add(String),
 }

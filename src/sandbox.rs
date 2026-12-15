@@ -279,6 +279,34 @@ pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<to
 
 /// Whether a command looks like it needs the internet: installing packages,
 /// fetching, or talking to a server.
+/// The programs of a command line that reach the internet, by name, in each
+/// part of the line (after `;`, `&&`, `||`, `|` and in loops). A line that
+/// names a web address with no program of the list counts as `web`.
+pub fn network_programs(line: &str) -> Vec<String> {
+    const NET: &[&str] = &[
+        "curl", "wget", "ssh", "scp", "rsync", "brew", "apt", "apt-get", "dnf", "pip", "pip3", "pipx", "uv", "gh",
+        "npm", "pnpm", "yarn", "bun", "cargo", "git", "go", "http", "httpie", "aria2c",
+    ];
+    let l = line.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for part in l.split(['\n', ';', '|', '&', '(', ')', '`']) {
+        for w in part.split_whitespace().take(6) {
+            let w = w
+                .trim_matches(|c| c == '"' || c == '\'')
+                .rsplit('/')
+                .next()
+                .unwrap_or("");
+            if NET.contains(&w) && !out.iter().any(|o| o == w) && wants_network(&part[part.find(w).unwrap_or(0)..]) {
+                out.push(w.to_string());
+            }
+        }
+    }
+    if out.is_empty() && (l.contains("http://") || l.contains("https://")) {
+        out.push("web".into());
+    }
+    out
+}
+
 pub fn wants_network(line: &str) -> bool {
     let l = line.to_lowercase();
     let words: Vec<&str> = l.split_whitespace().collect();
@@ -314,6 +342,24 @@ pub fn wants_network(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn network_permission_is_kept_by_program_not_by_first_word() {
+        assert_eq!(
+            network_programs("date; echo x; curl -s https://a.example/b | jq ."),
+            vec!["curl"]
+        );
+        assert_eq!(
+            network_programs("for r in a b; do curl -s https://x/$r; done"),
+            vec!["curl"]
+        );
+        assert_eq!(
+            network_programs("git clone https://x/y && npm install"),
+            vec!["git", "npm"]
+        );
+        assert_eq!(network_programs("python3 fetch.py https://x"), vec!["web"]);
+        assert!(network_programs("ls -la").is_empty());
+    }
+
     use super::*;
 
     #[test]

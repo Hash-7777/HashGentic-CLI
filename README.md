@@ -142,8 +142,10 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   and a run that could not make them pass says "Not proven".
 - **Speed and cost:** the bottom line shows how many tokens a second the model writes, live
   while it writes and measured after. While a model on this computer works, the top line
-  shows its processor use as a small graph and its memory as a bar (with what sits in the
-  graphics chip, from Ollama), read from the system with nothing installed.
+  shows its processor use as a share of the whole processor (0 to 100%) with a small graph,
+  and its memory as a bar (with what sits in the graphics chip, from Ollama), read from the
+  system with nothing installed. `/drop` frees the local model from memory now; `/drop all`
+  frees every model Ollama holds.
 - **The context bar** measures against the model's own window when its provider says it,
   and counts the instructions and tools with the conversation. As it fills, the instructions
   and tools stay whole; older output gives way first, then older turns become a record of
@@ -180,6 +182,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 | `shift+enter` | new line (also `alt+enter`, `ctrl+j`) |
 | `esc` | stop the run, keeping what is done; twice to go back to an earlier message |
 | `shift+tab` | permission level: manual, auto, god mode, plan only |
+| `ctrl+s` | while it works: send the message (or the oldest queued one) now; it is read at the next step |
 | `ctrl+o` | read all thinking, or fold it again |
 | `ctrl+r` | search your past messages |
 | `up`, `down` | past messages; scroll at the edges |
@@ -193,7 +196,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 ## Commands
 
 `/help` `/settings` `/model` `/backup` `/key` `/endpoint` `/thinking` `/permissions` `/plan` `/context` `/rewind`
-`/undo` `/copy` `/history` `/clear` `/status` `/quit`
+`/compact` `/now` `/drop` `/undo` `/copy` `/history` `/clear` `/status` `/quit`
 
 Type `/` and a few letters; the list narrows as you type.
 

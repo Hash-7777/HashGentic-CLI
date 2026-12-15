@@ -976,6 +976,81 @@ pub async fn window_of(p: &Provider, model: &str, keys: &Keys) -> Option<u64> {
     w
 }
 
+/// Frees a local model from memory now. `model` empty frees every model the
+/// server holds. Returns what was done, in words.
+pub async fn drop_model(p: &Provider, model: &str) -> Result<String, String> {
+    if !p.local {
+        return Err("a cloud model uses no memory on this computer".into());
+    }
+    match p.wire {
+        Wire::Ollama => {
+            let loaded: Vec<String> = match client()
+                .get(format!("{}/api/ps", p.base))
+                .timeout(Duration::from_secs(4))
+                .send()
+                .await
+            {
+                Ok(r) => r
+                    .json::<Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v["models"].as_array().cloned())
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|m| m["name"].as_str().or_else(|| m["model"].as_str()).map(str::to_string))
+                    .collect(),
+                Err(e) => return Err(unreachable_msg(p, &e)),
+            };
+            let targets: Vec<String> = if model.is_empty() {
+                loaded.clone()
+            } else {
+                loaded
+                    .iter()
+                    .filter(|m| *m == model || m.trim_end_matches(":latest") == model)
+                    .cloned()
+                    .collect()
+            };
+            if targets.is_empty() {
+                return Ok(if model.is_empty() {
+                    "Ollama holds no model in memory now".into()
+                } else {
+                    format!("{model} is not in memory now")
+                });
+            }
+            for m in &targets {
+                // A request that keeps the model for no time at all unloads it.
+                let _ = client()
+                    .post(format!("{}/api/generate", p.base))
+                    .json(&json!({ "model": m, "keep_alive": 0 }))
+                    .timeout(Duration::from_secs(20))
+                    .send()
+                    .await;
+            }
+            crate::ollama::forget_loaded();
+            Ok(format!("freed from memory: {}", targets.join(", ")))
+        }
+        _ if p.id == "lmstudio" => {
+            let out = tokio::process::Command::new("lms")
+                .args(["unload", "--all"])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .await
+                .map_err(|_| {
+                    "LM Studio frees a model from its own window (its lms tool is not on this computer)".to_string()
+                })?;
+            if out.status.success() {
+                Ok("LM Studio freed its models from memory".into())
+            } else {
+                Err("LM Studio did not free its models; unload them in its window".into())
+            }
+        }
+        _ => Err(format!(
+            "{} keeps its model until it is stopped in its own window",
+            p.label
+        )),
+    }
+}
+
 /// Every model that can be reached now: local servers that answer, and cloud
 /// providers that have a key. Runs the lookups together.
 pub async fn discover(keys: &Keys) -> Vec<(String, bool)> {
@@ -1142,5 +1217,20 @@ mod tests {
         let v = anthropic_messages(&msgs);
         assert_eq!(v.len(), 2);
         assert_eq!(v[1]["content"].as_array().unwrap().len(), 2);
+    }
+
+    /// Frees a model from a server named by OLLAMA_HOST (a stand-in in tests).
+    ///   OLLAMA_HOST=http://127.0.0.1:<port> cargo test --lib drop_frees_the_model -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn drop_frees_the_model() {
+        let p = provider("ollama").unwrap();
+        let first = drop_model(&p, "qwen2.5-coder:7b-instruct-q4_K_M").await.unwrap();
+        let again = drop_model(&p, "qwen2.5-coder:7b-instruct-q4_K_M").await.unwrap();
+        let all = drop_model(&p, "").await.unwrap();
+        println!("{first}\n{again}\n{all}");
+        assert!(first.starts_with("freed from memory"));
+        assert!(again.contains("not in memory"));
+        assert!(all.contains("no model"));
     }
 }

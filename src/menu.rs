@@ -53,6 +53,14 @@ pub const COMMANDS: &[Command] = &[
         help: "sum up older turns to make room",
     },
     Command {
+        name: "now",
+        help: "send the oldest queued message to the running task now (ctrl+s)",
+    },
+    Command {
+        name: "drop",
+        help: "free the local model from memory (all: every loaded one)",
+    },
+    Command {
         name: "rewind",
         help: "go back to an earlier message",
     },

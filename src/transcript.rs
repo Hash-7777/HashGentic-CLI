@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub enum StepState {
-    Running,
+    /// Working; what it has shown so far (time, its last line), if anything.
+    Running(String),
     Done(String),
     Failed(String),
 }
@@ -117,7 +118,7 @@ impl Cell {
             Kind::Thinking { took, .. } => took.is_none(),
             Kind::Answer { done, .. } => !done,
             Kind::Step {
-                state: StepState::Running,
+                state: StepState::Running(_),
                 ..
             } => true,
             Kind::Permission { answer, .. } => answer.is_none(),
@@ -280,11 +281,11 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             kind, target, state, ..
         } => {
             let (verb, vs, detail, ds) = match state {
-                StepState::Running => (
+                StepState::Running(p) => (
                     kind.verb(false),
                     if v.beat { t.dim() } else { t.gold() },
-                    String::new(),
-                    t.dim(),
+                    wrap::truncate(p, (width / 3).max(16)),
+                    t.faint(),
                 ),
                 StepState::Done(d) => (kind.verb(true), t.dim(), d.clone(), detail_style(t, d)),
                 StepState::Failed(d) => (kind.verb(true), t.bad(), d.clone(), t.bad()),
@@ -311,7 +312,12 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
                 spans.push(Span::styled(more.clone(), t.faint()));
                 format!("{head}{more}")
             } else {
-                let tgt = wrap::truncate_left(target, avail);
+                // A path keeps its end (the name); a search or a web address its start.
+                let tgt = if *kind == StepKind::Search || target.starts_with("http") || target.starts_with("web:") {
+                    wrap::truncate(target, avail)
+                } else {
+                    wrap::truncate_left(target, avail)
+                };
                 spans.push(Span::styled(tgt.clone(), target_style));
                 tgt
             };
@@ -393,11 +399,19 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
                 }
                 out
             }
+            // Answered: one short line. A command is shown by the step that
+            // runs it, so it is not repeated here.
             Some(a) => vec![Line::from(vec![
                 pad(),
                 Span::styled(a.clone(), t.dim()),
                 Span::raw("  "),
-                Span::styled(target.clone(), t.faint()),
+                Span::styled(
+                    wrap::truncate(
+                        &answered_what(action, target),
+                        width.saturating_sub(ind + w(a) + 4).max(10),
+                    ),
+                    t.faint(),
+                ),
             ])],
         },
         Kind::Question {
@@ -550,6 +564,22 @@ pub fn gap_between(prev: Option<&Kind>, next: &Kind, v: &View) -> bool {
     match prev {
         Some(p) => !(is_list_row(p, v) && is_list_row(next, v)),
         None => true,
+    }
+}
+
+/// What an answered question was about, in a few words: a file by its path,
+/// a command by what was asked of it.
+fn answered_what(action: &str, target: &str) -> String {
+    if !target.contains(char::is_whitespace) && target.len() <= 80 {
+        return target.to_string();
+    }
+    let a = action.trim_end_matches('?');
+    let a = a.rsplit(". ").next().unwrap_or(a);
+    let a = a.strip_prefix("Allow ").unwrap_or(a);
+    let mut c = a.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().chain(c).collect(),
+        None => String::new(),
     }
 }
 

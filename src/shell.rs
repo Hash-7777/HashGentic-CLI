@@ -33,7 +33,17 @@ pub async fn run(line: &str, cwd: &Path, limit: Duration) -> (String, i32) {
 }
 
 /// Runs a prepared command (the sandbox's, for one) the same way.
-pub async fn run_prepared(mut cmd: Command, limit: Duration) -> (String, i32) {
+pub async fn run_prepared(cmd: Command, limit: Duration) -> (String, i32) {
+    run_watched(cmd, limit, None).await
+}
+
+/// The same, keeping the last line the command printed in `last` as it runs,
+/// for a live view of a long command.
+pub async fn run_watched(
+    mut cmd: Command,
+    limit: Duration,
+    last: Option<std::sync::Arc<std::sync::Mutex<String>>>,
+) -> (String, i32) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -45,7 +55,11 @@ pub async fn run_prepared(mut cmd: Command, limit: Duration) -> (String, i32) {
     let mut out = child.stdout.take().expect("piped");
     let mut err = child.stderr.take().expect("piped");
     let work = async {
-        let (a, b, status) = tokio::join!(read_capped(&mut out), read_capped(&mut err), child.wait());
+        let (a, b, status) = tokio::join!(
+            read_capped(&mut out, last.clone()),
+            read_capped(&mut err, last.clone()),
+            child.wait()
+        );
         let mut text = String::from_utf8_lossy(&a).to_string();
         if !b.is_empty() {
             if !text.is_empty() && !text.ends_with('\n') {
@@ -63,7 +77,10 @@ pub async fn run_prepared(mut cmd: Command, limit: Duration) -> (String, i32) {
 
 /// Reads a stream to its end, keeping at most [`MOST_OUTPUT`] bytes. The rest
 /// is read and dropped, so a chatty command never stalls on a full pipe.
-async fn read_capped<R: tokio::io::AsyncRead + Unpin>(r: &mut R) -> Vec<u8> {
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
+    r: &mut R,
+    last: Option<std::sync::Arc<std::sync::Mutex<String>>>,
+) -> Vec<u8> {
     let mut kept = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
@@ -72,6 +89,14 @@ async fn read_capped<R: tokio::io::AsyncRead + Unpin>(r: &mut R) -> Vec<u8> {
             Ok(n) => {
                 let room = MOST_OUTPUT.saturating_sub(kept.len());
                 kept.extend_from_slice(&buf[..n.min(room)]);
+                if let Some(l) = &last {
+                    let chunk = String::from_utf8_lossy(&buf[..n]);
+                    if let Some(line) = chunk.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
+                        if let Ok(mut g) = l.lock() {
+                            *g = line.chars().take(160).collect();
+                        }
+                    }
+                }
             }
         }
     }

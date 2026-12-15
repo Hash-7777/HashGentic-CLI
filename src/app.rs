@@ -34,6 +34,8 @@ pub enum Msg {
     Models(Vec<(String, bool)>),
     /// A reading of what the local model costs this computer.
     Monitor(crate::monitor::Sample),
+    /// Something to say in the conversation, from work done in the background.
+    Notice(String),
 }
 
 pub enum Overlay {
@@ -207,6 +209,44 @@ impl App {
 
     pub fn queued(&self) -> usize {
         self.queue.len()
+    }
+
+    /// Sends a message to the running task now, to be read at its next step:
+    /// what is in the box, or else the oldest queued message.
+    fn send_now(&mut self) {
+        let Some(reply) = self.run.as_ref().map(|r| r.reply.clone()) else {
+            self.say("nothing is running: enter sends");
+            return;
+        };
+        let typed = self.composer.text.trim().to_string();
+        let text = if !typed.is_empty() && !typed.starts_with('/') {
+            self.composer.take();
+            self.after_edit();
+            store::remember(&mut self.past, &typed, self.settings.on("look.learn"));
+            self.transcript.push(Kind::User {
+                text: typed.clone(),
+                queued: false,
+            });
+            typed
+        } else if let Some(q) = self.queue.pop_front() {
+            for c in self.transcript.cells.iter_mut() {
+                if let Kind::User { text, queued } = &mut c.kind {
+                    if *queued && *text == q {
+                        *queued = false;
+                        c.touch();
+                        break;
+                    }
+                }
+            }
+            q
+        } else {
+            self.say("type a message, then ctrl+s sends it to the run now");
+            return;
+        };
+        if reply.send(Reply::Add(text)).is_ok() {
+            self.say("sent now: the run reads it at its next step");
+        }
+        self.dirty = true;
     }
 
     /// A notice that stays in the conversation.
@@ -427,6 +467,9 @@ impl App {
             KeyCode::Esc => self.esc(),
             KeyCode::BackTab => self.cycle_permission(),
             KeyCode::Tab if shift => self.cycle_permission(),
+            KeyCode::Char('s') if ctrl => {
+                self.send_now();
+            }
             KeyCode::Char('o') if ctrl => {
                 self.expand_thinking = !self.expand_thinking;
                 self.say(if self.expand_thinking {
@@ -604,6 +647,7 @@ impl App {
             ("shift+enter", "new line (also alt+enter, ctrl+j)"),
             ("esc", "stop the run; twice to go back to an earlier message"),
             ("shift+tab", "permission level: manual, auto, god mode, plan only"),
+            ("ctrl+s", "while it works: send the message now, read at its next step"),
             ("ctrl+o", "read all thinking, or fold it"),
             ("ctrl+r", "search past messages"),
             ("up, down", "past messages; scroll at the edges"),
@@ -683,14 +727,14 @@ impl App {
     }
 
     fn command(&mut self, cmd: &str) {
-        let (name, _arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
+        let (name, arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
         match name {
             "help" | "keys" | "?" => self.show_keys(),
             "settings" | "config" => self.overlay = Overlay::Settings(settings::Screen::default()),
             "model" | "models" => self.open_models(),
             "backup" => self.open_models_for(true),
-            "key" | "keys-set" => self.set_key(_arg),
-            "endpoint" => self.set_endpoint(_arg),
+            "key" | "keys-set" => self.set_key(arg),
+            "endpoint" => self.set_endpoint(arg),
             "thinking" => self.overlay = Overlay::Settings(settings::Screen::open_at("Thinking")),
             "permissions" => self.overlay = Overlay::Settings(settings::Screen::open_at("Permissions")),
             "plan" => {
@@ -713,6 +757,36 @@ impl App {
                 )));
             }
             "rewind" => self.open_rewind(),
+            "now" => self.send_now(),
+            "drop" => {
+                if self.is_running() {
+                    self.say("stop the run first (esc), then /drop");
+                    return;
+                }
+                let all = arg.trim() == "all";
+                let Some((p, m)) = crate::model::split(&self.model).filter(|(p, _)| p.local || all) else {
+                    // Not a local model: free whatever Ollama holds when asked for all.
+                    self.say("the model in use runs in the cloud; /drop all frees every model Ollama holds");
+                    return;
+                };
+                let p = if all {
+                    crate::model::provider("ollama").unwrap_or(p)
+                } else {
+                    p
+                };
+                let model = if all { String::new() } else { m };
+                self.end_meter();
+                self.graph.clear();
+                let tx = self.tx.clone();
+                self.say("freeing the model from memory ...");
+                tokio::spawn(async move {
+                    let text = match crate::model::drop_model(&p, &model).await {
+                        Ok(t) => t,
+                        Err(e) => e,
+                    };
+                    let _ = tx.send(Msg::Notice(text));
+                });
+            }
             "compact" => {
                 self.compact_next = true;
                 self.say("older turns are summed up at the start of the next message");
@@ -1147,11 +1221,14 @@ impl App {
         };
         let tx = self.tx.clone();
         let h = tokio::spawn(async move {
+            // The first reading has nothing to measure processor time against.
+            let mut primed = false;
             loop {
                 if let Some(s) = m.read().await {
-                    if tx.send(Msg::Monitor(s)).is_err() {
+                    if primed && tx.send(Msg::Monitor(s)).is_err() {
                         break;
                     }
+                    primed = true;
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
@@ -1183,7 +1260,7 @@ impl App {
                     *took = Some(now.saturating_duration_since(*started))
                 }
                 Kind::Answer { done, .. } if !*done => *done = true,
-                Kind::Step { state, .. } if matches!(state, StepState::Running) => {
+                Kind::Step { state, .. } if matches!(state, StepState::Running(_)) => {
                     *state = StepState::Failed("stopped".into())
                 }
                 Kind::Permission { answer, .. } if answer.is_none() => *answer = Some("stopped".into()),
@@ -1370,6 +1447,7 @@ impl App {
                     c.touch();
                 }
             }
+            Msg::Notice(text) => self.notice(text),
             Msg::Monitor(s) => {
                 self.graph.push_back((Instant::now(), s));
                 while self.graph.len() > 120 {
@@ -1467,7 +1545,7 @@ impl App {
                     id,
                     kind,
                     target,
-                    state: StepState::Running,
+                    state: StepState::Running(String::new()),
                 });
                 self.steps.insert(id, i);
             }
@@ -1530,6 +1608,16 @@ impl App {
             }
             AgentEvent::Usage { used, .. } => self.used = used,
             AgentEvent::Speed(s) => self.speed = Some(s),
+            AgentEvent::StepProgress { id, detail } => {
+                if let Some(&i) = self.steps.get(&id) {
+                    if let Kind::Step { state, .. } = &mut self.transcript.cells[i].kind {
+                        if matches!(state, StepState::Running(_)) {
+                            *state = StepState::Running(detail);
+                            self.transcript.cells[i].touch();
+                        }
+                    }
+                }
+            }
             AgentEvent::History(h) => self.history = h,
             AgentEvent::Note(t) => {
                 self.text_cell = None;

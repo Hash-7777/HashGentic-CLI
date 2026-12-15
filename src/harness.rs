@@ -71,6 +71,8 @@ pub struct Grants {
     pub network: HashSet<String>,
     /// Every web address may be fetched for the rest of the session.
     pub fetch_any: bool,
+    /// Programs allowed to run outside the sandbox when it blocks them.
+    pub unfenced: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -135,6 +137,8 @@ pub struct Run {
     asked_tests: bool,
     /// Replies stopped for repeating themselves.
     repeats: u32,
+    /// Messages the person sent now, waiting for the next step.
+    added: Vec<String>,
 }
 
 /// The tools the model is given.
@@ -274,6 +278,37 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
         }
     }
     s
+}
+
+/// Whether a command's output shows the sandbox refusing it.
+pub fn sandbox_blocked(out: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "operation not permitted",
+        "bootstrap_check_in",
+        "sandbox_init",
+        "deny(1)",
+        "read-only file system",
+        "sandbox: ",
+    ];
+    let o = out.to_lowercase();
+    SIGNS.iter().any(|s| o.contains(s))
+}
+
+/// The program a command line starts, past any `NAME=value` settings and `cd x &&`.
+pub fn command_program(cmd: &str) -> String {
+    let after_cd = cmd.rsplit("&&").next().unwrap_or(cmd).trim();
+    let after_cd = after_cd.rsplit(';').next().unwrap_or(after_cd).trim();
+    // A quoted program path may hold spaces.
+    let word = if let Some(rest) = after_cd.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("")
+    } else {
+        after_cd.split_whitespace().find(|w| !w.contains('=')).unwrap_or("")
+    };
+    word.trim_matches(|c| c == '"' || c == '\'')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
 /// When a command's program is not on this computer: which one is, or not
@@ -562,6 +597,7 @@ impl Run {
             attached: Vec::new(),
             asked_tests: false,
             repeats: 0,
+            added: Vec::new(),
         })
     }
 
@@ -576,10 +612,10 @@ impl Run {
 
     async fn wait_permission(&mut self, id: u64) -> Decision {
         while let Some(r) = self.rx.recv().await {
-            if let Reply::Permission(rid, d) = r {
-                if rid == id {
-                    return d;
-                }
+            match r {
+                Reply::Permission(rid, d) if rid == id => return d,
+                Reply::Add(t) => self.added.push(t),
+                _ => {}
             }
         }
         Decision::No("the run was stopped".into())
@@ -862,6 +898,7 @@ impl Run {
 
     /// One model turn. Returns whether the model asked for tools (so another turn follows).
     async fn turn(&mut self, system: &str, specs: &[ToolSpec]) -> Result<bool, String> {
+        self.take_added();
         let window = self.model_window().await;
         self.tidy_context(system, specs, window).await;
         let estimate = crate::window::request_tokens(system, &self.history, specs);
@@ -1221,6 +1258,26 @@ impl Run {
             }
         }
         out
+    }
+
+    /// Messages the person sent while the run works, read before the next step.
+    fn take_added(&mut self) {
+        while let Ok(r) = self.rx.try_recv() {
+            if let Reply::Add(t) = r {
+                self.added.push(t);
+            }
+        }
+        for t in std::mem::take(&mut self.added) {
+            self.audit("the person added a message while the run worked");
+            let note = format!("The person added this while you work; take it into account from here on:\n{t}");
+            match self.history.last_mut() {
+                Some(Msg::User(u)) => {
+                    u.push_str("\n\n");
+                    u.push_str(&note);
+                }
+                _ => self.history.push(Msg::User(note)),
+            }
+        }
     }
 
     /// The words of the newest answer.
@@ -1704,23 +1761,28 @@ impl Run {
             _ if god => crate::sandbox::Net::On,
             "on" => crate::sandbox::Net::On,
             "ask" if fenced && crate::sandbox::wants_network(cmd) => {
-                if self
-                    .grants
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .network
-                    .contains(&first)
-                {
+                // Allowed once for good, a program is not asked about again,
+                // whatever else the command line does around it.
+                let programs = crate::sandbox::network_programs(cmd);
+                let granted = {
+                    let g = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+                    !programs.is_empty() && programs.iter().all(|p| g.network.contains(p))
+                };
+                if granted {
                     crate::sandbox::Net::On
                 } else {
-                    match self.ask("Allow the internet for this command?", cmd).await {
+                    let what = if programs.is_empty() {
+                        "this command".to_string()
+                    } else {
+                        programs.join(", ")
+                    };
+                    match self.ask(&format!("Allow the internet for {what}?"), cmd).await {
                         Decision::Yes => crate::sandbox::Net::On,
                         Decision::Always => {
-                            self.grants
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .network
-                                .insert(first.clone());
+                            let mut g = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+                            for p in programs {
+                                g.network.insert(p);
+                            }
                             crate::sandbox::Net::On
                         }
                         Decision::No(_) => crate::sandbox::Net::Off,
@@ -1730,18 +1792,79 @@ impl Run {
             _ => crate::sandbox::Net::Off,
         };
         let id = self.step_start(StepKind::Run, cmd);
-        let (out, code) = match crate::sandbox::command(cmd, &roots, &root, net).filter(|_| fenced) {
-            Some(mut c) => {
-                c.current_dir(&root);
-                crate::shell::run_prepared(c, COMMAND_TIME).await
-            }
-            None => crate::shell::run(cmd, &root, COMMAND_TIME).await,
+        // While it runs, its time and last line are shown each second.
+        let last = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let ticker = {
+            let (tx, last) = (self.tx.clone(), last.clone());
+            let started = Instant::now();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let line = last.lock().map(|l| l.clone()).unwrap_or_default();
+                    let secs = started.elapsed().as_secs();
+                    let detail = if line.is_empty() {
+                        format!("{secs}s")
+                    } else {
+                        format!("{secs}s   {line}")
+                    };
+                    if tx.send(AgentEvent::StepProgress { id, detail }).is_err() {
+                        break;
+                    }
+                }
+            })
         };
+        let prepared = match crate::sandbox::command(cmd, &roots, &root, net).filter(|_| fenced) {
+            Some(c) => c,
+            None => crate::shell::command_for(cmd),
+        };
+        let mut prepared = prepared;
+        prepared.current_dir(&root);
+        let (mut out, mut code) = crate::shell::run_watched(prepared, COMMAND_TIME, Some(last.clone())).await;
+        ticker.abort();
         self.audit(&format!(
             "ran {cmd} -> exit {code} ({}, network {})",
             if fenced { "sandboxed" } else { "not sandboxed" },
             if net == crate::sandbox::Net::On { "on" } else { "off" }
         ));
+        // The sandbox refused part of the command: say so, and offer to run it
+        // outside, with the person's yes. God mode keeps its fence.
+        if fenced && sandbox_blocked(&out) {
+            let program = command_program(cmd);
+            let decision = if self.cfg.permission == Permission::God || self.cfg.permission == Permission::PlanOnly {
+                None
+            } else if self
+                .grants
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unfenced
+                .contains(&program)
+            {
+                Some(Decision::Yes)
+            } else {
+                Some(
+                    self.ask("The sandbox blocked it. Run it outside the sandbox?", cmd)
+                        .await,
+                )
+            };
+            match decision {
+                Some(Decision::Yes) | Some(Decision::Always) => {
+                    if matches!(decision, Some(Decision::Always)) {
+                        self.grants.lock().unwrap_or_else(|e| e.into_inner()).unfenced.insert(program);
+                    }
+                    let mut c = crate::shell::command_for(cmd);
+                    c.current_dir(&root);
+                    (out, code) = crate::shell::run_watched(c, COMMAND_TIME, Some(last)).await;
+                    self.audit(&format!("ran {cmd} -> exit {code} (outside the sandbox, with a yes)"));
+                }
+                Some(Decision::No(why)) => out.push_str(&format!(
+                    "\n[The sandbox blocked this command and it was not run outside{}. Do not retry it another way; say what it needed.]",
+                    reason(&why)
+                )),
+                None => out.push_str(
+                    "\n[The sandbox blocked this command; it cannot run here. Do not retry it another way; say what it needed.]",
+                ),
+            }
+        }
         let detail = match (code, passed_count(&out)) {
             (0, Some(p)) => p,
             (0, None) => "done".into(),
@@ -2009,10 +2132,10 @@ impl Run {
                 let id = self.id();
                 self.send(AgentEvent::AskQuestion { id, question, choices });
                 while let Some(r) = self.rx.recv().await {
-                    if let Reply::Answer(rid, a) = r {
-                        if rid == id {
-                            return Ok(format!("The person answered: {a}"));
-                        }
+                    match r {
+                        Reply::Answer(rid, a) if rid == id => return Ok(format!("The person answered: {a}")),
+                        Reply::Add(t) => self.added.push(t),
+                        _ => {}
                     }
                 }
                 Err("the run was stopped".into())
@@ -2334,6 +2457,21 @@ fn reason(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sandbox_refusal_is_recognised_and_its_program_named() {
+        assert!(sandbox_blocked(
+            "[0101/1:ERROR:mach_port_rendezvous.cc] bootstrap_check_in: Permission denied (1100)"
+        ));
+        assert!(sandbox_blocked("mkdir: /home/x/.config/y: Operation not permitted"));
+        assert!(!sandbox_blocked("FAILED (failures=1)"));
+        assert_eq!(
+            command_program("\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" --headless"),
+            "Google Chrome"
+        );
+        assert_eq!(command_program("cd site && node shot.js"), "node");
+        assert_eq!(command_program("TMPDIR=/tmp /usr/bin/python3 x.py"), "python3");
+    }
+
     use super::*;
 
     #[test]

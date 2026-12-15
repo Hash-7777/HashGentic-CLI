@@ -41,6 +41,13 @@ fn infos() -> &'static Mutex<HashMap<String, Info>> {
     M.get_or_init(Default::default)
 }
 
+/// After a model is freed, the window it was loaded with no longer holds.
+pub fn forget_loaded() {
+    if let Ok(mut m) = loaded().lock() {
+        m.clear();
+    }
+}
+
 /// The window each model was last loaded with.
 fn loaded() -> &'static Mutex<HashMap<String, u64>> {
     static M: std::sync::OnceLock<Mutex<HashMap<String, u64>>> = std::sync::OnceLock::new();

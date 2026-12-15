@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- `/drop` frees the local model from memory now (`/drop all`: every model Ollama holds).
+- Send now: while a run works, ctrl+s (or `/now`) sends the typed message, or the oldest
+  queued one, into the run; it is read at the next step.
+- The processor figure is the share of the whole processor (0 to 100%), measured from
+  processor time between readings instead of the system's fading average.
+- The top line keeps the model and the context bar when the model's name is long: the place
+  word, then the bar, then the start of the name give way.
+- A running command shows its time and the last line it printed, every second.
+- When the sandbox refuses part of a command, the agent is told so, and you are asked whether
+  to run it outside the sandbox; internet permission is remembered per program (`curl`),
+  not per first word, so compound commands stop asking again.
+- An answered question is one short line, no longer repeating the whole command.
+- Searches and web addresses keep their start when cut; free web searches are spaced out,
+  an empty answer is tried once more, and a page that asks to slow down is reported as such.
+
 - Small local models, hardened by real runs: the files a request names come with it; a
   function or class shown in the answer that a read file defines is made as an edit of that
   file; an answer that only announces or shows a change is sent back to make it; a search
