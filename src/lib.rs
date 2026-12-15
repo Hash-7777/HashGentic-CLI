@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod app;
+pub mod calls;
 pub mod clipboard;
 pub mod composer;
 pub mod context;

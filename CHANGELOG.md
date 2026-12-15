@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Tool calls written as text are read in the usual styles local models use (tags, function
+  and invoke marks, call lists, language-style calls, JSON under other key names or broken
+  by raw line breaks); an unmarked one counts only when it opens or ends the reply. The call
+  text is held back from the screen as soon as its line starts, so it never shows as the
+  answer. Arguments spelt another usual way, in other capitals, or as text where a number
+  belongs are put right before the tool runs, and a plain cat, type, ls or dir is answered
+  by the file tools.
+
 - Context management within a chat: the instructions and tools are never cut; output the
   agent has acted on gives way first, then older turns become a record of what they left
   standing (requests, plan, files changed, commands and results, failures), and nothing is

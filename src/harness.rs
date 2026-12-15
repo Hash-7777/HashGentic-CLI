@@ -13,6 +13,7 @@
 //!   back to the model, twice at most.
 
 use crate::agent::{AgentEvent, Choice, Decision, PlanItem, PlanState, Reply, StepKind};
+pub use crate::calls::text_calls;
 use crate::denylist;
 use crate::keys::Keys;
 use crate::model::{self, Msg, Piece, Provider, ToolCall, ToolSpec};
@@ -605,9 +606,12 @@ impl Run {
         let mut blocks: Vec<Value> = Vec::new();
         let mut thinking_open = false;
         let mut text_open = false;
-        // Text that may turn out to be a tool call written as text is held back
-        // until the turn ends, so it is never shown as an answer.
-        let mut holding: Option<bool> = None;
+        // Text is shown line by line as it comes; from a line that starts a
+        // tool call written as text, the rest is held back until the turn
+        // ends, so a call is never shown as an answer (src/calls.rs).
+        let names: Vec<&str> = specs.iter().map(|t| t.name).collect();
+        let mut shown = 0usize;
+        let mut paused = false;
         let tx = self.tx.clone();
         let mut counted = false;
         {
@@ -642,20 +646,28 @@ impl Run {
                             return;
                         }
                         text.push_str(&t);
-                        if holding.is_none() {
-                            let start = text.trim_start();
-                            holding = Some(
-                                start.starts_with('{')
-                                    || start.starts_with('`')
-                                    || start.starts_with('<')
-                                    || start.starts_with("json"),
-                            );
+                        while !paused && shown < text.len() {
+                            if shown == 0 || text.as_bytes()[shown - 1] == b'\n' {
+                                let end = text[shown..].find('\n').map(|i| shown + i + 1);
+                                let line = &text[shown..end.unwrap_or(text.len())];
+                                match crate::calls::line_starts_call(line, end.is_some(), &names) {
+                                    Some(true) => paused = true,
+                                    None => break,
+                                    Some(false) => {}
+                                }
+                                if paused {
+                                    break;
+                                }
+                            }
+                            let upto = text[shown..].find('\n').map(|i| shown + i + 1).unwrap_or(text.len());
+                            let piece = text[shown..upto].to_string();
+                            shown = upto;
+                            if !text_open && piece.trim().is_empty() {
+                                continue;
+                            }
+                            text_open = true;
+                            let _ = tx.send(AgentEvent::TextDelta(piece));
                         }
-                        if holding == Some(true) {
-                            return;
-                        }
-                        text_open = true;
-                        let _ = tx.send(AgentEvent::TextDelta(t));
                     }
                     Piece::Call(c) => calls.push(c),
                     Piece::ThinkingBlock(b) => blocks.push(b),
@@ -701,16 +713,25 @@ impl Run {
             });
         }
         if calls.is_empty() {
-            // Some local models write tool calls as JSON text instead of using
-            // the tool-call field. Those are taken as calls.
+            // Many local models write tool calls in their text instead of the
+            // tool-call field. Those are taken as calls (src/calls.rs).
             let names: Vec<&str> = specs.iter().map(|t| t.name).collect();
             calls = text_calls(&text, &names);
-            if !calls.is_empty() && holding == Some(true) {
-                text.clear();
+            if !calls.is_empty() {
+                // The call is not part of the answer: only the words shown stay.
+                text.truncate(shown);
+                let kept = text.trim_end().len();
+                text.truncate(kept);
             }
         }
-        if holding == Some(true) && !text.is_empty() {
-            self.send(AgentEvent::TextDelta(text.clone()));
+        for c in calls.iter_mut() {
+            let notes = crate::calls::repair(c, specs);
+            if !notes.is_empty() {
+                self.audit(&format!("put {}'s arguments right: {}", c.name, notes.join(", ")));
+            }
+        }
+        if shown < text.len() && !text[shown..].trim().is_empty() {
+            self.send(AgentEvent::TextDelta(text[shown..].to_string()));
             text_open = true;
         }
         if text_open {
@@ -1389,6 +1410,13 @@ impl Run {
             }
             "run_command" => {
                 let cmd = Self::arg(c, "command").to_string();
+                // A plain cat, type, ls or dir is answered by the file tools.
+                if Self::arg(c, "cwd").is_empty() {
+                    if let Some(t) = crate::calls::translate(&cmd) {
+                        let out = Box::pin(self.tool_inner(&t)).await?;
+                        return Ok(format!("(answered by {})\n{out}", t.name));
+                    }
+                }
                 let cwd = match Self::arg(c, "cwd") {
                     "" => None,
                     d => Some(self.reachable(d).await?),
@@ -1654,94 +1682,6 @@ impl Run {
             other => Err(format!("there is no tool called {other}")),
         }
     }
-}
-
-/// Tool calls written as JSON in a model's text: `{"name": ..., "arguments": {...}}`,
-/// alone, in a code block or in `<tool_call>` tags. Only names in `known` count.
-pub fn text_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
-    let calls = json_calls(text, known);
-    if calls.is_empty() {
-        named_calls(text, known)
-    } else {
-        calls
-    }
-}
-
-/// Calls written as a tool's name on its own, then its arguments as JSON:
-/// `read_file {"path": "a.js"}`, `update_plan` followed by a list, and the like.
-fn named_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
-    let mut out = Vec::new();
-    for line_start in std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)) {
-        let line = text[line_start..].trim_start_matches(['`', ' ', '*']);
-        let Some(name) = known.iter().find(|n| {
-            line.starts_with(**n)
-                && line[n.len()..]
-                    .chars()
-                    .next()
-                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
-        }) else {
-            continue;
-        };
-        let after = &line[name.len()..];
-        let Some(open) = after.find(['{', '[']) else { continue };
-        // Only spaces, colons, brackets or a code fence may sit between the name and its arguments.
-        let between = &after[..open];
-        if !between
-            .chars()
-            .all(|c| c.is_whitespace() || matches!(c, ':' | '(' | '`' | '='))
-            && !between.trim().trim_matches('`').eq_ignore_ascii_case("json")
-        {
-            continue;
-        }
-        let mut stream = serde_json::Deserializer::from_str(&after[open..]).into_iter::<Value>();
-        let Some(Ok(v)) = stream.next() else { continue };
-        let args = match v {
-            Value::Array(items) => match *name {
-                "update_plan" => json!({ "items": items }),
-                "ask_user" => json!({ "choices": items }),
-                _ => continue,
-            },
-            other => model::object_args(other),
-        };
-        out.push(ToolCall {
-            id: format!("text_{}", out.len()),
-            name: name.to_string(),
-            args,
-        });
-    }
-    out
-}
-
-fn json_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while let Some(rel) = text[i..].find('{') {
-        let at = i + rel;
-        let mut stream = serde_json::Deserializer::from_str(&text[at..]).into_iter::<Value>();
-        match stream.next() {
-            Some(Ok(v)) => {
-                let used = stream.byte_offset();
-                let call = v.get("function").unwrap_or(&v);
-                let name = call["name"].as_str().unwrap_or("");
-                if known.contains(&name) {
-                    let raw = call
-                        .get("arguments")
-                        .or_else(|| call.get("parameters"))
-                        .cloned()
-                        .unwrap_or(json!({}));
-                    let args = model::object_args(raw);
-                    out.push(ToolCall {
-                        id: format!("text_{}", out.len()),
-                        name: name.to_string(),
-                        args,
-                    });
-                }
-                i = at + used.max(1);
-            }
-            _ => i = at + 1,
-        }
-    }
-    out
 }
 
 /// A short outline of the project: its folders with their file counts, and

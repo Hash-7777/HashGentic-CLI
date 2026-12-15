@@ -15,6 +15,8 @@ settings.rs    every setting, its choices, the settings file
 agent.rs       the events an agent sends and the replies it waits for
 harness.rs     the real agent: system prompt, tools, permission, proof by tests, audit
 model.rs       local and cloud models, streaming answers, thinking and tool calls
+calls.rs       tool calls written as text in the usual styles; arguments put right; cat and ls
+               answered by the file tools
 context.rs     what the model is sent of a long conversation: older output, the record
 ollama.rs      Ollama in its own way: window size per request, keep loaded, what a model supports
 window.rs      token counts of a request and the window a local model is given

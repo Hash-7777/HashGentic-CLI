@@ -128,7 +128,9 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   leaves your computer. A different address goes in `OLLAMA_HOST` or `LMSTUDIO_URL`.
   Ollama is told how large a window to use for each request, sized to what is sent and kept
   within the model's own limit and Settings, Model, Context size, so the instructions are
-  never cut off; a request that cannot fit is refused in words.
+  never cut off; a request that cannot fit is refused in words. Tool calls that local
+  models write in their text, in any of the usual styles, are understood, and arguments
+  spelt another usual way are put right before the tool runs.
 - **The context bar** measures against the model's own window when its provider says it,
   and counts the instructions and tools with the conversation. As it fills, the instructions
   and tools stay whole; older output gives way first, then older turns become a record of
