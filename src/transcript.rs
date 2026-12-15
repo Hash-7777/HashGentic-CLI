@@ -9,6 +9,7 @@ use crate::theme::Theme;
 use crate::wrap::{self, width as w};
 use ratatui::text::{Line, Span};
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
@@ -78,8 +79,11 @@ pub enum Kind {
 pub struct Cell {
     pub kind: Kind,
     version: u64,
-    cache: RefCell<Option<(ViewKey, u64, Vec<Line<'static>>)>>,
+    cache: RefCell<Option<(ViewKey, u64, Block)>>,
 }
+
+/// A cell's drawn lines, shared with its store so a frame copies only what it shows.
+pub type Block = Rc<Vec<Line<'static>>>;
 
 /// Everything besides the cell itself that changes how it is drawn.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -128,17 +132,17 @@ impl Cell {
         }
     }
 
-    pub fn lines(&self, v: &View) -> Vec<Line<'static>> {
+    pub fn lines(&self, v: &View) -> Block {
         if !self.is_live() {
             if let Some((key, ver, lines)) = &*self.cache.borrow() {
                 if *key == v.key && *ver == self.version {
-                    return lines.clone();
+                    return Rc::clone(lines);
                 }
             }
         }
-        let lines = draw(&self.kind, v);
+        let lines = Rc::new(draw(&self.kind, v));
         if !self.is_live() {
-            *self.cache.borrow_mut() = Some((v.key, self.version, lines.clone()));
+            *self.cache.borrow_mut() = Some((v.key, self.version, Rc::clone(&lines)));
         }
         lines
     }
@@ -618,13 +622,10 @@ impl Transcript {
         self.cells.len() - 1
     }
 
-    /// All lines, one blank line between cells.
-    pub fn lines(&self, v: &View) -> Vec<Line<'static>> {
-        self.lines_from(0, v)
-    }
-
-    /// Lines of the cells from `from` on.
-    pub fn lines_from(&self, from: usize, v: &View) -> Vec<Line<'static>> {
+    /// The cells from `from` on as blocks of lines, a blank line between
+    /// cells. The blocks are shared with the cells, so nothing is copied.
+    pub fn blocks_from(&self, from: usize, v: &View) -> Vec<Block> {
+        let gap: Block = Rc::new(vec![Line::default()]);
         let mut out = Vec::new();
         let mut prev: Option<&Kind> = None;
         for c in self.cells.iter().skip(from) {
@@ -633,9 +634,9 @@ impl Transcript {
                 continue;
             }
             if prev.is_some() && gap_between(prev, &c.kind, v) {
-                out.push(Line::default());
+                out.push(Rc::clone(&gap));
             }
-            out.extend(lines);
+            out.push(lines);
             prev = Some(&c.kind);
         }
         out

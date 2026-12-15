@@ -144,8 +144,8 @@ pub fn hard_fit(history: &mut [Msg], fixed: usize, budget: usize) -> bool {
             if let Msg::Tool { content, .. } = m {
                 if content.len() > keep + 200 {
                     let head: String = content.chars().take(keep * 3 / 4).collect();
-                    let tail: Vec<char> = content.chars().rev().take(keep / 4).collect();
-                    let tail: String = tail.into_iter().rev().collect();
+                    let n = content.chars().count();
+                    let tail: String = content.chars().skip(n.saturating_sub(keep / 4)).collect();
                     *content = format!("{head}\n... (the middle was left out to fit the model's window) ...\n{tail}");
                 }
             }

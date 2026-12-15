@@ -354,3 +354,28 @@ fn the_gentle_wheel_moves_one_line_a_turn() {
     });
     assert_eq!(a.scroll_goal, 1);
 }
+
+#[test]
+fn a_long_scrolled_conversation_shows_the_lines_at_its_place() {
+    let mut a = app();
+    for i in 0..300 {
+        a.transcript.push(Kind::User {
+            text: format!("message number {i:03}"),
+            queued: false,
+        });
+    }
+    let bottom = shot(&mut a, 80, 24);
+    assert!(bottom.contains("message number 299"), "{bottom}");
+    // Each message is a line with a blank line after it: ten messages up.
+    a.scroll = 20;
+    a.scroll_goal = 20;
+    let up = shot(&mut a, 80, 24);
+    assert!(up.contains("message number 289"), "{up}");
+    assert!(!up.contains("message number 290"), "{up}");
+    // Past the top, the view stops at the first message.
+    a.scroll = 100_000;
+    a.scroll_goal = 100_000;
+    let top = shot(&mut a, 80, 24);
+    assert!(top.contains("message number 000"), "{top}");
+    assert_eq!(a.scroll, a.scroll_goal);
+}

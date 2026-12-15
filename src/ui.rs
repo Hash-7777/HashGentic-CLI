@@ -138,9 +138,8 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     } else {
         t.gold()
     };
-    let perm_text = perm.label().to_string();
     let mut second = graphs(app, width);
-    second.push(Span::styled(perm_text.clone(), perm_style));
+    second.push(Span::styled(perm.label().to_string(), perm_style));
     let room = (width as usize).saturating_sub(second.iter().map(|s| w(&s.content)).sum::<usize>() + 12);
     vec![
         lr(left, right, width),
@@ -396,24 +395,26 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect, from: usize) {
         now: Instant::now(),
         beat: beat(app),
     };
-    let mut lines = app.transcript.lines_from(from, &view);
+    let mut blocks = app.transcript.blocks_from(from, &view);
     // From sending until the first word: say what it is waiting for, with a timer.
     if let (Some(since), true) = (app.waiting_since, app.is_running()) {
         let t = &app.theme;
         let secs = since.elapsed().as_secs();
         let label = if view.beat { t.dim() } else { t.gold() };
-        lines.push(Line::default());
-        lines.push(Line::from(vec![
-            Span::raw(" ".repeat(indent(area.width))),
-            Span::styled("waiting for ", label),
-            Span::styled(app.model.clone(), t.dim()),
-            Span::styled(format!("  {secs}s"), t.faint()),
+        blocks.push(std::rc::Rc::new(vec![
+            Line::default(),
+            Line::from(vec![
+                Span::raw(" ".repeat(indent(area.width))),
+                Span::styled("waiting for ", label),
+                Span::styled(app.model.clone(), t.dim()),
+                Span::styled(format!("  {secs}s"), t.faint()),
+            ]),
         ]));
     }
-    if lines.is_empty() && app.transcript.cells.is_empty() {
-        lines = welcome(app, area.width);
+    if blocks.is_empty() && app.transcript.cells.is_empty() {
+        blocks.push(std::rc::Rc::new(welcome(app, area.width)));
     }
-    let total = lines.len();
+    let total: usize = blocks.iter().map(|b| b.len()).sum();
     let h = area.height as usize;
     // Keep the view still while new lines arrive below a scrolled-up view.
     if app.scroll_goal > 0 && total > app.last_total {
@@ -428,7 +429,19 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect, from: usize) {
     app.scroll_goal = app.scroll_goal.min(max_scroll);
     let end = total - app.scroll;
     let start = end.saturating_sub(h);
-    let visible: Vec<Line> = lines[start..end].to_vec();
+    // Only the lines on screen are copied.
+    let mut visible: Vec<Line> = Vec::with_capacity(end - start);
+    let mut at = 0;
+    for b in &blocks {
+        let (from, to) = (start.max(at), end.min(at + b.len()));
+        if from < to {
+            visible.extend_from_slice(&b[from - at..to - at]);
+        }
+        at += b.len();
+        if at >= end {
+            break;
+        }
+    }
     // Bottom-anchored: a short conversation sits right above the message box.
     let pad = h.saturating_sub(visible.len()) as u16;
     let at = Rect {

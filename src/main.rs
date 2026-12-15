@@ -389,7 +389,7 @@ fn flush_finished(term: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App) 
         if hashgentic::transcript::gap_between(prev, &c.kind, &view) {
             lines.push(Line::default());
         }
-        lines.extend(cell);
+        lines.extend(cell.iter().cloned());
         prev = Some(&c.kind);
     }
     app.flushed = first_live;
