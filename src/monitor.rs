@@ -56,7 +56,9 @@ pub fn family(procs: &[Proc], pid: u32) -> Vec<&Proc> {
     out
 }
 
-/// `ps -A -o pid=,ppid=,pcpu=,rss=` (rss in KiB).
+/// `ps -A -o pid=,ppid=,time=,rss=` (rss in KiB). The processor time used so
+/// far is read, not the system's own percent, which is an average that fades
+/// over many seconds and lags behind what is happening now.
 pub fn read_ps(text: &str) -> Vec<Proc> {
     text.lines()
         .filter_map(|l| {
@@ -64,12 +66,25 @@ pub fn read_ps(text: &str) -> Vec<Proc> {
             Some(Proc {
                 pid: w.next()?.parse().ok()?,
                 parent: w.next()?.parse().ok()?,
-                cpu: Some(w.next()?.replace(',', ".").parse().ok()?),
-                cpu_time: None,
+                cpu: None,
+                cpu_time: Some(cpu_seconds(w.next()?)?),
                 memory: w.next()?.parse::<u64>().ok()? * 1024,
             })
         })
         .collect()
+}
+
+/// `[[dd-]hh:]mm:ss[.ss]` as seconds.
+pub fn cpu_seconds(t: &str) -> Option<f64> {
+    let (days, rest) = match t.split_once('-') {
+        Some((d, r)) => (d.parse::<f64>().ok()?, r),
+        None => (0.0, t),
+    };
+    let mut secs = 0.0;
+    for part in rest.split(':') {
+        secs = secs * 60.0 + part.replace(',', ".").parse::<f64>().ok()?;
+    }
+    Some(days * 86400.0 + secs)
 }
 
 /// `/proc/<pid>/stat` of Linux: parent, user and system time in clock ticks,
@@ -253,7 +268,7 @@ impl Meter {
             out
         } else {
             read_ps(
-                &output("ps", &["-A", "-o", "pid=,ppid=,pcpu=,rss="])
+                &output("ps", &["-A", "-o", "pid=,ppid=,time=,rss="])
                     .await
                     .unwrap_or_default(),
             )
@@ -325,13 +340,14 @@ mod tests {
 
     #[test]
     fn the_server_and_every_program_it_started_are_counted() {
-        let ps = "  1     0   0.0   100\n 500     1  12.5  2048\n 501   500 180.0 4096000\n 502   501   3.0  10\n 900     1  50.0  999\n";
+        let ps = "  1     0   0:00.10   100\n 500     1   0:12.50  2048\n 501   500  1:02:03.25 4096000\n 502   501   0:03.00  10\n 900     1  2-01:00:00 999\n";
         let procs = read_ps(ps);
         assert_eq!(procs.len(), 5);
         let fam = family(&procs, 500);
         assert_eq!(fam.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![500, 501, 502]);
-        let cpu: f64 = fam.iter().filter_map(|p| p.cpu).sum();
-        assert!((cpu - 195.5).abs() < 1e-9);
+        let t: f64 = fam.iter().filter_map(|p| p.cpu_time).sum();
+        assert!((t - (12.5 + 3723.25 + 3.0)).abs() < 1e-6, "{t}");
+        assert_eq!(cpu_seconds("2-01:00:00"), Some(176_400.0));
         assert_eq!(fam.iter().map(|p| p.memory).sum::<u64>(), (2048 + 4096000 + 10) * 1024);
     }
 
