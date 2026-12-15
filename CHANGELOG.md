@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Small local models, hardened by real runs: the files a request names come with it; a
+  function or class shown in the answer that a read file defines is made as an edit of that
+  file; an answer that only announces or shows a change is sent back to make it; a search
+  that finds no text names the files called like it; a reply repeating the same lines is
+  stopped part-way and the model told; the instructions name the programs this computer has,
+  and a command that is not found is answered with the one that is.
+- Proof: only a passing test run counts; a request about tests has them run before the run
+  ends even when nothing changed; plain Python test files run with the standard runner; a run
+  whose tests still fail says "Not proven". The bottom line shows only passing runs, and no
+  "0 tokens" before the first count.
+
 - More tool-call styles from small local models: a json block holding a whole call counts
   wherever it sits in the reply, and a tool's name followed by `key:value` words or by its
   arguments in order (as on a command line) is read inside a code block or ending the reply.

@@ -204,6 +204,9 @@ pub async fn stream(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<(),
             Err(_) => return Err("the model sent nothing for two minutes, so the turn was stopped".into()),
         };
         buf.push_str(&String::from_utf8_lossy(&chunk));
+        if req.halt.is_some_and(|h| h.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Ok(());
+        }
         while let Some(nl) = buf.find('\n') {
             let line: String = buf.drain(..=nl).collect();
             if read_line(line.trim(), estimate, &mut think, &mut n, on)? {

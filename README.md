@@ -135,7 +135,11 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   models write in their text, in any of the usual styles, are understood, and arguments
   spelt another usual way are put right before the tool runs. A small local model is given
   the tools a coding task needs (office, web, picture and memory tools only when the request
-  speaks of them) and a few plain rules; a greeting gets no tools at all.
+  speaks of them) and a few plain rules; a greeting gets no tools at all. The files its request
+  names come with the request, a change it writes in its answer instead of making it is made
+  for it as an ordinary edit, a reply that keeps repeating itself is stopped, and when the
+  request is about tests they are run before the run ends: a claim that they pass is checked,
+  and a run that could not make them pass says "Not proven".
 - **Speed and cost:** the bottom line shows how many tokens a second the model writes, live
   while it writes and measured after. While a model on this computer works, the top line
   shows its processor use as a small graph and its memory as a bar (with what sits in the

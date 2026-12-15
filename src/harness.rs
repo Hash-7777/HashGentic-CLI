@@ -127,6 +127,14 @@ pub struct Run {
     /// What watches the run's steps, and why it stopped the run.
     watch: crate::policy::Watch,
     stop_reason: Option<String>,
+    /// A small local model: changes it writes in its answer are made for it.
+    small: bool,
+    /// Files given with the request, as the request names them.
+    attached: Vec<String>,
+    /// The request speaks of the tests: they are run before the run ends.
+    asked_tests: bool,
+    /// Replies stopped for repeating themselves.
+    repeats: u32,
 }
 
 /// The tools the model is given.
@@ -216,6 +224,10 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
          Files: read_file opens any file, pictures and PDFs included. write_pdf makes PDFs from HTML. remember_fact and save_lesson keep what will matter next time.",
         root.display()
     );
+    let programs = crate::host::line();
+    if !programs.is_empty() {
+        s.push_str(&format!("\n\n{programs}"));
+    }
     match cfg.plan_first.as_str() {
         "always" => s.push_str("\n- Always start with a plan (update_plan)."),
         "never" => s.push_str("\n- Do not write a plan unless asked."),
@@ -262,6 +274,107 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
         }
     }
     s
+}
+
+/// When a command's program is not on this computer: which one is, or not
+/// to install it.
+pub fn not_found_hint(cmd: &str, code: i32, out: &str) -> String {
+    let lower = out.to_lowercase();
+    if !(code == 127 || code == 9009 || lower.contains("command not found") || lower.contains("is not recognized")) {
+        return String::new();
+    }
+    let program = cmd.split_whitespace().next().unwrap_or("");
+    let found = crate::host::programs();
+    if found.contains(&program) {
+        return String::new();
+    }
+    match crate::host::instead_of(program, found) {
+        Some(alt) => format!("\n[{program} is not on this computer; {alt} is. Run the command again with {alt}.]"),
+        None => format!(
+            "\n[{program} is not on this computer. Do not try to install it: use a program that is there, or say what is needed.]"
+        ),
+    }
+}
+
+/// Files whose names hold a word of `query` (three letters or more).
+pub fn files_named_like(query: &str, files: &[String]) -> Vec<String> {
+    let words: Vec<String> = query
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '"' || c == '\'')
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| w.chars().count() >= 3)
+        .collect();
+    files
+        .iter()
+        .filter(|f| {
+            let name = f.rsplit('/').next().unwrap_or(f).to_lowercase();
+            words
+                .iter()
+                .any(|w| name.contains(w.as_str()) || w.contains(name.as_str()))
+        })
+        .take(8)
+        .cloned()
+        .collect()
+}
+
+/// A request that asks for something to be changed or made.
+pub fn asks_for_change(request: &str) -> bool {
+    let r = request.to_lowercase();
+    [
+        "fix",
+        "change",
+        "add ",
+        "make",
+        "create",
+        "update",
+        "write",
+        "implement",
+        "refactor",
+        "rename",
+        "delete",
+        "remove",
+        "edit",
+        "replace",
+        "move",
+        "convert",
+        "build",
+    ]
+    .iter()
+    .any(|w| r.contains(w))
+}
+
+/// An answer that shows code in a block (not a command or a call).
+pub fn shows_code(answer: &str) -> bool {
+    answer.split("```").skip(1).step_by(2).any(|block| {
+        let lang = block.lines().next().unwrap_or("").trim().to_lowercase();
+        let body = block.lines().skip(1).filter(|l| !l.trim().is_empty()).count();
+        body >= 1
+            && !matches!(
+                lang.as_str(),
+                "sh" | "bash" | "shell" | "console" | "json" | "text" | ""
+            )
+    })
+}
+
+/// An answer that only announces what it is about to do.
+pub fn only_intends(answer: &str) -> bool {
+    let a = answer.trim().to_lowercase();
+    if a.is_empty() || a.len() > 600 {
+        return false;
+    }
+    let announces = [
+        "let's",
+        "let me",
+        "i will",
+        "i'll",
+        "i am going to",
+        "i'm going to",
+        "next, i",
+        "now i will",
+        "proceed",
+    ]
+    .iter()
+    .any(|w| a.contains(w));
+    announces || a.ends_with(':')
 }
 
 /// The words of a panic, whatever it was raised with.
@@ -331,6 +444,17 @@ pub fn test_command(root: &Path) -> Option<String> {
         if mk.lines().any(|l| l.starts_with("test:")) {
             return Some("make test".into());
         }
+    }
+    // Plain Python test files, which the standard runner finds by name.
+    let python_tests = |dir: &Path| {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            n.ends_with(".py") && (n.starts_with("test_") || n.ends_with("_test.py"))
+        })
+    };
+    if python_tests(root) || python_tests(&root.join("tests")) {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        return Some(format!("{python} -m unittest"));
     }
     None
 }
@@ -434,6 +558,10 @@ impl Run {
             window: None,
             watch: Default::default(),
             stop_reason: None,
+            small: false,
+            attached: Vec::new(),
+            asked_tests: false,
+            repeats: 0,
         })
     }
 
@@ -552,6 +680,11 @@ impl Run {
             }
         }
         let prompt_text = prompt.clone();
+        let prompt_at = self.history.len();
+        self.asked_tests = {
+            let p = prompt.to_lowercase();
+            p.contains("test") && asks_for_change(&p)
+        };
         self.history.push(Msg::User(prompt));
         if !pics.is_empty() {
             self.history.push(Msg::Images(pics));
@@ -577,6 +710,7 @@ impl Run {
             }
             .or_else(|| crate::fit::billions_from_name(&self.model_id));
             let size = crate::fit::size_of(self.provider.local, billions);
+            self.small = size != crate::fit::Size::Large;
             system.push_str(crate::fit::rules(size));
             if crate::fit::small_talk(&prompt_text) {
                 Vec::new()
@@ -587,13 +721,48 @@ impl Run {
         if specs.iter().any(|t| t.name == "write_excel") {
             system.push_str(OFFICE_RULES);
         }
+        // A small model is given the files the request names with the request,
+        // so it starts from what it needs instead of looking for it.
+        if self.small && !specs.is_empty() {
+            let attached = self.attach_named(&prompt_text);
+            if !attached.is_empty() {
+                if let Some(Msg::User(t)) = self.history.get_mut(prompt_at) {
+                    t.push_str(&attached);
+                }
+            }
+        }
         let mut result = Ok(());
+        let mut pushes = 0;
         for _ in 0..=crate::policy::HARD_LIMIT {
             match self.turn(&system, &specs).await {
                 Ok(true) => continue,
                 Ok(false) => {
                     if self.needs_proof() && self.prove(&root).await {
                         continue;
+                    }
+                    // Asked to change something, nothing changed yet, and the
+                    // answer only says what it will do: send it back to do it.
+                    let answer = self.last_answer();
+                    if !self.changed && pushes < 2 && asks_for_change(&prompt_text) {
+                        let wrote_code = shows_code(&answer);
+                        if wrote_code || only_intends(&answer) || pushes == 0 {
+                            pushes += 1;
+                            self.audit("the answer described the change without making it: sent back to act");
+                            self.history.push(Msg::User(if wrote_code {
+                                "You wrote the change in your answer, but no file was changed. Make it now with edit_file: \
+                                 path, old_text (the exact lines now in the file) and new_text (what replaces them). \
+                                 Then run the tests with run_command."
+                                    .into()
+                            } else if only_intends(&answer) {
+                                "Go on and do it now with the tools, one step at a time. Do not describe the step: make the call."
+                                    .into()
+                            } else {
+                                "Nothing has been changed yet. Read the files the request names, find the cause, and make the \
+                                 change with edit_file. If no change is needed, say why in one line."
+                                    .into()
+                            }));
+                            continue;
+                        }
                     }
                     break;
                 }
@@ -627,7 +796,8 @@ impl Run {
 
     fn needs_proof(&self) -> bool {
         self.cfg.prove
-            && self.changed
+            // A change, or a request about the tests: a claim that they pass is checked.
+            && (self.changed || self.asked_tests)
             && !self.tests_after_change
             && self.proof_tries < 3
             && self.cfg.permission != Permission::PlanOnly
@@ -643,14 +813,28 @@ impl Run {
             Err(_) => return false,
         };
         if code == 0 {
-            self.send(AgentEvent::Proven(format!("{cmd} passed after the change")));
+            self.send(AgentEvent::Proven(if self.changed {
+                format!("{cmd} passed after the change")
+            } else {
+                format!("{cmd} passed")
+            }));
             return false;
         }
         if self.proof_tries >= 3 {
+            // The last try: say plainly that it is not proven, whatever the answer claims.
+            self.audit(&format!("not proven: {cmd} still fails"));
+            self.send(AgentEvent::Note(format!(
+                "Not proven: {cmd} still fails (exit code {code})."
+            )));
             return false;
         }
+        let what = if self.changed {
+            "failed after your change"
+        } else {
+            "fail, and no file has been changed yet"
+        };
         self.history.push(Msg::User(format!(
-            "The project's tests ({cmd}) failed after your change, exit code {code}. Fix the cause, then say what you changed. Output:\n{}",
+            "The project's tests ({cmd}) {what}, exit code {code}. Fix the cause with edit_file, then say what you changed. Output:\n{}",
             cut(&out, 8000)
         )));
         true
@@ -692,6 +876,11 @@ impl Run {
         let names: Vec<&str> = specs.iter().map(|t| t.name).collect();
         let mut shown = 0usize;
         let mut paused = false;
+        // A reply that says the same lines again and again is stopped part-way.
+        let halt = std::sync::atomic::AtomicBool::new(false);
+        let mut lines_seen: std::collections::HashMap<String, (u32, usize)> = Default::default();
+        let mut checked = 0usize;
+        let mut repeated_from: Option<usize> = None;
         let tx = self.tx.clone();
         let mut counted = false;
         // For the speed: when the first and last words came, and how much was written.
@@ -710,6 +899,7 @@ impl Run {
                 effort: &self.cfg.effort,
                 keys: &self.cfg.keys,
                 ceiling: self.cfg.window,
+                halt: Some(&halt),
             };
             let mut used_in = 0u64;
             let mut got_any = false;
@@ -739,11 +929,48 @@ impl Run {
                             return;
                         }
                         text.push_str(&t);
+                        if repeated_from.is_some() {
+                            return;
+                        }
+                        while let Some(nl) = text[checked..].find('\n') {
+                            let line = text[checked..checked + nl].trim().to_string();
+                            if line.len() >= 12 {
+                                // How often each line came, and where it came the second time.
+                                let e = lines_seen.entry(line).or_insert((0, 0));
+                                e.0 += 1;
+                                if e.0 == 2 {
+                                    e.1 = checked;
+                                }
+                                if e.0 >= 4 {
+                                    repeated_from = Some(e.1);
+                                    halt.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    return;
+                                }
+                            }
+                            checked += nl + 1;
+                        }
                         while !paused && shown < text.len() {
                             if shown == 0 || text.as_bytes()[shown - 1] == b'\n' {
                                 let end = text[shown..].find('\n').map(|i| shown + i + 1);
                                 let line = &text[shown..end.unwrap_or(text.len())];
-                                match crate::calls::line_starts_call(line, end.is_some(), &names) {
+                                // A code fence opening is hidden with the call it may hold.
+                                let decided = if end.is_some() && line.trim_start().starts_with("```") {
+                                    let after = end.unwrap_or(text.len());
+                                    match text[after..].find('\n') {
+                                        Some(n) => {
+                                            crate::calls::line_starts_call(&text[after..after + n + 1], true, &names)
+                                                .map(|c| {
+                                                    c || names.iter().any(|t| {
+                                                        text[after..].trim_start().starts_with(&format!("{t} "))
+                                                    })
+                                                })
+                                        }
+                                        None => None,
+                                    }
+                                } else {
+                                    crate::calls::line_starts_call(line, end.is_some(), &names)
+                                };
+                                match decided {
                                     Some(true) => paused = true,
                                     None => break,
                                     Some(false) => {}
@@ -800,6 +1027,16 @@ impl Run {
         if thinking_open {
             self.send(AgentEvent::ThinkingEnd);
         }
+        if let Some(at) = repeated_from {
+            // Kept up to where the repeating began; the model is told why it stopped.
+            text.truncate(at.min(text.len()));
+            shown = shown.min(text.len());
+            self.audit("the reply kept repeating the same lines and was stopped");
+            self.send(AgentEvent::Note(
+                "The model kept repeating itself, so its reply was stopped.".into(),
+            ));
+            self.repeats += 1;
+        }
         // Tokens a second: the server's own timing, or what was written over the
         // time from the first word to the last.
         let written = wrote.unwrap_or_else(|| {
@@ -835,6 +1072,20 @@ impl Run {
                 text.truncate(kept);
             }
         }
+        if calls.is_empty() && self.small && specs.iter().any(|s| s.name == "edit_file") {
+            // A small model that wrote the change in its answer: make it (src/merge.rs).
+            let read = self.files_read();
+            for (i, (path, old, new)) in crate::merge::edits(&text, &read).into_iter().enumerate() {
+                calls.push(ToolCall {
+                    id: format!("merge_{i}"),
+                    name: "edit_file".into(),
+                    args: json!({ "path": path, "old_text": old, "new_text": new }),
+                });
+            }
+            if !calls.is_empty() {
+                self.audit(&format!("made {} change(s) the model wrote in its answer", calls.len()));
+            }
+        }
         for c in calls.iter_mut() {
             let notes = crate::calls::repair(c, specs);
             if !notes.is_empty() {
@@ -854,6 +1105,18 @@ impl Run {
             thinking: blocks,
         });
         if calls.is_empty() {
+            if repeated_from.is_some() {
+                if self.repeats > 2 {
+                    self.stop_reason = Some("its replies kept repeating the same lines".into());
+                    return Ok(false);
+                }
+                self.history.push(Msg::User(
+                    "[Note from HashGentic: your reply kept repeating the same lines and was stopped there. \
+                     Do not repeat yourself: make one tool call, or give a short answer.]"
+                        .into(),
+                ));
+                return Ok(true);
+            }
             return Ok(false);
         }
         let mut seen = Vec::new();
@@ -889,6 +1152,87 @@ impl Run {
             self.history.push(Msg::Images(std::mem::take(&mut self.pictures)));
         }
         Ok(self.stop_reason.is_none())
+    }
+
+    /// The files a request names (up to three small ones), as text to add to
+    /// it; each is marked as read, so it may be changed.
+    fn attach_named(&mut self, request: &str) -> String {
+        let mut out = String::new();
+        let mut total = 0usize;
+        for w in request.split_whitespace() {
+            let w = w.trim_matches(|c: char| matches!(c, '`' | '"' | '\'' | ',' | ':' | ';' | '(' | ')'));
+            let w = w.trim_end_matches(['.', '?', '!']);
+            if !w.contains('.')
+                || w.starts_with("http")
+                || self.attached.iter().any(|a| a == w)
+                || self.attached.len() >= 3
+            {
+                continue;
+            }
+            let Ok((path, _)) = self.ws.lock().unwrap_or_else(|e| e.into_inner()).resolve(w) else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if text.len() > 8000 || total + text.len() > 16000 {
+                continue;
+            }
+            total += text.len();
+            self.ws.lock().unwrap_or_else(|e| e.into_inner()).mark_read(&path);
+            self.attached.push(w.to_string());
+            out.push_str(&format!("\n\n{w}, as it is now:\n```\n{}\n```", text.trim_end()));
+        }
+        out
+    }
+
+    /// The files read in this run, as they are now: (path as the model wrote it, text).
+    fn files_read(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for p in &self.attached {
+            let resolved = self
+                .ws
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .resolve(p)
+                .map(|r| r.0);
+            if let Ok(text) = resolved.and_then(|path| std::fs::read_to_string(path).map_err(|e| e.to_string())) {
+                out.push((p.clone(), text));
+            }
+        }
+        for m in &self.history {
+            if let Msg::Assistant { calls, .. } = m {
+                for c in calls.iter().filter(|c| c.name == "read_file") {
+                    let p = Self::arg(c, "path").to_string();
+                    if p.is_empty() || out.iter().any(|(q, _)| *q == p) {
+                        continue;
+                    }
+                    let resolved = self
+                        .ws
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .resolve(&p)
+                        .map(|r| r.0);
+                    if let Ok(text) = resolved.and_then(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()))
+                    {
+                        out.push((p, text));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The words of the newest answer.
+    fn last_answer(&self) -> String {
+        self.history
+            .iter()
+            .rev()
+            .find_map(|m| match m {
+                Msg::Assistant { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// One call as the watch sees it.
@@ -1044,6 +1388,7 @@ impl Run {
             effort: "off",
             keys: &self.cfg.keys,
             ceiling: self.cfg.window,
+            halt: None,
         };
         let ok = model::stream(&req, |p| {
             if let Piece::Text(t) = p {
@@ -1404,11 +1749,11 @@ impl Run {
             (c, None) => format!("failed (code {c})"),
         };
         self.step_end(id, &detail, code == 0);
-        if self.changed
-            && (is_proof
-                || test_command(&root).is_some_and(|t| cmd.contains(t.split_whitespace().last().unwrap_or("test"))))
+        // Only a passing run of the tests counts as proof; a failing one leaves
+        // the work unproven, so the tests are run again before the run ends.
+        if is_proof || test_command(&root).is_some_and(|t| cmd.contains(t.split_whitespace().last().unwrap_or("test")))
         {
-            self.tests_after_change = true;
+            self.tests_after_change = code == 0;
         }
         Ok((out, code))
     }
@@ -1541,6 +1886,17 @@ impl Run {
                     .search(q, under.as_deref(), case);
                 let n = if r.starts_with("no line") { 0 } else { r.lines().count() };
                 self.step_end(id, &format!("{n} places"), true);
+                if n == 0 {
+                    // A search for file names finds no text: say which files are named so.
+                    let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
+                    let named = files_named_like(q, &crate::menu::list_files(&root));
+                    if !named.is_empty() {
+                        return Ok(format!(
+                            "{r}\nNo file holds that text, but these files are named like it: {}. To open a file, use read_file with its path.",
+                            named.join(", ")
+                        ));
+                    }
+                }
                 Ok(r)
             }
             "edit_file" | "write_file" => {
@@ -1617,7 +1973,8 @@ impl Run {
                 let r = self.command(&cmd, false).await;
                 self.cwd = None;
                 let (out, code) = r?;
-                Ok(format!("exit code {code}\n{}", cut(&out, MOST_RESULT - 100)))
+                let hint = not_found_hint(&cmd, code, &out);
+                Ok(format!("exit code {code}\n{}{hint}", cut(&out, MOST_RESULT - 100)))
             }
             "update_plan" => {
                 let items: Vec<PlanItem> = c.args["items"]
@@ -2000,6 +2357,46 @@ mod tests {
         assert_eq!(plan[0].args["items"][0]["text"], "Edit");
         // A name mentioned inside a sentence is not a call.
         assert!(text_calls("Then read_file will show {it}", &known).is_empty());
+    }
+
+    #[test]
+    fn plain_python_test_files_are_run_with_the_standard_runner() {
+        let dir = std::env::temp_dir().join(format!("hg-pytests-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(test_command(&dir), None);
+        std::fs::write(dir.join("test_calc.py"), "").unwrap();
+        let cmd = test_command(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(cmd.is_some_and(|c| c.ends_with("-m unittest")));
+    }
+
+    #[test]
+    fn a_search_for_file_names_points_at_the_files() {
+        let files = vec![
+            "calc.py".to_string(),
+            "test_calc.py".to_string(),
+            "README.md".to_string(),
+        ];
+        assert_eq!(
+            files_named_like("calc.py test_calc.py", &files),
+            vec!["calc.py", "test_calc.py"]
+        );
+        assert!(files_named_like("def average", &files).is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_only_announces_is_sent_back() {
+        assert!(only_intends("Let's update the plan and start fixing the tests:"));
+        assert!(only_intends(
+            "It seems there might be a typo. Let's check the names and then proceed."
+        ));
+        assert!(!only_intends(
+            "Fixed: add now returns a + b and average divides by the count. 2 tests pass."
+        ));
+        assert!(asks_for_change("The tests fail. Fix calc.py so they pass"));
+        assert!(shows_code("I'll fix add:\n```python\ndef add(a, b):\n    return a + b\n```\nThen run:\n```sh\npython3 -m unittest\n```"));
+        assert!(!shows_code("Run:\n```sh\npython3 -m unittest\n```"));
+        assert!(!asks_for_change("what does this project do?"));
     }
 
     #[test]

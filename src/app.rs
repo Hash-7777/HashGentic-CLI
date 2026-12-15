@@ -1481,7 +1481,8 @@ impl App {
                         };
                     }
                     self.transcript.cells[i].touch();
-                    if detail.contains("passed") {
+                    // Only a run that passed is worth showing as the last result.
+                    if ok && detail.contains("passed") && !detail.starts_with("failed") {
                         self.last_passed = Some(detail);
                     }
                 }

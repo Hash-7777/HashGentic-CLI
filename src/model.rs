@@ -231,6 +231,12 @@ pub struct Request<'a> {
     pub keys: &'a Keys,
     /// The most tokens a local model may be given (Settings, Model, Context size).
     pub ceiling: u64,
+    /// Set to stop reading the reply part-way (a model repeating itself).
+    pub halt: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+fn halted(req: &Request) -> bool {
+    req.halt.is_some_and(|h| h.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// One client for every model request: connections and TLS sessions are
@@ -514,6 +520,9 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
     let mut reasoning = String::new();
     let carry = carries_reasoning(req.provider);
     sse(resp, |data| {
+        if halted(req) {
+            return false;
+        }
         let Ok(v) = serde_json::from_str::<Value>(data) else {
             return true;
         };
@@ -721,6 +730,9 @@ async fn stream_anthropic(req: &Request<'_>, on: &mut impl FnMut(Piece), with_th
     // Blocks by index: (kind, id, name, text or json, signature).
     let mut blocks: Vec<(String, String, String, String, String)> = Vec::new();
     sse(resp, |data| {
+        if halted(req) {
+            return false;
+        }
         let Ok(v) = serde_json::from_str::<Value>(data) else {
             return true;
         };

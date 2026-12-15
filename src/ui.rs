@@ -524,9 +524,11 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
         Span::styled(format!("{p} last run"), t.faint())
     } else {
         Span::styled(
-            match speed_now(app) {
-                Some(s) => format!("{} tokens   {s} tok/s", short_count(app.used)),
-                None => format!("{} tokens", short_count(app.used)),
+            // No count yet (the first reply of a conversation) is not "0 tokens".
+            match (speed_now(app), app.used) {
+                (Some(s), 0) => format!("{s} tok/s"),
+                (Some(s), n) => format!("{} tokens   {s} tok/s", short_count(n)),
+                (None, n) => format!("{} tokens", short_count(n)),
             },
             t.faint(),
         )

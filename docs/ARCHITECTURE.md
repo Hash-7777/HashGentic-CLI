@@ -10,6 +10,8 @@ ui.rs          drawing: top line, conversation, message box, lists, settings scr
 transcript.rs  the conversation as cells; each cell draws itself into lines
 composer.rs    the message box: editing, history, caret layout
 predict.rs     text prediction from past messages
+merge.rs       a change a small model wrote in its answer, made as an edit of the file it read
+host.rs        which programs this computer has, by name, for the instructions and not-found hints
 menu.rs        the / command list and the @ file list
 settings.rs    every setting, its choices, the settings file
 agent.rs       the events an agent sends and the replies it waits for
