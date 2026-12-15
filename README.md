@@ -217,7 +217,8 @@ are kept now and take effect with the real agent.
   outside. God mode never asks: it adds folders, runs commands with the internet open and
   fetches pages on its own; the sandbox still fences commands to your folders, and the
   blocklist still holds.
-- **A blocklist compiled into the binary** refuses keys, credentials, shell start-up files,
+- **A blocklist compiled into the binary** refuses keys, credentials, environment files
+  (`.env`, `.env.local`; templates like `.env.example` stay readable), shell start-up files,
   system folders and HashGentic's own folder, as files or inside commands, and refuses
   destructive commands, at every permission level.
 - **Read before change.** A file is changed only after the agent read it and only if it

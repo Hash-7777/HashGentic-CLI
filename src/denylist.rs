@@ -338,6 +338,45 @@ const WINDOWS_INTERPRETERS: &[&str] = &[
     "mshta",
 ];
 
+/// Last parts of a settings-file name that mark a template, which holds names
+/// and no values, and is read like any other file.
+const ENV_TEMPLATES: &[&str] = &["example", "sample", "template", "dist", "defaults", "schema", "tpl"];
+
+/// Whether a file name is an environment file that holds real values:
+/// `.env`, `.env.local`, `.env.production`, `production.env`, or a pattern that
+/// would take any of them. Templates such as `.env.example` are not.
+pub fn is_env_file_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    let n = n.trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+    if let Some(rest) = n.strip_prefix(".env") {
+        if rest.is_empty() || rest.contains(['*', '?', '[']) {
+            return true;
+        }
+        let Some(suffix) = rest.strip_prefix('.') else {
+            return false;
+        };
+        return !suffix.split('.').any(|part| ENV_TEMPLATES.contains(&part));
+    }
+    match n.strip_suffix(".env") {
+        Some(stem) if !stem.is_empty() => !ENV_TEMPLATES.iter().any(|t| stem.ends_with(t)),
+        _ => false,
+    }
+}
+
+/// Whether a command line names an environment file as a whole word.
+fn command_names_env_file(lowered: &str) -> bool {
+    lowered
+        .split(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    ';' | '&' | '|' | '(' | ')' | '<' | '>' | '=' | ',' | '"' | '\'' | '`'
+                )
+        })
+        .filter_map(|token| token.rsplit(['/', '\\']).next())
+        .any(is_env_file_name)
+}
+
 /// Normalise a Windows-shaped path for matching: lower-case, and every forward
 /// slash turned into a backslash so one spelling covers both.
 fn windows_normalised(path: &str) -> String {
@@ -369,6 +408,9 @@ pub fn is_path_denied(path: &str) -> bool {
         }
     }
     if unified.split('/').any(|part| BLOCKED_FILE_NAMES.contains(&part)) {
+        return true;
+    }
+    if unified.rsplit('/').next().is_some_and(is_env_file_name) {
         return true;
     }
     let windows_form = windows_normalised(&expanded);
@@ -665,7 +707,7 @@ pub fn command_touches_denied_path(command: &str) -> bool {
     {
         return true;
     }
-    if names_protected_directory(&lowered) {
+    if names_protected_directory(&lowered) || command_names_env_file(&lowered) {
         return true;
     }
     // The same check in Windows spelling, so `type %USERPROFILE%\.ssh\id_rsa`
@@ -766,6 +808,52 @@ mod tests {
         assert!(!is_path_denied("/Users/someone/project/docs/profile.md"));
         assert!(!is_path_denied("/Users/someone/project/.zshrc.example"));
         assert!(!is_path_denied("/Users/someone/project/src/launch-agents.ts"));
+    }
+
+    #[test]
+    fn environment_files_are_refused_and_their_templates_are_not() {
+        for p in [
+            "/p/.env",
+            "/p/.ENV",
+            "/p/app/.env.local",
+            "/p/.env.production",
+            "/p/production.env",
+            "C:\\p\\.env",
+        ] {
+            assert!(is_path_denied(p), "{p}");
+        }
+        for p in [
+            "/p/.env.example",
+            "/p/.env.sample",
+            "/p/.env.local.template",
+            "/p/example.env",
+            "/p/.envrc.md",
+            "/p/src/env.ts",
+            "/p/.environment.md",
+        ] {
+            assert!(!is_path_denied(p), "{p}");
+        }
+        for c in [
+            "cat .env",
+            "cat ./app/.env.local",
+            "source .env",
+            "export $(cat .env)",
+            "docker run --env-file=.env x",
+            "head -3 '.env'",
+            "cat .env*",
+            "type app\\.env",
+        ] {
+            assert!(command_touches_denied_path(c), "{c}");
+        }
+        for c in [
+            "cp .env.example .env.sample.bak",
+            "cat .env.example",
+            ".env/bin/python main.py",
+            "python -m venv .venv",
+            "grep -r env src/",
+        ] {
+            assert!(!command_touches_denied_path(c), "{c}");
+        }
     }
 
     #[test]

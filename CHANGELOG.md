@@ -15,6 +15,8 @@
 - Typing or pasting a file name with a narrow space in it (as in screenshot names) no longer
   stops the program.
 - Headless `-v` labels the thinking, apart from the answer.
+- Environment files (`.env`, `.env.local`, `production.env`) are on the blocklist at every
+  level, and left out of file lists and searches; templates such as `.env.example` are not.
 
 - Keys and models in one place: the model list has an "add your key" row for every
   provider and the web-search services; the key is typed hidden and its models appear at

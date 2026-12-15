@@ -140,6 +140,9 @@ pub fn list_files_within(root: &Path, most: usize, budget: Option<std::time::Dur
                 if depth < 12 && !SKIP_DIRS.contains(&name.as_str()) && !(name.starts_with('.') && name != ".github") {
                     stack.push((e.path(), depth + 1));
                 }
+            } else if crate::denylist::is_path_denied(&e.path().to_string_lossy()) {
+                // Never listed, so never offered, searched or read through the list.
+                continue;
             } else if let Ok(rel) = e.path().strip_prefix(root) {
                 let parts: Vec<String> = rel
                     .components()
@@ -205,6 +208,18 @@ pub fn filter_files(files: &[String], q: &str, limit: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn environment_files_are_left_out_of_the_file_list() {
+        let dir = std::env::temp_dir().join(format!("hg-envlist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [".env", ".env.local", ".env.example", "main.rs"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let files = list_files(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(files, vec![".env.example", "main.rs"]);
+    }
 
     #[test]
     fn commands_starting_with_the_text_come_first() {
