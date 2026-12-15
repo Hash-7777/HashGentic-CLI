@@ -4,6 +4,8 @@
 
 The first release. Everything below is in it.
 
+- On Windows the memory bar has the computer's total memory: PowerShell gets time for its
+  first start, and a reading that failed is tried again instead of being kept as zero.
 - The installer for macOS and Linux puts `hashgentic` in a folder already on your PATH when
   it can write to one, and otherwise adds its folder to your shell's start-up file once, so
   the command works in a new terminal with nothing else to do.

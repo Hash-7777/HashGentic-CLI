@@ -135,8 +135,10 @@ pub fn read_ollama_ps(v: &serde_json::Value) -> Option<(u64, u64)> {
 }
 
 async fn output(program: &str, args: &[&str]) -> Option<String> {
+    // PowerShell's first start on a cold Windows machine can take several seconds.
+    let limit = if program == "powershell" { 10 } else { 3 };
     let out = tokio::time::timeout(
-        Duration::from_secs(3),
+        Duration::from_secs(limit),
         tokio::process::Command::new(program)
             .args(args)
             .stdin(std::process::Stdio::null())
@@ -243,7 +245,10 @@ impl Meter {
             })
         }
         .unwrap_or(0);
-        self.total = Some(t);
+        // A reading that failed is tried again next time, never kept as zero.
+        if t > 0 {
+            self.total = Some(t);
+        }
         t
     }
 
