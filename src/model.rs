@@ -302,13 +302,24 @@ pub(crate) async fn check(resp: reqwest::Response, label: &str) -> Result<reqwes
 
 // ── OpenAI-style ──────────────────────────────────────────────────────────
 
-fn openai_messages(system: &str, messages: &[Msg]) -> Vec<Value> {
+/// Providers whose guides ask for a turn's thinking to come back with its
+/// tool work, in `reasoning_content`.
+fn carries_reasoning(p: &Provider) -> bool {
+    matches!(p.id.as_str(), "deepseek" | "moonshot")
+}
+
+fn openai_messages(system: &str, messages: &[Msg], carry: bool) -> Vec<Value> {
     let mut out = vec![json!({ "role": "system", "content": system })];
     for m in messages {
         match m {
             Msg::User(t) => out.push(json!({ "role": "user", "content": t })),
-            Msg::Assistant { text, calls, .. } => {
+            Msg::Assistant { text, calls, thinking } => {
                 let mut v = json!({ "role": "assistant", "content": text });
+                if carry {
+                    if let Some(r) = thinking.iter().find_map(|b| b["reasoning_content"].as_str()) {
+                        v["reasoning_content"] = json!(r);
+                    }
+                }
                 if !calls.is_empty() {
                     v["tool_calls"] = calls
                         .iter()
@@ -382,7 +393,7 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
     let key = key_for(req)?;
     let mut body = json!({
         "model": req.model,
-        "messages": openai_messages(req.system, req.messages),
+        "messages": openai_messages(req.system, req.messages, carries_reasoning(req.provider)),
         "stream": true,
     });
     if !req.tools.is_empty() {
@@ -419,6 +430,8 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
     // Tool calls arrive in pieces, by index.
     let mut calls: Vec<(String, String, String)> = Vec::new();
     let mut think = ThinkSplitter::default();
+    let mut reasoning = String::new();
+    let carry = carries_reasoning(req.provider);
     sse(resp, |data| {
         let Ok(v) = serde_json::from_str::<Value>(data) else {
             return true;
@@ -435,6 +448,9 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
         for k in ["reasoning_content", "reasoning"] {
             if let Some(t) = delta.get(k).and_then(Value::as_str) {
                 if !t.is_empty() {
+                    if carry {
+                        reasoning.push_str(t);
+                    }
                     on(Piece::Thinking(t.to_string()));
                 }
             }
@@ -462,6 +478,9 @@ async fn stream_openai(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<
         true
     })
     .await?;
+    if !reasoning.is_empty() {
+        on(Piece::ThinkingBlock(json!({ "reasoning_content": reasoning })));
+    }
     for (n, (id, name, args)) in calls.into_iter().enumerate() {
         if name.is_empty() {
             continue;
@@ -508,7 +527,12 @@ fn anthropic_messages(messages: &[Msg]) -> Vec<Value> {
         match m {
             Msg::User(t) => out.push(json!({ "role": "user", "content": t })),
             Msg::Assistant { text, calls, thinking } => {
-                let mut content: Vec<Value> = thinking.clone();
+                // Only Anthropic's own blocks: another provider's thinking stays with it.
+                let mut content: Vec<Value> = thinking
+                    .iter()
+                    .filter(|b| matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking")))
+                    .cloned()
+                    .collect();
                 if !text.is_empty() {
                     content.push(json!({ "type": "text", "text": text }));
                 }

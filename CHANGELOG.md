@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The harness fits the model's size: a small local model (by Ollama's own figure or its
+  name) gets the coding tools, office, web, picture and memory tools only when the request
+  speaks of them, and a few plain rules; a greeting is answered without tools; the office
+  rules are sent only with the office tools. Cloud and large models get everything.
+- DeepSeek and Kimi get their thinking back with the tool work of a turn, as their guides
+  ask; Anthropic is sent only its own thinking blocks.
+
 - Tool calls written as text are read in the usual styles local models use (tags, function
   and invoke marks, call lists, language-style calls, JSON under other key names or broken
   by raw line breaks); an unmarked one counts only when it opens or ends the reply. The call

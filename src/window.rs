@@ -34,8 +34,17 @@ pub fn msg_len(m: &Msg) -> usize {
     match m {
         Msg::Images(p) => p.len() * PICTURE + p.iter().map(|p| p.note.len()).sum::<usize>(),
         Msg::User(t) => t.len(),
-        Msg::Assistant { text, calls, .. } => {
+        Msg::Assistant { text, calls, thinking } => {
             text.len()
+                + thinking
+                    .iter()
+                    .map(|b| {
+                        b["reasoning_content"]
+                            .as_str()
+                            .or_else(|| b["thinking"].as_str())
+                            .map_or(0, str::len)
+                    })
+                    .sum::<usize>()
                 + calls
                     .iter()
                     .map(|c| c.name.len() + c.args.to_string().len())

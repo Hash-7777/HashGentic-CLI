@@ -1,0 +1,302 @@
+//! The harness fitted to the model's size.
+//!
+//! A model of a few billion parameters reads the instructions and every
+//! tool's description before it writes a word, and for it they are most of
+//! what it reads: a long list of tools it will never need makes it slower and
+//! makes it pick the wrong one. So a small model on this computer is given
+//! the tools a coding task needs, and the office, web, picture and memory
+//! tools only when the request speaks of them; a greeting gets no tools at
+//! all; and the instructions say a few things plainly that a large model
+//! does without being told. A cloud model, and a large local one, gets all
+//! of it.
+//!
+//! The size is what Ollama says of the model, or what its name says
+//! (`7b`, `1.5b`, `8x7b`, `e4b`); a local model of unknown size is taken as
+//! small, which costs a large one nothing it needs.
+
+use crate::model::ToolSpec;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// Under 4 billion parameters.
+    Tiny,
+    /// Under 15 billion, or a local model of unknown size.
+    Small,
+    Large,
+}
+
+/// Billions of parameters, as a model's name gives them.
+pub fn billions_from_name(name: &str) -> Option<f64> {
+    let n = name.to_lowercase();
+    let b = n.as_bytes();
+    let mut best: Option<f64> = None;
+    for (i, _) in n.match_indices('b') {
+        // The number just before the b, and an expert count like 8x7b.
+        let mut j = i;
+        while j > 0 && (b[j - 1].is_ascii_digit() || b[j - 1] == b'.') {
+            j -= 1;
+        }
+        if j == i {
+            continue;
+        }
+        // Must stand alone: start of a part, and nothing alphanumeric after.
+        let after_ok = b.get(i + 1).is_none_or(|c| !c.is_ascii_alphanumeric());
+        let mut start = j;
+        let mut experts = 1.0;
+        if j >= 2 && b[j - 1] == b'x' {
+            let mut k = j - 1;
+            while k > 0 && b[k - 1].is_ascii_digit() {
+                k -= 1;
+            }
+            if k < j - 1 {
+                experts = n[k..j - 1].parse::<f64>().unwrap_or(1.0);
+                start = k;
+            }
+        }
+        // gemma-3n-e4b and the like: the e means effective size.
+        if start > 0 && b[start - 1] == b'e' && (start < 2 || !b[start - 2].is_ascii_alphanumeric()) {
+            start -= 1;
+        }
+        let before_ok = start == 0 || !b[start - 1].is_ascii_alphanumeric();
+        if !(before_ok && after_ok) {
+            continue;
+        }
+        if let Ok(v) = n[j..i].parse::<f64>() {
+            let v = v * experts;
+            best = Some(best.map_or(v, |b: f64| b.max(v)));
+        }
+    }
+    best
+}
+
+/// `7.6B`, `494.03M` and the like, as Ollama writes a model's size.
+pub fn billions_from_label(label: &str) -> Option<f64> {
+    let t = label.trim().to_uppercase();
+    if let Some(n) = t.strip_suffix('B') {
+        n.trim().parse().ok()
+    } else if let Some(n) = t.strip_suffix('M') {
+        n.trim().parse::<f64>().ok().map(|m| m / 1000.0)
+    } else {
+        None
+    }
+}
+
+pub fn size_of(local: bool, billions: Option<f64>) -> Size {
+    if !local {
+        return Size::Large;
+    }
+    match billions {
+        Some(b) if b < 4.0 => Size::Tiny,
+        Some(b) if b < 15.0 => Size::Small,
+        Some(_) => Size::Large,
+        None => Size::Small,
+    }
+}
+
+/// The tools every coding request may need.
+const CORE: &[&str] = &[
+    "read_file",
+    "list_dir",
+    "find_files",
+    "search_text",
+    "edit_file",
+    "write_file",
+    "run_command",
+    "update_plan",
+    "ask_user",
+    "move_file",
+    "delete_file",
+    "uses_of",
+];
+
+/// Tools offered when the request speaks of what they do.
+const BY_WORDS: &[(&[&str], &[&str])] = &[
+    (
+        &[
+            "excel",
+            "xlsx",
+            "sheet",
+            "spreadsheet",
+            "workbook",
+            "csv",
+            "word",
+            "docx",
+            "document",
+            "report",
+            "powerpoint",
+            "pptx",
+            "slide",
+            "deck",
+            "pdf",
+            "convert",
+            "letter",
+            "invoice",
+        ],
+        &[
+            "write_excel",
+            "edit_excel",
+            "recalculate_excel",
+            "write_word",
+            "write_powerpoint",
+            "write_pdf",
+            "convert_file",
+        ],
+    ),
+    (
+        &[
+            "web",
+            "search",
+            "internet",
+            "online",
+            "http",
+            "www",
+            "site",
+            "page",
+            "look up",
+            "latest",
+            "news",
+            "docs for",
+            "documentation",
+            "url",
+            "link",
+        ],
+        &["web_search", "fetch_url"],
+    ),
+    (
+        &["image", "picture", "photo", "logo", "icon", "draw", "illustration"],
+        &["generate_image"],
+    ),
+    (
+        &["remember", "recall", "lesson", "last time", "keep in mind"],
+        &["remember_fact", "recall_facts", "save_lesson"],
+    ),
+];
+
+/// The tools a model of this size is given for this request.
+pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
+    if size == Size::Large {
+        return specs;
+    }
+    let r = request.to_lowercase();
+    let mut keep: Vec<&str> = CORE.to_vec();
+    if size == Size::Tiny {
+        keep.retain(|n| !matches!(*n, "uses_of" | "move_file" | "delete_file" | "ask_user"));
+    }
+    for (words, tools) in BY_WORDS {
+        if words.iter().any(|w| r.contains(w)) {
+            keep.extend_from_slice(tools);
+        }
+    }
+    specs.into_iter().filter(|s| keep.contains(&s.name)).collect()
+}
+
+/// A greeting or a thank-you, which needs no tools.
+pub fn small_talk(request: &str) -> bool {
+    let t: String = request
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect();
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    const SAID: &[&str] = &[
+        "hi",
+        "hello",
+        "hey",
+        "hiya",
+        "yo",
+        "thanks",
+        "thank you",
+        "thanks a lot",
+        "thank you so much",
+        "ok",
+        "okay",
+        "cool",
+        "great",
+        "nice",
+        "good morning",
+        "good evening",
+        "good night",
+        "bye",
+        "goodbye",
+        "how are you",
+        "who are you",
+        "what are you",
+        "hi there",
+        "hello there",
+        "hey there",
+    ];
+    SAID.contains(&t.as_str())
+}
+
+/// What the instructions say plainly to a small model.
+pub fn rules(size: Size) -> &'static str {
+    match size {
+        Size::Large => "",
+        Size::Small | Size::Tiny => {
+            "\n\nKeep it simple:\n\
+             - Call one tool at a time and wait for its result before the next.\n\
+             - Use the tool names and argument names exactly as given.\n\
+             - Read a file before you change it, and change only the lines that must change.\n\
+             - When the work is done, stop calling tools and answer in a few plain sentences."
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_size_from_a_models_name() {
+        assert_eq!(billions_from_name("qwen2.5-coder:7b"), Some(7.0));
+        assert_eq!(billions_from_name("qwen2.5-coder:1.5b-instruct"), Some(1.5));
+        assert_eq!(billions_from_name("llama3.3:70b"), Some(70.0));
+        assert_eq!(billions_from_name("mixtral:8x7b"), Some(56.0));
+        assert_eq!(billions_from_name("gemma3n:e4b"), Some(4.0));
+        assert_eq!(billions_from_name("phi-3-mini-4k-instruct"), None);
+        assert_eq!(billions_from_name("deepseek-coder-v2:16b-lite"), Some(16.0));
+        assert_eq!(billions_from_name("gpt-oss:20b"), Some(20.0));
+        assert_eq!(billions_from_name("codellama"), None);
+        assert_eq!(billions_from_label("7.6B"), Some(7.6));
+        assert!((billions_from_label("494.03M").unwrap() - 0.494).abs() < 0.001);
+    }
+
+    #[test]
+    fn small_models_get_the_tools_the_request_needs() {
+        let all = crate::harness::tool_specs();
+        let n = all.len();
+        let names = |v: &[ToolSpec]| v.iter().map(|s| s.name).collect::<Vec<_>>();
+        assert_eq!(
+            tools_for(Size::Large, "fix the test", crate::harness::tool_specs()).len(),
+            n
+        );
+        let small = tools_for(Size::Small, "fix the failing test", crate::harness::tool_specs());
+        assert!(names(&small).contains(&"edit_file") && !names(&small).contains(&"write_excel"));
+        assert!(small.len() < n);
+        let office = tools_for(
+            Size::Small,
+            "make an Excel sheet of sales",
+            crate::harness::tool_specs(),
+        );
+        assert!(names(&office).contains(&"write_excel") && !names(&office).contains(&"web_search"));
+        let tiny = tools_for(Size::Tiny, "fix it", crate::harness::tool_specs());
+        assert!(tiny.len() < small.len());
+    }
+
+    #[test]
+    fn a_greeting_needs_no_tools() {
+        assert!(small_talk("Hi!"));
+        assert!(small_talk("thank you so much"));
+        assert!(!small_talk("hi, fix the login test"));
+        assert!(!small_talk("hello.py is broken"));
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(size_of(false, Some(1.0)), Size::Large);
+        assert_eq!(size_of(true, Some(1.5)), Size::Tiny);
+        assert_eq!(size_of(true, Some(7.0)), Size::Small);
+        assert_eq!(size_of(true, Some(32.0)), Size::Large);
+        assert_eq!(size_of(true, None), Size::Small);
+    }
+}

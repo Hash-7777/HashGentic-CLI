@@ -32,6 +32,8 @@ pub struct Info {
     pub tools: Option<bool>,
     pub thinking: Option<bool>,
     pub vision: Option<bool>,
+    /// Billions of parameters, as Ollama states them.
+    pub billions: Option<f64>,
 }
 
 fn infos() -> &'static Mutex<HashMap<String, Info>> {
@@ -61,6 +63,9 @@ pub fn read_show(v: &Value) -> Info {
         tools: has("tools"),
         thinking: has("thinking"),
         vision: has("vision"),
+        billions: v["details"]["parameter_size"]
+            .as_str()
+            .and_then(crate::fit::billions_from_label),
     }
 }
 
@@ -279,7 +284,8 @@ mod tests {
                 window: Some(32768),
                 tools: Some(true),
                 thinking: Some(false),
-                vision: Some(false)
+                vision: Some(false),
+                billions: None
             }
         );
         assert_eq!(read_show(&json!({})), Info::default());

@@ -8,6 +8,7 @@ pub mod composer;
 pub mod context;
 pub mod denylist;
 pub mod diff;
+pub mod fit;
 pub mod guard;
 pub mod harness;
 pub mod headless;

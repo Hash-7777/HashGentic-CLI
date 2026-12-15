@@ -130,7 +130,9 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   within the model's own limit and Settings, Model, Context size, so the instructions are
   never cut off; a request that cannot fit is refused in words. Tool calls that local
   models write in their text, in any of the usual styles, are understood, and arguments
-  spelt another usual way are put right before the tool runs.
+  spelt another usual way are put right before the tool runs. A small local model is given
+  the tools a coding task needs (office, web, picture and memory tools only when the request
+  speaks of them) and a few plain rules; a greeting gets no tools at all.
 - **The context bar** measures against the model's own window when its provider says it,
   and counts the instructions and tools with the conversation. As it fills, the instructions
   and tools stay whole; older output gives way first, then older turns become a record of
