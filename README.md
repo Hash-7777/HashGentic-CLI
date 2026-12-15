@@ -130,7 +130,9 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
   within the model's own limit and Settings, Model, Context size, so the instructions are
   never cut off; a request that cannot fit is refused in words.
 - **The context bar** measures against the model's own window when its provider says it,
-  and counts the instructions and tools with the conversation.
+  and counts the instructions and tools with the conversation. As it fills, the instructions
+  and tools stay whole; older output gives way first, then older turns become a record of
+  what they left standing, so a long task never overflows the window.
 - **Any other server:** `/endpoint <name> <url> [key]` adds any OpenAI-style server, on this
   computer or anywhere; its models appear in `/model` as `<name>/<model>`.
 - **Any model id:** type it in the `/model` list, like `openrouter/some-lab/new-model`, and

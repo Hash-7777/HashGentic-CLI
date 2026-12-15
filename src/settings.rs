@@ -62,9 +62,9 @@ pub const ROWS: &[Row] = &[
           help: "Writes every decision to ~/.hashgentic/audit.log on this computer." },
 
     Row { section: "Context", key: "context.tidy", label: "Tidy up at", choices: &["60%", "70%", "80%", "90%"], default: 2,
-          help: "When the context is this full, older steps are summed up to make room." },
+          help: "When the context is this full, older output gives way, then older turns become a record of what they left standing." },
     Row { section: "Context", key: "context.keep", label: "Keep after tidy", choices: &["plan and files", "recent steps"], default: 0,
-          help: "What is kept word for word when older steps are summed up." },
+          help: "Plan and files keeps the newest request word for word and a record of the rest; recent steps keeps the newest three requests." },
     Row { section: "Context", key: "context.bar", label: "Context bar", choices: &["on", "off"], default: 0,
           help: "Shows how full the context is in the top line." },
 

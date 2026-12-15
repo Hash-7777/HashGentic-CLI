@@ -15,6 +15,7 @@ settings.rs    every setting, its choices, the settings file
 agent.rs       the events an agent sends and the replies it waits for
 harness.rs     the real agent: system prompt, tools, permission, proof by tests, audit
 model.rs       local and cloud models, streaming answers, thinking and tool calls
+context.rs     what the model is sent of a long conversation: older output, the record
 ollama.rs      Ollama in its own way: window size per request, keep loaded, what a model supports
 window.rs      token counts of a request and the window a local model is given
 keys.rs        cloud keys from the environment or ~/.hashgentic/keys.toml
@@ -79,10 +80,17 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
    `Makefile`). A failure goes back to the model, twice at most; a pass is shown as proven.
 5. When the request (instructions, tools and conversation, counted at 3.2 characters a
    token) nears the **Tidy up at** point of the model's window (its provider's figure, or
-   Context size when it gives none; a local model's never above Context size), the older
-   turns are summed up by the model into one message, cut where a person's message starts
-   so no tool result loses its call; the newest turns stay word for word. If that fails,
-   older tool results are shortened instead. With Anthropic models the system prompt, the
+   Context size when it gives none; a local model's never above Context size; never past
+   the window less the answer's room), the conversation gives way around the instructions
+   and tools, which are never cut (`context.rs`): first, output the agent has acted on
+   (all but its newest two steps) becomes one line saying what it was, long text already
+   written into files is not repeated, and old pictures are not sent again; then older
+   turns become a record of what they left standing (every request, the plan, files
+   changed, commands and how they ended, failures, pages fetched, files read), worked out
+   from the messages, with the model's own summary beside it when those turns hold real
+   discussion. The cut falls where a person's message starts, or before an older step in
+   one long request, which is then kept word for word. Last, a newest result too large
+   for the window keeps its start and end. With Anthropic models the system prompt, the
    tools and the conversation so far are marked for the provider's cache.
 
 ## Tests

@@ -49,6 +49,9 @@ impl Config {
             sandbox: s.on("permissions.sandbox"),
             network: s.word("permissions.network").to_string(),
             compact_now: false,
+            // "plan and files" keeps the newest request word for word and the
+            // record for the rest; "recent steps" keeps the newest three.
+            keep_turns: if s.index("context.keep") == 1 { 3 } else { 1 },
             tidy_at: s
                 .word("context.tidy")
                 .trim_end_matches('%')
@@ -90,6 +93,8 @@ pub struct Config {
     pub sandbox: bool,
     /// Sum up the older turns before the next model turn (/compact).
     pub compact_now: bool,
+    /// How many of the newest requests stay word for word when older turns roll up.
+    pub keep_turns: usize,
     /// "off", "ask" or "on".
     pub network: String,
 }
@@ -733,57 +738,113 @@ impl Run {
         Ok(true)
     }
 
-    /// Makes room when the conversation nears the tidy-up point: the older
-    /// part is summed up by the model into one message, and the newest turns
-    /// are kept word for word. When summing up fails, older tool results are
-    /// shortened instead.
+    /// Keeps the request inside the model's window (src/context.rs). The
+    /// instructions and tools are never cut. Near the tidy-up point, output
+    /// already acted on gives way first; if that is not enough, older turns
+    /// roll into a record of what they left standing, with the model's own
+    /// summary beside it when it can give one; and the newest turn is fitted
+    /// last, so nothing is ever sent past the window.
     async fn tidy_context(&mut self, system: &str, specs: &[ToolSpec], window: u64) {
-        // Instructions and tools are counted too: they are sent every turn and never cut.
-        let size = crate::window::request_tokens(system, &self.history, specs);
-        let limit = (window as f64 * self.cfg.tidy_at) as u64;
-        if size <= limit && !self.cfg.compact_now {
-            return;
+        use crate::context;
+        use crate::window::{request_tokens, tools_len, CHARS_PER_TOKEN, REPLY_ROOM};
+        let fixed = system.len() + tools_len(specs);
+        let size = request_tokens(system, &self.history, specs);
+        // Tidy before the answer's room is reached, however small the window.
+        let limit = ((window as f64 * self.cfg.tidy_at) as u64).min(window.saturating_sub(REPLY_ROOM + REPLY_ROOM / 4));
+        let forced = std::mem::take(&mut self.cfg.compact_now);
+        if size > limit || forced {
+            // Make room down to well under the line, so this does not run every turn.
+            // The instructions and tools stay; the conversation's share comes down to 60%.
+            let fixed_t = crate::window::tokens(fixed);
+            let target = fixed_t + limit.saturating_sub(fixed_t) * 6 / 10;
+            let over = (size.saturating_sub(target) as f64 * CHARS_PER_TOKEN) as usize;
+            // Output the agent has acted on: all but its newest two steps.
+            let steps: Vec<usize> = self
+                .history
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| matches!(m, Msg::Assistant { .. }))
+                .map(|(i, _)| i)
+                .collect();
+            let acted = steps.iter().rev().nth(1).copied().unwrap_or(0);
+            let saved = context::shrink_old(&mut self.history, acted, if forced { usize::MAX } else { over });
+            if saved > 0 {
+                self.audit("left out older tool output to make room");
+            }
+            let now = request_tokens(system, &self.history, specs);
+            if now > target || forced {
+                self.roll_up(system, acted).await;
+            }
         }
-        self.cfg.compact_now = false;
-        // Cut where a person's message starts, so no tool result loses its call.
+        // The hard limit: whatever happened above, never send past the window.
+        let budget = (window.saturating_sub(REPLY_ROOM) as f64 * CHARS_PER_TOKEN) as usize;
+        if !context::hard_fit(&mut self.history, fixed, budget) {
+            self.audit("the newest turn is larger than the model's window");
+        }
+    }
+
+    /// Older turns become one record of what they left standing (with the
+    /// model's own summary beside it when it gives one). The cut falls where a
+    /// person's message starts, keeping the newest requests word for word;
+    /// within one long request it falls before an older step, and the request
+    /// itself is kept word for word in the record.
+    async fn roll_up(&mut self, system: &str, acted: usize) {
+        use crate::context;
         let starts: Vec<usize> = self
             .history
             .iter()
             .enumerate()
-            .filter(|(_, m)| matches!(m, Msg::User(_)))
+            .filter(|(_, m)| matches!(m, Msg::User(t) if !t.starts_with(context::RECORD_HEAD) && !t.starts_with('[')))
             .map(|(i, _)| i)
             .collect();
-        let cut = starts.iter().rev().nth(1).copied().unwrap_or(0);
-        if cut > 0 {
-            if let Some(summary) = self.summarise(system, cut).await {
-                let rest = self.history.split_off(cut);
-                self.history = vec![Msg::User(format!(
-                    "Summary of the conversation so far (older turns were summed up to make room):\n{summary}"
-                ))];
-                self.history.push(Msg::Assistant {
-                    text: "Understood. I will go on from there.".into(),
-                    calls: vec![],
-                    thinking: vec![],
-                });
-                self.history.extend(rest);
-                self.audit("summed up older turns to make room");
-                return;
+        let by_request = starts
+            .iter()
+            .rev()
+            .nth(self.cfg.keep_turns.saturating_sub(1))
+            .copied()
+            .unwrap_or(0);
+        let (cut, within) = if by_request > 0 {
+            (by_request, false)
+        } else if acted > 1 && matches!(self.history.get(acted), Some(Msg::Assistant { .. })) {
+            (acted, true)
+        } else {
+            return;
+        };
+        let mut text = context::ledger(&self.history[..cut], 6000);
+        if within {
+            if let Some(Msg::User(req)) = starts.last().and_then(|&i| self.history.get(i)) {
+                text.push_str(&format!("\nThe request being worked on now, word for word:\n{req}\n"));
             }
         }
-        let mut over = ((size.saturating_sub(limit)) as f64 * crate::window::CHARS_PER_TOKEN) as usize;
-        let n = self.history.len();
-        for m in self.history.iter_mut().take(n.saturating_sub(6)) {
-            if over == 0 {
-                break;
-            }
-            if let Msg::Tool { content, .. } = m {
-                if content.len() > 400 {
-                    over = over.saturating_sub(content.len() - 200);
-                    let head: String = content.chars().take(200).collect();
-                    *content = format!("{head}\n... (older output shortened to make room)");
-                }
-            }
+        // The record covers files, commands and results; the model's summary
+        // is asked for only when the turns hold real discussion to keep.
+        let words: usize = self.history[..cut]
+            .iter()
+            .map(|m| match m {
+                Msg::Assistant { text, .. } => text.len(),
+                Msg::User(t) if !t.starts_with(context::RECORD_HEAD) => t.len(),
+                _ => 0,
+            })
+            .sum();
+        let summary = if words >= 1500 {
+            self.summarise(system, cut).await
+        } else {
+            None
+        };
+        if let Some(s) = summary {
+            text.push_str(&format!("\nThe model's own summary of those turns:\n{s}\n"));
         }
+        let rest = self.history.split_off(cut);
+        self.history = vec![Msg::User(text)];
+        if !within {
+            self.history.push(Msg::Assistant {
+                text: "Understood. I will go on from there.".into(),
+                calls: vec![],
+                thinking: vec![],
+            });
+        }
+        self.history.extend(rest);
+        self.audit("rolled older turns into a record to make room");
     }
 
     /// The model's own summary of the first `upto` messages.

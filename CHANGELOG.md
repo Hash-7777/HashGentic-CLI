@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Context management within a chat: the instructions and tools are never cut; output the
+  agent has acted on gives way first, then older turns become a record of what they left
+  standing (requests, plan, files changed, commands and results, failures), and nothing is
+  ever sent past the model's window. It works inside one long task as well as across
+  requests, and asks the model for a summary only when there is real discussion to keep.
+- Settings, Context, Keep after tidy now takes effect: the newest request, or the newest
+  three, stay word for word.
+
 - Ollama is spoken to in its own way: each request carries a window sized to it (in steps,
   within the model's own limit and Settings, Model, Context size) and keeps the model loaded
   for the run, so long conversations no longer lose their instructions; a request that cannot
