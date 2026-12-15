@@ -11,7 +11,7 @@
 //!   or with the arguments written beside the name; one call or a list.
 //! - Inside marks: `<tool_call>…</tool_call>`, `<|tool_call|>…`,
 //!   `[TOOL_CALLS] […]` and `[TOOL_CALLS]name[ARGS]{…}`, `<|python_tag|>…`,
-//!   `functools[…]`, a `tool_code` block.
+//!   `functools[…]`, a `tool_code` block, a `json` block holding a whole call.
 //! - `<function=name>{…}</function>`, or with one `<parameter=key>value</parameter>`
 //!   per argument, closing tags optional; and `<invoke name="…">` with
 //!   `<parameter name="…">` lines.
@@ -222,6 +222,8 @@ fn marked_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
         ("<|python_tag|>", "<|eom_id|>"),
         ("functools", "\n\n"),
         ("```tool_code", "```"),
+        // A plan in words with each step a json block holding one whole call.
+        ("```json", "```"),
         ("<tools>", "</tools>"),
     ] {
         spans.extend(regions(text, mark, close));
@@ -463,10 +465,129 @@ fn unmarked_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
     if !named.is_empty() {
         return named;
     }
+    let words = word_calls(text, known);
+    if !words.is_empty() {
+        return words;
+    }
     python_calls(text, known, true)
         .into_iter()
         .filter(|_| text.lines().filter(|l| !l.trim().is_empty()).count() <= 12)
         .collect()
+}
+
+/// A tool's name and its arguments as `key:value` or `key=value` words, on a
+/// line inside a code block or ending the reply: `read_file path:src/a.py`.
+fn word_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    let last = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty() && !l.trim().starts_with("```"))
+        .unwrap_or("");
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("```") {
+            in_block = !in_block;
+            continue;
+        }
+        if !(in_block || std::ptr::eq(line, last)) {
+            continue;
+        }
+        let t = t.trim_start_matches("$ ");
+        let Some(name) = known
+            .iter()
+            .find(|n| t.starts_with(**n) && t[n.len()..].starts_with(' '))
+        else {
+            continue;
+        };
+        let mut args = Map::new();
+        let mut rest = t[name.len()..].trim();
+        while !rest.is_empty() {
+            let Some(sep) = rest.find([':', '=']) else { break };
+            let key = rest[..sep].trim();
+            if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                break;
+            }
+            let after = rest[sep + 1..].trim_start();
+            let (val, next) = match after.chars().next() {
+                Some(q @ ('"' | '\'')) => match after[1..].find(q) {
+                    Some(e) => (&after[1..1 + e], &after[e + 2..]),
+                    None => (&after[1..], ""),
+                },
+                _ => {
+                    // Up to the next word that starts another key.
+                    let mut end = after.len();
+                    for (i, _) in after.match_indices(' ') {
+                        let w = after[i + 1..].split([':', '=']).next().unwrap_or("");
+                        if !w.is_empty()
+                            && w.len() < after.len() - i - 1
+                            && w.chars().all(|c| c.is_alphanumeric() || c == '_')
+                        {
+                            end = i;
+                            break;
+                        }
+                    }
+                    (&after[..end], &after[end..])
+                }
+            };
+            args.insert(key.to_string(), guess_value(val.trim()));
+            rest = next.trim();
+        }
+        if args.is_empty() {
+            // Arguments in order, as on a command line: matched to the tool's
+            // required arguments when it runs (see `repair`).
+            let words = shell_words(t[name.len()..].trim());
+            if !words.is_empty() {
+                args.insert("_in_order".into(), Value::from(words));
+            }
+        }
+        if !args.is_empty() {
+            out.push(call(name, Value::Object(args)));
+        }
+    }
+    // The same call written twice in a row is one call.
+    out.dedup_by(|a, b| a.name == b.name && a.args == b.args);
+    out
+}
+
+/// Words as a command line splits them: quotes hold spaces, and `\n`, `\t`
+/// and `\"` inside double quotes are what they stand for.
+fn shell_words(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut has = false;
+    let mut quote: Option<char> = None;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, ' ' | '\t') => {
+                if has {
+                    out.push(std::mem::take(&mut cur));
+                    has = false;
+                }
+            }
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                has = true;
+            }
+            (Some(q), _) if c == q => quote = None,
+            (Some('"'), '\\') => match chars.next() {
+                Some('n') => cur.push('\n'),
+                Some('t') => cur.push('\t'),
+                Some(o) => cur.push(o),
+                None => {}
+            },
+            _ => {
+                cur.push(c);
+                has = true;
+            }
+        }
+    }
+    if has {
+        out.push(cur);
+    }
+    out
 }
 
 /// A tool's name alone at the start of a line, then its arguments as JSON:
@@ -608,6 +729,25 @@ pub fn repair(c: &mut ToolCall, specs: &[ToolSpec]) -> Vec<String> {
         return notes;
     };
     let Value::Object(args) = &mut c.args else { return notes };
+    // Arguments given in order: the required ones first, as the tool lists them.
+    if let Some(Value::Array(words)) = args.remove("_in_order") {
+        let mut order: Vec<String> = spec.schema["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| r.as_str().map(str::to_string))
+            .collect();
+        for k in props.keys() {
+            if !order.contains(k) {
+                order.push(k.clone());
+            }
+        }
+        let free: Vec<String> = order.into_iter().filter(|k| !args.contains_key(k.as_str())).collect();
+        for (k, v) in free.into_iter().zip(words) {
+            args.insert(k, v);
+        }
+        notes.push("arguments given in order matched to their names".into());
+    }
     // A key in other capitals or with dashes.
     let keys: Vec<String> = args.keys().cloned().collect();
     for k in keys {
@@ -754,6 +894,44 @@ mod tests {
         assert_eq!(c.args["content"], "def f():\n\treturn 1\n");
         let py = "```tool_code\nwrite_file(path=\"x.py\", content=\"\"\"line one\nline two\"\"\")\n```";
         assert_eq!(one(py).args["content"], "line one\nline two");
+    }
+
+    #[test]
+    fn a_plan_in_words_with_a_json_block_per_step() {
+        let t = "### Step 1: Read the tests\n```json\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"test_calc.py\"}}\n```\n\nOnce you read the file, let's proceed to the next step.";
+        assert_eq!(one(t).args["path"], "test_calc.py");
+    }
+
+    #[test]
+    fn a_name_with_key_value_words_in_a_block_or_ending_the_reply() {
+        let t = "First, let's read the file:\n\n```sh\nread_file path:/tmp/p/calc.py\n```\n\nAfter reading it I will fix it.```sh\nread_file path:/tmp/p/calc.py\n```";
+        let cs = text_calls(t, KNOWN);
+        assert_eq!(cs.len(), 1, "{cs:?}");
+        assert_eq!(cs[0].args["path"], "/tmp/p/calc.py");
+        let c = one("I will run it.\nrun_command command=\"python3 -m unittest\" cwd=.");
+        assert_eq!(
+            (c.args["command"].as_str(), c.args["cwd"].as_str()),
+            (Some("python3 -m unittest"), Some("."))
+        );
+        assert!(text_calls(
+            "You can use read_file path:x later if needed, it is simple.\nThanks.",
+            KNOWN
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn arguments_in_order_in_a_block_are_matched_to_their_names() {
+        let t = "Fix it:\n```\nedit_file calc.py \"def add(a, b):\\n    return a - b\" \"def add(a, b):\\n    return a + b\"\n```\nRun:\n```\nrun_command \"python3 -m unittest\"\n```";
+        let mut cs = text_calls(t, KNOWN);
+        assert_eq!(cs.len(), 2, "{cs:?}");
+        for c in cs.iter_mut() {
+            repair(c, &crate::harness::tool_specs());
+        }
+        assert_eq!(cs[0].args["path"], "calc.py");
+        assert_eq!(cs[0].args["old_text"], "def add(a, b):\n    return a - b");
+        assert_eq!(cs[0].args["new_text"], "def add(a, b):\n    return a + b");
+        assert_eq!(cs[1].args["command"], "python3 -m unittest");
     }
 
     #[test]

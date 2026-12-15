@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- More tool-call styles from small local models: a json block holding a whole call counts
+  wherever it sits in the reply, and a tool's name followed by `key:value` words or by its
+  arguments in order (as on a command line) is read inside a code block or ending the reply.
+
 - Tokens a second for every model: live in the bottom line while a reply is written, then
   measured (Ollama's own timing where it gives one); in `--json` as a `speed` event and with
   `-v` as a line.
