@@ -98,6 +98,20 @@ async fn main() {
         }
         None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     };
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log_crash(info);
+        // Only a failure of the main thread outside the guard ends the program,
+        // and the screen, when it is up, is put back first. A failure in a run
+        // or in one key's handling is caught and reported where it happened.
+        let main = std::thread::current().name() == Some("main");
+        if main && !GUARDED.load(Ordering::Relaxed) {
+            if SCREEN_ON.load(Ordering::Relaxed) {
+                restore(FULL_NOW.load(Ordering::Relaxed));
+            }
+            hook(info);
+        }
+    }));
     let mut settings = Settings::load();
     if let Some(task) = args.print.clone() {
         let opts = hashgentic::headless::Options {
@@ -126,11 +140,7 @@ async fn main() {
     };
 
     FULL_NOW.store(full, Ordering::Relaxed);
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore(FULL_NOW.load(Ordering::Relaxed));
-        hook(info);
-    }));
+    SCREEN_ON.store(true, Ordering::Relaxed);
 
     let code = match run(args, settings, cwd, full).await {
         Ok(()) => 0,
@@ -204,6 +214,7 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
     let mut tick = tokio::time::interval(Duration::from_millis(33));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_frame = Instant::now() - Duration::from_secs(1);
+    let mut failed_frames = 0u32;
     let result = loop {
         // Live parts (the timer, the beat) need a frame a few times a second;
         // everything else is drawn only when something changed.
@@ -212,8 +223,19 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
             if !full {
                 flush_finished(&mut term, &mut app)?;
             }
-            frame(&mut term, &mut app, full)?;
-            app.dirty = false;
+            // A frame that fails is reported; one that keeps failing ends the program.
+            let mut drawn = Ok(());
+            let ok = guarded(&mut app, |a| drawn = frame(&mut term, a, full));
+            drawn?;
+            if ok {
+                failed_frames = 0;
+                app.dirty = false;
+            } else {
+                failed_frames += 1;
+                if failed_frames >= 3 {
+                    break Err(std::io::Error::other("the screen could not be drawn"));
+                }
+            }
             last_frame = Instant::now();
         }
         if app.quit {
@@ -221,9 +243,15 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         }
         tokio::select! {
             ev = events.next() => match ev {
-                Some(Ok(Event::Key(k))) => app.on_key(k),
-                Some(Ok(Event::Paste(s))) => app.on_paste(&s),
-                Some(Ok(Event::Mouse(m))) => app.on_mouse(m),
+                Some(Ok(Event::Key(k))) => {
+                    guarded(&mut app, |a| a.on_key(k));
+                }
+                Some(Ok(Event::Paste(s))) => {
+                    guarded(&mut app, |a| a.on_paste(&s));
+                }
+                Some(Ok(Event::Mouse(m))) => {
+                    guarded(&mut app, |a| a.on_mouse(m));
+                }
                 Some(Ok(Event::Resize(_, _))) => {
                     if !full {
                         term.autoresize()?;
@@ -235,10 +263,10 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
                 None => break Ok(()),
             },
             Some(m) = rx.recv() => {
-                app.on_msg(m);
+                guarded(&mut app, |a| a.on_msg(m));
                 // Take everything already waiting, so a fast stream costs one frame.
                 while let Ok(m) = rx.try_recv() {
-                    app.on_msg(m);
+                    guarded(&mut app, |a| a.on_msg(m));
                 }
             }
             _ = tick.tick() => {}
@@ -253,6 +281,56 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
 
 /// Whether the screen is in full screen now, for the crash handler.
 static FULL_NOW: AtomicBool = AtomicBool::new(true);
+/// The screen is inside a guarded step: a failure there is caught.
+static GUARDED: AtomicBool = AtomicBool::new(false);
+/// The full-screen or terminal-scroll screen is up.
+static SCREEN_ON: AtomicBool = AtomicBool::new(false);
+
+/// One line in ~/.hashgentic/crash.log for each unexpected failure: when,
+/// where in the code, and what it said (keys hidden). Nothing else.
+fn log_crash(info: &std::panic::PanicHookInfo) {
+    let what = info
+        .payload()
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| info.payload().downcast_ref::<String>().cloned())
+        .unwrap_or_default();
+    let place = info
+        .location()
+        .map(|l| format!("{}:{}", l.file(), l.line()))
+        .unwrap_or_default();
+    let when = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let line = format!(
+        "{when} {} v{} {place} {}\n",
+        std::thread::current().name().unwrap_or("worker"),
+        env!("CARGO_PKG_VERSION"),
+        hashgentic::secrets::redact(&what).replace('\n', " ")
+    );
+    let path = hashgentic::settings::home().join("crash.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Runs one step of the screen so that a failure in it is reported and the
+/// program goes on. Returns false when it failed.
+fn guarded(app: &mut App, step: impl FnOnce(&mut App)) -> bool {
+    GUARDED.store(true, Ordering::Relaxed);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step(app)));
+    GUARDED.store(false, Ordering::Relaxed);
+    if let Err(p) = r {
+        app.notice(format!(
+            "Something went wrong ({}), and HashGentic kept going. Details are in ~/.hashgentic/crash.log",
+            hashgentic::harness::panic_text(&*p)
+        ));
+        app.dirty = true;
+        return false;
+    }
+    true
+}
 
 /// One frame, sent to the terminal as a single update so it never flickers.
 fn frame(term: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut App, full: bool) -> std::io::Result<()> {

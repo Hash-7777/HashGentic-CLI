@@ -96,7 +96,7 @@ pub async fn run(opts: Options, settings: Settings, cwd: PathBuf) -> i32 {
             return 2;
         }
     };
-    let task = tokio::spawn(run.go(opts.prompt));
+    let task = tokio::spawn(run.go_guarded(opts.prompt));
     let mut code = 0;
     let mut out = std::io::stdout();
     let mut err = std::io::stderr();

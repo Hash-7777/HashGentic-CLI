@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Safety net: a failure while handling a key, a message or a frame is shown as a notice in
+  the conversation and the program goes on; a failure inside a run ends that run with the
+  reason instead of leaving it working forever, in the terminal and in headless runs; shared
+  state recovers after such a failure. Each failure is one line in
+  `~/.hashgentic/crash.log` (where in the code, and what it said, with keys hidden).
+- Fixed: a search result link with a stray percent sign before letters of another alphabet
+  could stop the program.
+
 - A watch over each run: the model is told when it repeats a call or keeps changing one
   file without a passing check; a run that goes on repeating, whose last steps all fail, or
   that reaches 60 steps without progress stops with the reason (100 steps at most), and the

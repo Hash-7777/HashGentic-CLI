@@ -196,6 +196,12 @@ impl App {
         self.queue.len()
     }
 
+    /// A notice that stays in the conversation.
+    pub fn notice(&mut self, text: impl Into<String>) {
+        self.transcript.push(Kind::Notice(text.into()));
+        self.dirty = true;
+    }
+
     pub fn say(&mut self, text: impl Into<String>) {
         self.note = Some((text.into(), Instant::now()));
         self.dirty = true;
@@ -327,6 +333,14 @@ impl App {
     }
 
     pub fn on_key(&mut self, k: KeyEvent) {
+        // Test builds only: a way to prove the safety net catches a failure.
+        #[cfg(debug_assertions)]
+        if k.code == KeyCode::Enter
+            && self.composer.text == "fail on purpose now"
+            && std::env::var_os("HASHGENTIC_TEST_FAILURE").is_some()
+        {
+            panic!("a failure made on purpose by a test");
+        }
         if k.kind == KeyEventKind::Release {
             return;
         }
@@ -695,7 +709,7 @@ impl App {
                     self.say("stop the run first (esc)");
                     return;
                 }
-                let r = self.undo.lock().expect("undo").undo_last();
+                let r = self.undo.lock().unwrap_or_else(|e| e.into_inner()).undo_last();
                 let text = match r {
                     Ok(paths) => {
                         let names: Vec<String> = paths
@@ -799,7 +813,7 @@ impl App {
             self.grants.clone(),
             self.history.clone(),
         ) {
-            Ok(run) => tokio::spawn(run.go(prompt)),
+            Ok(run) => tokio::spawn(run.go_guarded(prompt)),
             Err(e) => {
                 self.transcript.push(Kind::Notice(e));
                 return;

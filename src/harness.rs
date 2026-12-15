@@ -264,6 +264,15 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
     s
 }
 
+/// The words of a panic, whatever it was raised with.
+pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .map(|s| crate::secrets::redact(&s).chars().take(200).collect())
+        .unwrap_or_else(|| "no details".into())
+}
+
 /// Commands that only read, allowed without asking in every level.
 pub fn reads_only(command: &str) -> bool {
     const READERS: &[&str] = &[
@@ -480,9 +489,37 @@ impl Run {
     }
 
     /// Runs the conversation from `prompt` until the model is done.
-    pub async fn go(mut self, prompt: String) {
+    /// Runs `go`, and if anything inside it fails unexpectedly, says so and
+    /// ends the run cleanly instead of leaving it waiting forever.
+    pub async fn go_guarded(self, prompt: String) {
+        use futures::FutureExt;
+        let tx = self.tx.clone();
         let started = Instant::now();
-        self.ws.lock().expect("ws").undo.lock().expect("undo").start_group();
+        if let Err(p) = std::panic::AssertUnwindSafe(self.go(prompt)).catch_unwind().await {
+            let _ = tx.send(AgentEvent::Error(format!(
+                "the run stopped on an internal error ({}); the conversation is kept. Details are in ~/.hashgentic/crash.log",
+                panic_text(&*p)
+            )));
+            let _ = tx.send(AgentEvent::Done {
+                elapsed: started.elapsed(),
+            });
+        }
+    }
+
+    pub async fn go(mut self, prompt: String) {
+        // Test builds only: a way to prove a failed run is reported.
+        #[cfg(debug_assertions)]
+        if prompt == "fail on purpose in a run" && std::env::var_os("HASHGENTIC_TEST_FAILURE").is_some() {
+            panic!("a run failure made on purpose by a test");
+        }
+        let started = Instant::now();
+        self.ws
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .undo
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .start_group();
         // Addresses the person wrote may be fetched without asking.
         for w in prompt.split_whitespace() {
             let w = w.trim_matches(|c: char| matches!(c, '(' | ')' | '<' | '>' | ',' | '"' | '\''));
@@ -493,7 +530,12 @@ impl Run {
         // Pictures and videos the person named with @ are shown to the model.
         let mut pics = Vec::new();
         for w in prompt.split_whitespace().filter_map(|w| w.strip_prefix('@')) {
-            let Ok((path, _)) = self.ws.lock().expect("ws").resolve(w.trim_end_matches(['.', ','])) else {
+            let Ok((path, _)) = self
+                .ws
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .resolve(w.trim_end_matches(['.', ',']))
+            else {
                 continue;
             };
             if crate::media::is_image(&path) {
@@ -514,7 +556,7 @@ impl Run {
         if !pics.is_empty() {
             self.history.push(Msg::Images(pics));
         }
-        let root = self.ws.lock().expect("ws").root.clone();
+        let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
         let mut system = system_prompt(&self.cfg, &root);
         let specs: Vec<ToolSpec> = if self.helper {
             system = format!("{HELPER_RULES}\n\n{system}");
@@ -1015,13 +1057,13 @@ impl Run {
     async fn allow_folder(&mut self, path: &Path) -> Result<(), String> {
         let folder = Workspace::folder_of(path);
         if self.cfg.permission == Permission::God {
-            self.ws.lock().expect("ws").add_root(&folder)?;
+            self.ws.lock().unwrap_or_else(|e| e.into_inner()).add_root(&folder)?;
             self.audit(&format!("added folder {} (god mode)", folder.display()));
             return Ok(());
         }
         match self.ask("Work in this folder?", &folder.display().to_string()).await {
             Decision::Yes | Decision::Always => {
-                self.ws.lock().expect("ws").add_root(&folder)?;
+                self.ws.lock().unwrap_or_else(|e| e.into_inner()).add_root(&folder)?;
                 self.audit(&format!("added folder {}", folder.display()));
                 Ok(())
             }
@@ -1035,7 +1077,7 @@ impl Run {
 
     /// Resolves a path, asking once for a folder outside the workspace.
     async fn reachable(&mut self, p: &str) -> Result<PathBuf, String> {
-        let (path, place) = self.ws.lock().expect("ws").resolve(p)?;
+        let (path, place) = self.ws.lock().unwrap_or_else(|e| e.into_inner()).resolve(p)?;
         if place == Place::Outside {
             self.allow_folder(&path).await?;
         }
@@ -1056,7 +1098,7 @@ impl Run {
             Permission::Auto if place == Place::Inside => return Ok(()),
             _ => {}
         }
-        if place == Place::Inside && self.grants.lock().expect("grants").edits {
+        if place == Place::Inside && self.grants.lock().unwrap_or_else(|e| e.into_inner()).edits {
             return Ok(());
         }
         let action = if place == Place::Outside {
@@ -1070,7 +1112,7 @@ impl Run {
             Decision::Yes => Ok(()),
             Decision::Always => {
                 if place == Place::Inside {
-                    self.grants.lock().expect("grants").edits = true;
+                    self.grants.lock().unwrap_or_else(|e| e.into_inner()).edits = true;
                 }
                 Ok(())
             }
@@ -1100,7 +1142,7 @@ impl Run {
             };
             run.helper = true;
             let task_text = task.clone();
-            let handle = tokio::spawn(run.go(task_text));
+            let handle = tokio::spawn(run.go_guarded(task_text));
             let offset = 10_000_000 * (n as u64 + 1);
             let mut report = String::new();
             while let Some(e) = rx.recv().await {
@@ -1150,13 +1192,13 @@ impl Run {
             Permission::Auto | Permission::God => return Ok(()),
             _ => {}
         }
-        if self.grants.lock().expect("grants").edits {
+        if self.grants.lock().unwrap_or_else(|e| e.into_inner()).edits {
             return Ok(());
         }
         match self.ask(action, target).await {
             Decision::Yes => Ok(()),
             Decision::Always => {
-                self.grants.lock().expect("grants").edits = true;
+                self.grants.lock().unwrap_or_else(|e| e.into_inner()).edits = true;
                 Ok(())
             }
             Decision::No(why) => Err(format!("the person said no{}", reason(&why))),
@@ -1170,7 +1212,10 @@ impl Run {
         let known = self.seen_urls.iter().any(|u| {
             u.split(['?', '#']).next().unwrap_or(u).trim_end_matches('/') == plain && (u == url || !url.contains('?'))
         });
-        if known || self.grants.lock().expect("grants").fetch_any || self.cfg.permission == Permission::God {
+        if known
+            || self.grants.lock().unwrap_or_else(|e| e.into_inner()).fetch_any
+            || self.cfg.permission == Permission::God
+        {
             return Ok(());
         }
         if crate::secrets::looks_like_key(url) {
@@ -1179,7 +1224,7 @@ impl Run {
         match self.ask("Fetch this address?", url).await {
             Decision::Yes => Ok(()),
             Decision::Always => {
-                self.grants.lock().expect("grants").fetch_any = true;
+                self.grants.lock().unwrap_or_else(|e| e.into_inner()).fetch_any = true;
                 Ok(())
             }
             Decision::No(why) => Err(format!("the person said no to fetching it{}", reason(&why))),
@@ -1205,7 +1250,7 @@ impl Run {
             return e;
         }
         let id = self.step_start(kind, &pending.shown);
-        let res = self.ws.lock().expect("ws").commit(&pending);
+        let res = self.ws.lock().unwrap_or_else(|e| e.into_inner()).commit(&pending);
         match res {
             Ok(()) => {
                 self.audit(&format!("wrote {}", pending.shown));
@@ -1246,7 +1291,12 @@ impl Run {
         let allowed = read
             || god
             || (self.cfg.permission == Permission::Auto && !unfenced_needs_yes)
-            || self.grants.lock().expect("grants").commands.contains(&first);
+            || self
+                .grants
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .commands
+                .contains(&first);
         if !allowed {
             if self.cfg.permission == Permission::PlanOnly {
                 return Err("plan only is on: only commands that read are run".into());
@@ -1261,26 +1311,40 @@ impl Run {
             match self.ask(action, cmd).await {
                 Decision::Yes => {}
                 Decision::Always => {
-                    self.grants.lock().expect("grants").commands.insert(first.clone());
+                    self.grants
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .commands
+                        .insert(first.clone());
                 }
                 Decision::No(why) => return Err(format!("the person said no to running it{}", reason(&why))),
             }
         }
         let (root, roots) = {
-            let ws = self.ws.lock().expect("ws");
+            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
             (self.cwd.clone().unwrap_or_else(|| ws.root.clone()), ws.roots.clone())
         };
         let net = match self.cfg.network.as_str() {
             _ if god => crate::sandbox::Net::On,
             "on" => crate::sandbox::Net::On,
             "ask" if fenced && crate::sandbox::wants_network(cmd) => {
-                if self.grants.lock().expect("grants").network.contains(&first) {
+                if self
+                    .grants
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .network
+                    .contains(&first)
+                {
                     crate::sandbox::Net::On
                 } else {
                     match self.ask("Allow the internet for this command?", cmd).await {
                         Decision::Yes => crate::sandbox::Net::On,
                         Decision::Always => {
-                            self.grants.lock().expect("grants").network.insert(first.clone());
+                            self.grants
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .network
+                                .insert(first.clone());
                             crate::sandbox::Net::On
                         }
                         Decision::No(_) => crate::sandbox::Net::Off,
@@ -1333,7 +1397,7 @@ impl Run {
             "read_file" => {
                 let p = Self::arg(c, "path");
                 let path = self.readable(p).await?;
-                let shown = self.ws.lock().expect("ws").shown(&path);
+                let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&path);
                 let id = self.step_start(StepKind::Read, &shown);
                 if crate::media::is_image(&path) || crate::media::is_video(&path) {
                     let r = if crate::media::is_image(&path) {
@@ -1348,7 +1412,7 @@ impl Run {
                             let n = pics.len();
                             let notes: Vec<String> = pics.iter().map(|p| p.note.clone()).collect();
                             self.pictures.extend(pics);
-                            self.ws.lock().expect("ws").mark_read(&path);
+                            self.ws.lock().unwrap_or_else(|e| e.into_inner()).mark_read(&path);
                             self.step_end(id, &format!("{n} picture{}", if n == 1 { "" } else { "s" }), true);
                             Ok(format!("Shown to you below: {}.", notes.join("; ")))
                         }
@@ -1362,7 +1426,7 @@ impl Run {
                 let res = if is_pdf {
                     let r = crate::pdf::read(&path);
                     if r.is_ok() {
-                        self.ws.lock().expect("ws").mark_read(&path);
+                        self.ws.lock().unwrap_or_else(|e| e.into_inner()).mark_read(&path);
                     }
                     r.map(|t| {
                         let n = t.lines().count();
@@ -1371,7 +1435,7 @@ impl Run {
                 } else if office::is_office(&path) {
                     let r = office::read_any(&path).await;
                     if r.is_ok() {
-                        self.ws.lock().expect("ws").mark_read(&path);
+                        self.ws.lock().unwrap_or_else(|e| e.into_inner()).mark_read(&path);
                     }
                     r.map(|t| {
                         let n = t.lines().count();
@@ -1380,7 +1444,10 @@ impl Run {
                 } else {
                     let offset = c.args.get("offset").and_then(Value::as_u64).unwrap_or(1) as usize;
                     let limit = c.args.get("limit").and_then(Value::as_u64).unwrap_or(2000) as usize;
-                    self.ws.lock().expect("ws").read_file(&path, offset, limit)
+                    self.ws
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .read_file(&path, offset, limit)
                 };
                 match res {
                     Ok((text, n)) => {
@@ -1396,9 +1463,9 @@ impl Run {
             "list_dir" => {
                 let p = Self::arg(c, "path");
                 let path = self.readable(if p.is_empty() { "." } else { p }).await?;
-                let shown = self.ws.lock().expect("ws").shown(&path);
+                let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&path);
                 let id = self.step_start(StepKind::Read, if shown.is_empty() { "." } else { &shown });
-                let r = self.ws.lock().expect("ws").list_dir(&path);
+                let r = self.ws.lock().unwrap_or_else(|e| e.into_inner()).list_dir(&path);
                 self.step_end(
                     id,
                     &format!("{} entries", r.as_ref().map(|s| s.lines().count()).unwrap_or(0)),
@@ -1414,9 +1481,15 @@ impl Run {
                 };
                 let id = self.step_start(StepKind::Search, pat);
                 let r = if pat.contains(['*', '?', '/']) {
-                    self.ws.lock().expect("ws").find_files(pat, under.as_deref())
+                    self.ws
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .find_files(pat, under.as_deref())
                 } else {
-                    self.ws.lock().expect("ws").fuzzy(pat, under.as_deref())
+                    self.ws
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .fuzzy(pat, under.as_deref())
                 };
                 let n = if r.starts_with("no file") { 0 } else { r.lines().count() };
                 self.step_end(id, &format!("{n} files"), true);
@@ -1430,7 +1503,11 @@ impl Run {
                 };
                 let case = c.args.get("case_sensitive").and_then(Value::as_bool).unwrap_or(false);
                 let id = self.step_start(StepKind::Search, q);
-                let r = self.ws.lock().expect("ws").search(q, under.as_deref(), case);
+                let r = self
+                    .ws
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .search(q, under.as_deref(), case);
                 let n = if r.starts_with("no line") { 0 } else { r.lines().count() };
                 self.step_end(id, &format!("{n} places"), true);
                 Ok(r)
@@ -1440,7 +1517,7 @@ impl Run {
                 let path = self.reachable(p).await?;
                 let place = Place::Inside;
                 let pending = {
-                    let ws = self.ws.lock().expect("ws");
+                    let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
                     if c.name == "edit_file" {
                         let all = c.args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
                         ws.prepare_edit(&path, Self::arg(c, "old_text"), Self::arg(c, "new_text"), all)?
@@ -1467,21 +1544,21 @@ impl Run {
                     "write_word" => office::write_docx(&c.args)?,
                     "write_powerpoint" => office::write_pptx(&c.args)?,
                     _ => {
-                        self.ws.lock().expect("ws").may_change(&path)?;
+                        self.ws.lock().unwrap_or_else(|e| e.into_inner()).may_change(&path)?;
                         office::edit_xlsx(&path, &c.args["edits"])?
                     }
                 };
-                let pending = self
-                    .ws
-                    .lock()
-                    .expect("ws")
-                    .prepare_bytes(&path, bytes, summary.clone())?;
+                let pending =
+                    self.ws
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .prepare_bytes(&path, bytes, summary.clone())?;
                 Ok(self.apply(pending, place).await)
             }
             "recalculate_excel" => {
                 let p = Self::arg(c, "path");
                 let path = self.readable(p).await?;
-                let shown = self.ws.lock().expect("ws").shown(&path);
+                let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&path);
                 let id = self.step_start(StepKind::Check, &shown);
                 let r = office::recalculate(&path).await;
                 self.step_end(id, if r.is_ok() { "worked out" } else { "not checked" }, r.is_ok());
@@ -1619,17 +1696,21 @@ impl Run {
                     p => Some(self.reachable(p).await?),
                 };
                 let id = self.step_start(StepKind::Search, &name);
-                let r = self.ws.lock().expect("ws").uses_of(&name, under.as_deref());
+                let r = self
+                    .ws
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .uses_of(&name, under.as_deref());
                 self.step_end(id, "found", true);
                 Ok(r)
             }
             "delete_file" => {
                 let path = self.reachable(Self::arg(c, "path")).await?;
-                self.ws.lock().expect("ws").may_change(&path)?;
-                let shown = self.ws.lock().expect("ws").shown(&path);
+                self.ws.lock().unwrap_or_else(|e| e.into_inner()).may_change(&path)?;
+                let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&path);
                 self.may_change_file("Delete this file?", &shown).await?;
                 let id = self.step_start(StepKind::Change, &format!("delete {shown}"));
-                let r = self.ws.lock().expect("ws").delete(&path);
+                let r = self.ws.lock().unwrap_or_else(|e| e.into_inner()).delete(&path);
                 self.step_end(id, if r.is_ok() { "deleted" } else { "not deleted" }, r.is_ok());
                 r?;
                 self.changed = true;
@@ -1640,14 +1721,14 @@ impl Run {
                 let from = self.reachable(Self::arg(c, "from")).await?;
                 let to = self.reachable(Self::arg(c, "to")).await?;
                 let (sf, st) = {
-                    let ws = self.ws.lock().expect("ws");
+                    let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
                     ws.may_change(&from)?;
                     (ws.shown(&from), ws.shown(&to))
                 };
                 self.may_change_file("Move this file?", &format!("{sf} -> {st}"))
                     .await?;
                 let id = self.step_start(StepKind::Change, &format!("{sf} -> {st}"));
-                let r = self.ws.lock().expect("ws").move_file(&from, &to);
+                let r = self.ws.lock().unwrap_or_else(|e| e.into_inner()).move_file(&from, &to);
                 self.step_end(id, if r.is_ok() { "moved" } else { "not moved" }, r.is_ok());
                 r?;
                 self.changed = true;
@@ -1661,12 +1742,16 @@ impl Run {
                     "" => from.with_extension(&to),
                     p => self.reachable(p).await?,
                 };
-                let shown = self.ws.lock().expect("ws").shown(&from);
+                let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&from);
                 let id = self.step_start(StepKind::Create, &format!("a {to} copy of {shown}"));
                 let r = office::convert(&from, &to).await;
                 self.step_end(id, if r.is_ok() { "converted" } else { "not converted" }, r.is_ok());
                 let (bytes, summary) = r?;
-                let pending = self.ws.lock().expect("ws").prepare_bytes(&target, bytes, summary)?;
+                let pending = self
+                    .ws
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .prepare_bytes(&target, bytes, summary)?;
                 Ok(self.apply(pending, Place::Inside).await)
             }
             "write_pdf" => {
@@ -1675,7 +1760,11 @@ impl Run {
                     return Err("write_pdf makes .pdf files: give a path ending in .pdf".into());
                 }
                 let (bytes, summary) = crate::pdf::from_html(Self::arg(c, "html"), Self::arg(c, "size"))?;
-                let pending = self.ws.lock().expect("ws").prepare_bytes(&path, bytes, summary)?;
+                let pending = self
+                    .ws
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .prepare_bytes(&path, bytes, summary)?;
                 Ok(self.apply(pending, Place::Inside).await)
             }
             "generate_image" => {
@@ -1702,11 +1791,11 @@ impl Run {
                 let r = crate::media::generate(Self::arg(c, "prompt"), size, "gpt-image-1", &key).await;
                 self.step_end(id, if r.is_ok() { "made" } else { "not made" }, r.is_ok());
                 let bytes = r?;
-                let pending = self
-                    .ws
-                    .lock()
-                    .expect("ws")
-                    .prepare_bytes(&path, bytes, format!("picture, {size}"))?;
+                let pending = self.ws.lock().unwrap_or_else(|e| e.into_inner()).prepare_bytes(
+                    &path,
+                    bytes,
+                    format!("picture, {size}"),
+                )?;
                 Ok(self.apply(pending, Place::Inside).await)
             }
             "start_helpers" => {
@@ -1754,7 +1843,7 @@ impl Run {
                     .join("\n"))
             }
             "save_lesson" => {
-                let root = self.ws.lock().expect("ws").root.clone();
+                let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
                 crate::memory::save_lesson(&root, Self::arg(c, "lesson"))?;
                 Ok("Lesson kept for this project.".into())
             }

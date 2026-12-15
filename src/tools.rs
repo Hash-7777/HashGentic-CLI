@@ -421,7 +421,10 @@ impl Workspace {
         if let Some(dir) = p.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        self.undo.lock().expect("undo").keep(&p.path, p.before.clone());
+        self.undo
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keep(&p.path, p.before.clone());
         let tmp = p.path.with_extension(format!(
             "{}hgtmp",
             p.path
@@ -444,7 +447,10 @@ impl Workspace {
         }
         self.may_change(path)?;
         let before = std::fs::read(path).map_err(|e| e.to_string())?;
-        self.undo.lock().expect("undo").keep(path, Some(before));
+        self.undo
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keep(path, Some(before));
         std::fs::remove_file(path).map_err(|e| format!("cannot delete {}: {e}", self.shown(path)))?;
         self.reads.remove(path);
         Ok(())
@@ -463,7 +469,7 @@ impl Workspace {
         }
         let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
         {
-            let mut u = self.undo.lock().expect("undo");
+            let mut u = self.undo.lock().unwrap_or_else(|e| e.into_inner());
             u.keep(to, None);
             u.keep(from, Some(bytes));
         }

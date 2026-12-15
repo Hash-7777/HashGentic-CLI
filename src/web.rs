@@ -268,7 +268,9 @@ fn decode_link(href: &str) -> String {
         let b = enc.as_bytes();
         let mut k = 0;
         while k < b.len() {
-            if b[k] == b'%' && k + 2 < b.len() {
+            // Two hex digits after the mark, checked as bytes first so a
+            // character of another alphabet is never cut in half.
+            if b[k] == b'%' && k + 2 < b.len() && b[k + 1].is_ascii_hexdigit() && b[k + 2].is_ascii_hexdigit() {
                 if let Ok(v) = u8::from_str_radix(&enc[k + 1..k + 3], 16) {
                     out.push(v);
                     k += 3;
@@ -308,6 +310,14 @@ pub fn parse_free(html: &str, most: usize) -> Vec<Hit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_with_a_stray_percent_and_other_alphabets_is_read_safely() {
+        let href = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F%E2%9C%93%\u{e9}x&rut=1";
+        let url = decode_link(href);
+        assert!(url.starts_with("https://example.org/"), "{url}");
+        let _ = decode_link("//duckduckgo.com/l/?uddg=%");
+    }
 
     #[test]
     fn private_addresses_are_refused() {

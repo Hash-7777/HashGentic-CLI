@@ -245,7 +245,8 @@ are kept now and take effect with the real agent.
   auto. Your own `!` commands are yours and are not fenced.
 - **Audit log.** Every permission question and its answer, every command and every
   written file is a line in
-  `~/.hashgentic/audit.log` on your computer.
+  `~/.hashgentic/audit.log` on your computer. An unexpected failure is caught where it
+  happens, shown as a notice, and noted in `~/.hashgentic/crash.log`.
 - **What it is not, yet:** keys saved with `/key` are plain text in
   `~/.hashgentic/keys.toml`, readable by you only, not encrypted; there is no sandbox on
   Windows; the build is not signed.
