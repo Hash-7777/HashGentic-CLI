@@ -108,6 +108,8 @@ pub const ROWS: &[Row] = &[
           help: "The line of keys under the message box." },
     Row { section: "Look", key: "look.mouse", label: "Mouse wheel", choices: &["on", "off"], default: 0,
           help: "Scrolls with the wheel. Off leaves the mouse to your terminal for selecting text." },
+    Row { section: "Look", key: "look.scroll", label: "Scroll speed", choices: &["gentle", "normal", "fast"], default: 0,
+          help: "How far one turn of the wheel moves: one, two or three lines. The view glides there." },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

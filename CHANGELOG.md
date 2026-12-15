@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Scrolling glides: the wheel and page keys set where the view goes, and it moves there at
+  about 60 frames a second, quick at first and settling softly. The wheel moves one line a
+  turn by default (Settings, Look, Scroll speed: gentle, normal or fast).
 - When the model ran the tests itself after its last change and they passed, the run shows
   the proven mark with that command, as it does for the tests HashGentic runs.
 - The speed reading is written after the answer ends, never inside its last line.

@@ -91,6 +91,8 @@ pub struct App {
     pub expand_thinking: bool,
     /// Lines scrolled up from the bottom; 0 follows the conversation.
     pub scroll: usize,
+    /// Where the view is gliding to; `scroll` moves toward it a little each frame.
+    pub scroll_goal: usize,
     pub last_total: usize,
     pub new_below: bool,
     pub note: Option<(String, Instant)>,
@@ -160,6 +162,7 @@ impl App {
             popup_selected: 0,
             expand_thinking: false,
             scroll: 0,
+            scroll_goal: 0,
             last_total: 0,
             new_below: false,
             note: None,
@@ -385,18 +388,49 @@ impl App {
             return;
         }
         match m.kind {
-            MouseEventKind::ScrollUp => self.scroll_by(3),
-            MouseEventKind::ScrollDown => self.scroll_by(-3),
+            MouseEventKind::ScrollUp => self.scroll_by(self.wheel_lines()),
+            MouseEventKind::ScrollDown => self.scroll_by(-self.wheel_lines()),
             _ => {}
         }
     }
 
+    /// Lines one turn of the wheel moves (Settings, Look, Scroll speed).
+    fn wheel_lines(&self) -> i64 {
+        match self.settings.word("look.scroll") {
+            "fast" => 3,
+            "normal" => 2,
+            _ => 1,
+        }
+    }
+
+    /// Moves where the view is going; the frames glide it there.
     pub fn scroll_by(&mut self, d: i64) {
-        let s = (self.scroll as i64 + d).max(0) as usize;
-        self.scroll = s;
+        let s = (self.scroll_goal as i64 + d).max(0) as usize;
+        self.scroll_goal = s;
+        if !self.motion() {
+            self.scroll = s;
+        }
         if s == 0 {
             self.new_below = false;
         }
+        self.dirty = true;
+    }
+
+    /// Whether the view is still gliding toward where it was sent.
+    pub fn scrolling(&self) -> bool {
+        self.scroll != self.scroll_goal
+    }
+
+    /// One frame of the glide: a third of the way that is left, at least a
+    /// line, so a long jump starts quick and settles softly.
+    pub fn glide(&mut self) {
+        let (now, goal) = (self.scroll as i64, self.scroll_goal as i64);
+        if now == goal {
+            return;
+        }
+        let left = goal - now;
+        let step = (left.abs() / 3).max(1) * left.signum();
+        self.scroll = (now + step) as usize;
         self.dirty = true;
     }
 
@@ -513,7 +547,7 @@ impl App {
             }
             KeyCode::PageUp => self.scroll_by(10),
             KeyCode::PageDown => self.scroll_by(-10),
-            KeyCode::End if ctrl => self.scroll_by(-(self.scroll as i64)),
+            KeyCode::End if ctrl => self.scroll_by(-(self.scroll_goal as i64)),
             KeyCode::Home if ctrl => self.scroll_by(100_000),
             KeyCode::Enter if shift || alt => self.composer.insert("\n"),
             KeyCode::Char('j') if ctrl => self.composer.insert("\n"),
@@ -628,8 +662,8 @@ impl App {
             self.stop("stopped, everything done so far is kept");
             return;
         }
-        if self.scroll > 0 {
-            self.scroll_by(-(self.scroll as i64));
+        if self.scroll_goal > 0 {
+            self.scroll_by(-(self.scroll_goal as i64));
             return;
         }
         let double = self.last_esc.is_some_and(|t| t.elapsed() < Duration::from_millis(600));
@@ -743,6 +777,7 @@ impl App {
 
     fn follow(&mut self) {
         self.scroll = 0;
+        self.scroll_goal = 0;
         self.new_below = false;
     }
 

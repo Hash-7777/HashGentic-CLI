@@ -211,13 +211,16 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
     }
 
     let mut events = EventStream::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(33));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_frame = Instant::now() - Duration::from_secs(1);
     let mut failed_frames = 0u32;
     let result = loop {
         // Live parts (the timer, the beat) need a frame a few times a second;
         // everything else is drawn only when something changed.
+        // A gliding view takes a frame every 16 ms, about 60 a second.
+        let gliding = app.scrolling() && last_frame.elapsed() >= Duration::from_millis(16);
+        if gliding {
+            app.glide();
+        }
         let due = app.dirty || (app.animating() && last_frame.elapsed() >= Duration::from_millis(100));
         if due {
             if !full {
@@ -269,7 +272,7 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
                     guarded(&mut app, |a| a.on_msg(m));
                 }
             }
-            _ = tick.tick() => {}
+            _ = tokio::time::sleep(Duration::from_millis(if app.scrolling() { 16 } else { 33 })) => {}
         }
     };
     restore(full);

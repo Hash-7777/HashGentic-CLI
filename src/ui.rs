@@ -416,15 +416,16 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect, from: usize) {
     let total = lines.len();
     let h = area.height as usize;
     // Keep the view still while new lines arrive below a scrolled-up view.
-    if app.scroll > 0 && total > app.last_total {
-        app.scroll += total - app.last_total;
+    if app.scroll_goal > 0 && total > app.last_total {
+        let more = total - app.last_total;
+        app.scroll += more;
+        app.scroll_goal += more;
         app.new_below = true;
     }
     app.last_total = total;
     let max_scroll = total.saturating_sub(h);
-    if app.scroll > max_scroll {
-        app.scroll = max_scroll;
-    }
+    app.scroll = app.scroll.min(max_scroll);
+    app.scroll_goal = app.scroll_goal.min(max_scroll);
     let end = total - app.scroll;
     let start = end.saturating_sub(h);
     let visible: Vec<Line> = lines[start..end].to_vec();

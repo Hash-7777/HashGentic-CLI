@@ -318,3 +318,39 @@ fn a_long_run_of_steps_reads_as_one_quiet_list() {
     assert!(s.contains("ran        python3 -c \"import openpyxl  +3 lines"), "{s}");
     insta::assert_snapshot!(s);
 }
+
+#[test]
+fn the_wheel_glides_the_view_and_settles_on_the_line() {
+    let mut a = app();
+    a.scroll_by(30);
+    assert_eq!(a.scroll, 0, "the view starts where it was and glides");
+    assert!(a.scrolling());
+    let mut frames = 0;
+    let mut last = 0;
+    while a.scrolling() {
+        a.glide();
+        assert!(a.scroll > last, "every frame moves on");
+        last = a.scroll;
+        frames += 1;
+        assert!(frames < 40, "the glide ends");
+    }
+    assert_eq!(a.scroll, 30);
+    a.scroll_by(-30);
+    while a.scrolling() {
+        a.glide();
+    }
+    assert_eq!(a.scroll, 0);
+}
+
+#[test]
+fn the_gentle_wheel_moves_one_line_a_turn() {
+    use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    let mut a = app();
+    a.on_mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: 0,
+        row: 0,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(a.scroll_goal, 1);
+}

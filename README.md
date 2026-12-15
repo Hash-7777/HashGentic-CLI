@@ -190,7 +190,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 | `ctrl+r` | search your past messages |
 | `up`, `down` | past messages; scroll at the edges |
 | `tab`, `right` | take the faint prediction |
-| `page up`, `page down`, wheel | scroll; new lines below never move what you are reading |
+| `page up`, `page down`, wheel | scroll, gliding to the line; new lines below never move what you are reading |
 | `ctrl+c` | stop, clear, or twice to leave |
 | `@` | add a file from the project, by a few letters of its name |
 | `!` | run your own command, like `!git status` |
@@ -215,7 +215,7 @@ Type `/` and a few letters; the list narrows as you type.
 | How it works | fit to the model's size, prove with tests, a second look at big changes, helpers, project notes |
 | Permissions | permission level, sandbox, network for commands, audit log |
 | Context | when older steps are summed up, what is kept |
-| Look | five themes, three styles of lines and marks, full screen or terminal scroll, motion, text prediction, model graphs, key hints, mouse wheel, notch alerts |
+| Look | five themes, three styles of lines and marks, full screen or terminal scroll, motion, text prediction, model graphs, key hints, mouse wheel and its speed, notch alerts |
 
 **Themes:** Gold, Ivory (for light terminals), Slate, Forest, and Plain in your
 terminal's own colours. **Lines and marks:** thin, double or plain ASCII. The font itself is
