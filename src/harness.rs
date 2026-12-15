@@ -2173,7 +2173,7 @@ impl Run {
                     }
                     Err(e) => {
                         let why = if e.contains("slow down") {
-                            "paused: the page asked to slow down"
+                            "paused: page busy"
                         } else {
                             "no results"
                         };
