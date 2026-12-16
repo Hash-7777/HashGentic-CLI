@@ -18,7 +18,7 @@ One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemet
 <img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&logo=apple&logoColor=c9d1d9">
 <img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square&logo=windows&logoColor=c9d1d9">
 <img alt="Written in Rust" src="https://img.shields.io/badge/Rust-2d333b?style=flat-square&logo=rust&logoColor=c9d1d9">
-<img alt="Version 1.1.0" src="https://img.shields.io/badge/v1.1.0-2d333b?style=flat-square">
+<img alt="Version 1.1.1" src="https://img.shields.io/badge/v1.1.1-2d333b?style=flat-square">
 <a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/Hash-7777/HashGentic-CLI/total?style=flat-square&label=downloads&color=2d333b&labelColor=2d333b&logo=github&logoColor=c9d1d9"></a>
 
 </div>

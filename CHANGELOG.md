@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 — 17 December 2026
 
 - The installers fetch the latest full release (never a test version), and the macOS and Linux
   one no longer prints a harmless download error on the way. The checks now run the real
