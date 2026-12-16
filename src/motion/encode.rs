@@ -11,6 +11,29 @@ use tokio::sync::mpsc::Receiver;
 const PHONE_LIMIT: u64 = 29_000_000;
 
 impl Preset {
+    // Read only the header. A different layout must be drawn again at the right shape.
+    fn check_frame(self, bytes: &[u8]) -> Result<()> {
+        let format = if self.needs_png() {
+            image::ImageFormat::Png
+        } else {
+            image::ImageFormat::Jpeg
+        };
+        let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+        let (w, h) = reader
+            .into_dimensions()
+            .map_err(|_| Error::other("Could not read the film frame."))?;
+        let actual = u64::from(w) * u64::from(self.height);
+        let expected = u64::from(h) * u64::from(self.width);
+        // Allow a single pixel of rounding when fitting a frame to the output.
+        if w == 0 || h == 0 || actual.abs_diff(expected) > u64::from(w.max(h)) {
+            return Err(Error::other(format!(
+                "Lay out the film at {} by {} before encoding. The frame is {w} by {h}.",
+                self.width, self.height
+            )));
+        }
+        Ok(())
+    }
+
     fn output(self) -> &'static str {
         match self.codec {
             Codec::ProRes(_) => "film.mov",
@@ -274,9 +297,7 @@ pub async fn encode(
                 .recv()
                 .await
                 .ok_or_else(|| Error::other("The film stopped before the last frame."))?;
-            if bytes.is_empty() {
-                return Err(Error::other("A film frame was empty."));
-            }
+            preset.check_frame(&bytes)?;
             input.write_all(&bytes).await?;
         }
         Ok::<_, Error>(())
@@ -334,6 +355,19 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn every_frame_must_match_the_layout() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(320, 180)
+            .write_to(&mut bytes, image::ImageFormat::Jpeg)
+            .unwrap();
+        let wide = Preset::new("landscape-4k", (320, 180), 30).unwrap();
+        let tall = Preset::new("reel", (320, 180), 30).unwrap();
+        assert!(wide.check_frame(bytes.get_ref()).is_ok());
+        assert!(tall.check_frame(bytes.get_ref()).is_err());
+        assert!(wide.check_frame(&[]).is_err());
     }
 
     #[test]

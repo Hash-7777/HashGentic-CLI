@@ -11,9 +11,13 @@ fn run(program: &Path, args: &[&str], input: &Path, tail: &[&str]) -> Vec<u8> {
     result.stdout
 }
 
-fn frame(n: u32, png: bool) -> Vec<u8> {
-    let pic = RgbaImage::from_fn(320, 180, |x, y| {
-        let r = (x as i32 - 40 - 4 * n as i32).pow(2) + (y as i32 - 90).pow(2);
+fn frame(n: u32, preset: Preset) -> Vec<u8> {
+    let (w, h) = preset.size();
+    // Draw in the target aspect ratio at a small size to keep the live test quick.
+    let (width, height) = (320 * w / w.max(h), 320 * h / w.max(h));
+    let center = 40 + (width - 80) * n / 60;
+    let pic = RgbaImage::from_fn(width, height, |x, y| {
+        let r = (x as i32 - center as i32).pow(2) + (y as i32 - (height / 2) as i32).pow(2);
         if r < 32 * 32 {
             Rgba([255, 173, 59, 255])
         } else if r < 36 * 36 {
@@ -24,7 +28,7 @@ fn frame(n: u32, png: bool) -> Vec<u8> {
     });
     let mut buf = Cursor::new(Vec::new());
     let image = DynamicImage::ImageRgba8(pic);
-    if png {
+    if preset.needs_png() {
         image.write_to(&mut buf, ImageFormat::Png).unwrap();
     } else {
         image.to_rgb8().write_to(&mut buf, ImageFormat::Jpeg).unwrap();
@@ -46,15 +50,13 @@ async fn every_preset() {
         &wav,
         &[],
     );
-    let png: Vec<_> = (0..60).map(|n| frame(n, true)).collect();
-    let jpeg: Vec<_> = (0..60).map(|n| frame(n, false)).collect();
     for &name in NAMES {
         eprintln!("Encoding {name}");
         let p = Preset::new(name, (320, 180), 30).unwrap();
         let (tx, rx) = tokio::sync::mpsc::channel(2);
         let send = async {
-            for frame in if p.needs_png() { &png } else { &jpeg } {
-                if tx.send(frame.clone()).await.is_err() {
+            for n in 0..60 {
+                if tx.send(frame(n, p)).await.is_err() {
                     break;
                 }
             }
@@ -85,25 +87,35 @@ async fn every_preset() {
             assert_eq!(info["streams"][1]["sample_rate"], "48000");
             assert_eq!(info["streams"][1]["channels"], 2);
         }
+        let bytes = run(
+            &ff,
+            &["-v", "error", "-i"],
+            &input,
+            &[
+                "-vf",
+                "select=eq(n\\,29),scale=320:-1",
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "png",
+                "pipe:1",
+            ],
+        );
+        let still = image::load_from_memory(&bytes).unwrap().to_rgb8();
+        let gold = |x, y| {
+            let [r, g, b] = still.get_pixel(x, y).0;
+            r > 200 && g > 100 && b < 130
+        };
+        let width = (0..still.width()).filter(|&x| gold(x, still.height() / 2)).count();
+        let height = (0..still.height()).filter(|&y| gold(still.width() / 2, y)).count();
+        assert!(
+            width > 50 && width.abs_diff(height) <= 5,
+            "{name} circle measured {width} by {height}"
+        );
         if let Some(dir) = std::env::var_os("FILM_STILLS") {
             fs::create_dir_all(&dir).unwrap();
-            let bytes = run(
-                &ff,
-                &["-v", "error", "-i"],
-                &input,
-                &[
-                    "-vf",
-                    "select=eq(n\\,29),scale=320:-1",
-                    "-frames:v",
-                    "1",
-                    "-f",
-                    "image2pipe",
-                    "-c:v",
-                    "png",
-                    "pipe:1",
-                ],
-            );
-            image::load_from_memory(&bytes).unwrap();
             fs::write(Path::new(&dir).join(format!("{name}.png")), bytes).unwrap();
         }
     }
