@@ -6,7 +6,15 @@ $ErrorActionPreference = "Stop"
 $repo = "Hash-7777/HashGentic-CLI"
 $dir = Join-Path $env:LOCALAPPDATA "HashGentic"
 
-$tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
+# The latest full release: the release page's redirect names it, with no
+# request limit; GitHub's API is the fallback.
+$tag = $null
+try {
+  $r = Invoke-WebRequest "https://github.com/$repo/releases/latest" -UseBasicParsing -Method Head
+  $uri = if ($r.BaseResponse.ResponseUri) { $r.BaseResponse.ResponseUri.AbsoluteUri } else { $r.BaseResponse.RequestMessage.RequestUri.AbsoluteUri }
+  if ($uri -match '/releases/tag/([^/?#]+)') { $tag = $Matches[1] }
+} catch {}
+if (-not $tag) { $tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name }
 $name = "hashgentic-$tag-windows-x86_64"
 $base = "https://github.com/$repo/releases/download/$tag"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid())

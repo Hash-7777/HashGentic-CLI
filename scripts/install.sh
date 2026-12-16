@@ -28,9 +28,14 @@ case "$(uname -m)" in
   *) echo "No build for $(uname -m) yet. Build from source: cargo install --git https://github.com/$repo" >&2; exit 1 ;;
 esac
 
-# The latest full release, read whole first so nothing is cut off mid-download.
-meta=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")
-tag=$(printf '%s\n' "$meta" | grep -m1 '"tag_name"' | cut -d'"' -f4)
+# The latest full release: the release page's redirect names it, with no
+# request limit; GitHub's API, read whole, is the fallback.
+tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" 2>/dev/null \
+  | sed -n 's#.*/releases/tag/##p')
+if [ -z "$tag" ]; then
+  meta=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" || true)
+  tag=$(printf '%s\n' "$meta" | grep -m1 '"tag_name"' | cut -d'"' -f4)
+fi
 [ -n "$tag" ] || { echo "No release found." >&2; exit 1; }
 name="hashgentic-$tag-$os-$arch"
 base="https://github.com/$repo/releases/download/$tag"

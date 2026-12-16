@@ -2,8 +2,9 @@
 
 ## 1.1.1 — 17 December 2026
 
-- The installers fetch the latest full release (never a test version), and the macOS and Linux
-  one no longer prints a harmless download error on the way. The checks now run the real
+- The installers fetch the latest full release (never a test version), find it even when
+  GitHub's request limit for a network is used up, and the macOS and Linux one no longer prints
+  a harmless download error on the way. The checks now run the real
   one-line install on every system.
 - Lighter requests: the tools for the computer and its devices are offered only when the
   conversation is about them (and stay once used), so a coding request carries about a third
