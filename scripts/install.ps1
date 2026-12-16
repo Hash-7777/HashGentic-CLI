@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 $repo = "Hash-7777/HashGentic-CLI"
 $dir = Join-Path $env:LOCALAPPDATA "HashGentic"
 
-$tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases")[0].tag_name
+$tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
 $name = "hashgentic-$tag-windows-x86_64"
 $base = "https://github.com/$repo/releases/download/$tag"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid())

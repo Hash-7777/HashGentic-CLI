@@ -28,7 +28,9 @@ case "$(uname -m)" in
   *) echo "No build for $(uname -m) yet. Build from source: cargo install --git https://github.com/$repo" >&2; exit 1 ;;
 esac
 
-tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases" | grep -m1 '"tag_name"' | cut -d'"' -f4)
+# The latest full release, read whole first so nothing is cut off mid-download.
+meta=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")
+tag=$(printf '%s\n' "$meta" | grep -m1 '"tag_name"' | cut -d'"' -f4)
 [ -n "$tag" ] || { echo "No release found." >&2; exit 1; }
 name="hashgentic-$tag-$os-$arch"
 base="https://github.com/$repo/releases/download/$tag"

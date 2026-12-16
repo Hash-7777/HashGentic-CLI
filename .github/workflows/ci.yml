@@ -47,6 +47,19 @@ jobs:
           set -e
           echo "exit code $code"
           test "$code" = "2"
+      - name: The one-line install works from the latest release (macOS, Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/hg-install"
+          HASHGENTIC_INSTALL_DIR="$dir" PATH="$dir:$PATH" sh scripts/install.sh
+          "$dir/hashgentic" --version
+      - name: The one-line install works from the latest release (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          ./scripts/install.ps1
+          & "$env:LOCALAPPDATA\HashGentic\hashgentic.exe" --version
 
   sandbox-linux:
     runs-on: ubuntu-latest
