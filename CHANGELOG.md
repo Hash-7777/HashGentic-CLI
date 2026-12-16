@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- More commands count as deleting and are asked about every time in auto: removing Time Machine
+  snapshots, emptying the Recycle Bin, prune and cleanup commands of package and container
+  tools, and a deleting command passed to a shell as text.
 - Looks after your computer, read-only: system_facts (overview, storage, network, power,
   Bluetooth, printers, start-up items, disks), storage_map (biggest first, labelled), read_logs
   (system errors, one app, crash reports), network_check, and discover_devices (TVs, speakers,

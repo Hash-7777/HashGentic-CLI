@@ -499,9 +499,18 @@ pub fn deletes_files(command: &str) -> bool {
         .any(|w| {
             let Some(head) = w.first() else { return false };
             let name = head.rsplit(['/', '\\']).next().unwrap_or(head);
+            let has = |x: &str| w.iter().skip(1).any(|a| a == x);
             DELETERS.contains(&name)
                 || (name == "find" && w.iter().any(|x| x == "-delete"))
                 || (name == "git" && w.get(1).is_some_and(|x| x == "clean"))
+                || (name == "tmutil" && w.get(1).is_some_and(|x| x.starts_with("delete") || x.starts_with("thin")))
+                || name == "clear-recyclebin"
+                || (matches!(name, "docker" | "podman" | "brew" | "npm" | "yarn" | "pnpm" | "pip" | "pip3")
+                    && (has("prune") || has("cleanup") || has("purge") || has("clean")))
+                // A shell given a command line: what it runs is judged too.
+                || (matches!(name, "sh" | "bash" | "zsh" | "dash" | "cmd" | "cmd.exe" | "powershell" | "pwsh")
+                    && w.iter().position(|x| matches!(x.as_str(), "-c" | "/c" | "-command"))
+                        .is_some_and(|i| deletes_files(&w[i + 1..].join(" "))))
         })
 }
 
@@ -2774,6 +2783,19 @@ mod tests {
             assert!(deletes_files(c), "{c}");
         }
         for c in [
+            "tmutil deletelocalsnapshots /",
+            "Clear-RecycleBin -Force",
+            "docker system prune -a",
+            "brew cleanup",
+            "bash -c \"rm -rf build\"",
+            "powershell -Command Remove-Item -Recurse x",
+        ] {
+            assert!(deletes_files(c), "{c}");
+        }
+        for c in [
+            "tmutil listlocalsnapshots /",
+            "bash -c \"ls -la\"",
+            "docker ps",
             "mv a ~/.Trash/a",
             "ls -la",
             "find . -name x",
