@@ -57,6 +57,10 @@ pub const COMMANDS: &[Command] = &[
         help: "send the oldest queued message to the running task now (ctrl+s)",
     },
     Command {
+        name: "devices",
+        help: "TVs and streamers used from here; forget one or all",
+    },
+    Command {
         name: "memory",
         help: "what is kept about you; forget one fact or all",
     },

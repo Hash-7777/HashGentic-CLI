@@ -1004,6 +1004,44 @@ impl App {
                 self.used = 0;
                 self.say("new conversation");
             }
+            "devices" => {
+                let (sub, rest) = arg.trim().split_once(' ').unwrap_or((arg.trim(), ""));
+                if sub == "forget" {
+                    match crate::connect::forget_device(rest) {
+                        Ok(n) => self.card("Devices", vec![("forgotten".into(), n.to_string())], None),
+                        Err(e) => self.card("Devices", vec![], Some(&e)),
+                    }
+                    return;
+                }
+                let all = crate::connect::known();
+                if all.is_empty() {
+                    self.card(
+                        "Devices",
+                        vec![],
+                        Some("No device used yet. Ask about your TV or streamer, or which devices are on your Wi-Fi."),
+                    );
+                    return;
+                }
+                let rows = all
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| {
+                        (
+                            format!("{}  {}", i + 1, d.kind),
+                            if d.name.is_empty() {
+                                d.host.clone()
+                            } else {
+                                format!("{}   {}", d.name, d.host)
+                            },
+                        )
+                    })
+                    .collect();
+                self.card(
+                    "Devices",
+                    rows,
+                    Some("Used from here, kept on this computer. Forget one: /devices forget 2. All: /devices forget all."),
+                );
+            }
             "memory" => {
                 let (sub, rest) = arg.trim().split_once(' ').unwrap_or((arg.trim(), ""));
                 if sub == "forget" {

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- TVs and streamers on the home network (device_control): a Roku (info, apps, what is playing,
+  remote keys, opening apps), a Chromecast or Google TV (info), and an Android TV through adb
+  (pairing with the TV's code, info, apps, keys, opening apps, restart). Reading asks nothing,
+  keys and apps ask once a session per device, power and restart every time. install_tool
+  offers adb with a yes first. /devices lists the devices used and forgets them.
 - Guided fixes for your computer from a fixed list (propose_fix): each shows what will change,
   the command, whether a password is needed, the undo and the risk before it runs, and asks in
   manual and auto. Steps that need a password are shown for you to run (admin_handoff). Fixes
