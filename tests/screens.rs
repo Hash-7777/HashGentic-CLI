@@ -453,8 +453,10 @@ fn compacting_shows_three_steps_then_before_and_after() {
     let mid = shot(&mut a, 90, 16);
     assert!(mid.contains("compacting the conversation"), "{mid}");
     let k = hashgentic::app::short_count;
+    // The tick is the theme's: a plain one on the old Windows console.
+    let tick = a.theme.tick();
     assert!(
-        mid.contains("✓  shrank old command output") && mid.contains(&format!("-{}", k(18_100))),
+        mid.contains(&format!("{tick}  shrank old command output")) && mid.contains(&format!("-{}", k(18_100))),
         "{mid}"
     );
     assert!(

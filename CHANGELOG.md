@@ -2,6 +2,8 @@
 
 ## 1.1.0 — 17 December 2026
 
+- On Windows the model meter waits longer for PowerShell and netstat on a slow or busy machine,
+  so the processor and memory graph fills there too.
 - Apple TV joins device_control through pyatv: pairing with the PIN the TV shows, info, what
   is playing, power state, apps, opening an app, remote keys, volume, power on and off.
   install_tool offers pyatv (through pipx) with a yes first. Not yet run against a real Apple TV.

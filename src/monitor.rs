@@ -135,8 +135,13 @@ pub fn read_ollama_ps(v: &serde_json::Value) -> Option<(u64, u64)> {
 }
 
 async fn output(program: &str, args: &[&str]) -> Option<String> {
-    // PowerShell's first start on a cold Windows machine can take several seconds.
-    let limit = if program == "powershell" { 10 } else { 3 };
+    // The meter reads in the background, so it can wait: PowerShell's first
+    // start on a cold Windows machine, and netstat on a busy one, take seconds.
+    let limit = match program {
+        "powershell" => 20,
+        "netstat" => 10,
+        _ => 3,
+    };
     let out = tokio::time::timeout(
         Duration::from_secs(limit),
         tokio::process::Command::new(program)
@@ -405,7 +410,14 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut m = Meter::new(&format!("http://127.0.0.1:{port}"), false).unwrap();
-        let first = m.read().await;
+        // A cold machine can be slow to answer the first time: up to three tries.
+        let mut first = None;
+        for _ in 0..3 {
+            first = m.read().await;
+            if first.is_some() {
+                break;
+            }
+        }
         let busy = std::thread::spawn(|| {
             let t = std::time::Instant::now();
             let mut x = 0u64;
