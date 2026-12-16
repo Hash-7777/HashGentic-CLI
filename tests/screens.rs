@@ -480,3 +480,32 @@ fn compacting_shows_three_steps_then_before_and_after() {
         "{end}"
     );
 }
+
+#[test]
+fn long_answer_choices_wrap_instead_of_being_cut() {
+    let hint = "write the file fresh with write_file, add the function, and run a quick check of all six tests";
+    for width in [100u16, 56] {
+        let mut a = app();
+        a.transcript.push(Kind::Question {
+            id: 8,
+            question: "How should I go on?".into(),
+            choices: vec![Choice {
+                label: "Create textutil.py here".into(),
+                hint: hint.into(),
+            }],
+            selected: 0,
+            answer: None,
+        });
+        let s = shot(&mut a, width, 24);
+        let joined: String = s
+            .lines()
+            .map(|l| l.trim_matches('"').trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            joined.contains("all six tests"),
+            "the whole hint shows at {width}:\n{s}"
+        );
+        assert!(joined.contains("Type my own answer"), "{s}");
+    }
+}

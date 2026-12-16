@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A question's answers wrap instead of being cut at the right edge; on a narrow window each
+  answer's note sits under it.
 - Files are read and edited as text whether they are stored as UTF-8, UTF-8 with a byte-order
   mark or UTF-16, and written back the same way; a new file takes the line endings the project
   asks for (.gitattributes, .editorconfig, or files like it). On Windows, a file name Windows

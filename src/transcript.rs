@@ -458,18 +458,33 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
                     };
                     let on = i == *selected;
                     let mark = if on { t.marks.prompt } else { ' ' };
-                    let mut spans = vec![
+                    let mut lead = vec![
                         pad(),
                         Span::styled(
                             format!("{mark} {}  ", i + 1),
                             if on { t.gold_bright() } else { t.dim() },
                         ),
-                        Span::styled(format!("{label:<26}"), if on { t.gold_bright() } else { t.text() }),
                     ];
-                    if !hint.is_empty() && width >= 70 {
-                        spans.push(Span::styled(hint, t.dim()));
+                    let label_style = if on { t.gold_bright() } else { t.text() };
+                    let num_w = 3 + (i + 1).to_string().len();
+                    // Wide: the hint in a column of its own, wrapping under itself.
+                    // Narrow, or a long label: the hint wraps under the label.
+                    let col = 26;
+                    let wide = width >= 70 && w(&label) < col;
+                    let mut body = Vec::new();
+                    if wide {
+                        lead.push(Span::styled(format!("{label:<col$}"), label_style));
+                    } else {
+                        body.push(Span::styled(label.clone(), label_style));
+                        if !hint.is_empty() {
+                            body.push(Span::raw("  "));
+                        }
                     }
-                    out.push(Line::from(spans));
+                    if !hint.is_empty() {
+                        body.push(Span::styled(hint, t.dim()));
+                    }
+                    let hang = ind + num_w + if wide { col } else { 0 };
+                    out.extend(wrap::wrap_spans(&body, width.saturating_sub(2), Some(lead), hang));
                 }
                 out.push(Line::default());
                 out.push(Line::from(vec![
