@@ -28,6 +28,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("cast", "Chromecast or Google TV: info"),
     ("lg", "LG webOS TV: pair (accept on the TV screen), info, software, apps, playing, launch (app id), notify (a short message), key (volumeup, volumedown, mute, unmute, play, pause, stop, poweroff)"),
     ("samsung", "Samsung TV: pair (allow on the TV screen), info, apps, launch (app id), key (home, back, select, up, down, left, right, play, pause, volumeup, volumedown, volumemute, source, power)"),
+    ("apple", "Apple TV through pyatv: pair then pair_pin (the PIN on the TV), info, playing, power, apps, launch (app id), key (up, down, left, right, select, menu, home, play, pause, play_pause, next, previous, volume_up, volume_down, poweroff, poweron)"),
     ("android", "Android TV or Google TV through adb: pair (value: port and code shown on the TV), connect (value: port), info, apps, key (Home, Back, Select, Up, Down, Left, Right, Play, VolumeUp, VolumeDown, VolumeMute, Power), launch (app package), reboot"),
 ];
 
@@ -49,7 +50,8 @@ pub fn home_address(host: &str) -> Result<Ipv4Addr, String> {
 pub fn weight(kind: &str, action: &str, value: &str) -> Weight {
     match (kind, action) {
         (_, "info" | "apps" | "playing" | "software") => Weight::Read,
-        (_, "reboot" | "pair") => Weight::Change,
+        (_, "reboot" | "pair" | "pair_pin") => Weight::Change,
+        (_, "power") => Weight::Read,
         (_, "key") if matches!(value.to_lowercase().as_str(), "poweroff" | "power" | "poweron") => Weight::Change,
         (_, "notify") => Weight::Remote,
         _ => Weight::Remote,
@@ -358,14 +360,174 @@ pub async fn android(ip: Ipv4Addr, port: u16, action: &str, value: &str) -> Resu
     }
 }
 
-/// The install of a helper tool on this system, when known: the command and
-/// whether it needs an administrator.
-pub fn install_command(tool: &str) -> Option<(String, bool)> {
+/// The install of a helper tool on this system, when known: its commands in
+/// order, and whether it needs an administrator (then the person runs it).
+pub fn install_plan(tool: &str) -> Option<(Vec<Vec<String>>, bool)> {
+    let line = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    let mac = cfg!(target_os = "macos");
     match tool {
-        "adb" if cfg!(target_os = "macos") => Some(("brew install --cask android-platform-tools".into(), false)),
-        "adb" if cfg!(windows) => Some(("winget install --id Google.PlatformTools -e".into(), false)),
-        "adb" => Some(("sudo apt install -y adb".into(), true)),
+        "adb" if mac => Some((vec![line("brew install --cask android-platform-tools")], false)),
+        "adb" if cfg!(windows) => Some((vec![line("winget install --id Google.PlatformTools -e")], false)),
+        "adb" => Some((vec![line("sudo apt install -y adb")], true)),
+        "pyatv" if crate::host::on_path("pipx") => Some((vec![line("pipx install pyatv")], false)),
+        "pyatv" if mac && crate::host::on_path("brew") => {
+            Some((vec![line("brew install pipx"), line("pipx install pyatv")], false))
+        }
+        "pyatv" if cfg!(windows) => {
+            let py = if crate::host::on_path("py") { "py" } else { "python" };
+            Some((vec![line(&format!("{py} -m pip install --user pyatv"))], false))
+        }
+        "pyatv" => Some((vec![line("sudo apt install -y pipx"), line("pipx install pyatv")], true)),
         _ => None,
+    }
+}
+
+/// An install plan as the person reads it.
+pub fn shown_plan(steps: &[Vec<String>]) -> String {
+    steps.iter().map(|s| s.join(" ")).collect::<Vec<_>>().join(" && ")
+}
+
+// ── Apple TV, through pyatv's atvremote ─────────────────────────────────────
+
+/// Where pyatv's atvremote is: on the search path, or where pipx puts it.
+pub fn atvremote() -> Option<std::path::PathBuf> {
+    if crate::host::on_path("atvremote") {
+        return Some("atvremote".into());
+    }
+    let home = crate::ui::home_dir()?;
+    let p = home
+        .join(".local")
+        .join("bin")
+        .join(if cfg!(windows) { "atvremote.exe" } else { "atvremote" });
+    p.is_file().then_some(p)
+}
+
+const APPLE_KEYS: &[&str] = &[
+    "up",
+    "down",
+    "left",
+    "right",
+    "select",
+    "menu",
+    "home",
+    "play",
+    "pause",
+    "play_pause",
+    "next",
+    "previous",
+    "volume_up",
+    "volume_down",
+];
+
+/// The atvremote arguments for an action on the Apple TV at `ip`.
+pub fn apple_args(ip: Ipv4Addr, action: &str, value: &str) -> Result<Vec<String>, String> {
+    let mut args = vec!["-s".to_string(), ip.to_string()];
+    let v = value.trim().to_lowercase().replace([' ', '-'], "_");
+    match action {
+        "info" => args.push("device_info".into()),
+        "playing" => args.push("playing".into()),
+        "power" => args.push("power_state".into()),
+        "apps" => args.push("app_list".into()),
+        "key" if v == "poweroff" || v == "turn_off" => args.push("turn_off".into()),
+        "key" if v == "poweron" || v == "turn_on" => args.push("turn_on".into()),
+        "key" => {
+            let k = APPLE_KEYS.iter().find(|k| **k == v).ok_or_else(|| {
+                format!(
+                    "an Apple TV key is one of {}, poweroff or poweron",
+                    APPLE_KEYS.join(", ")
+                )
+            })?;
+            args.push((*k).into());
+        }
+        "launch" => {
+            let id = value.trim();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+                return Err("launch takes an app id from apps, like com.example.app".into());
+            }
+            args.push(format!("launch_app={id}"));
+        }
+        other => return Err(format!("an Apple TV does not do {other} here")),
+    }
+    Ok(args)
+}
+
+/// Pairings waiting for the PIN the Apple TV shows, by address.
+static PAIRING: std::sync::OnceLock<tokio::sync::Mutex<std::collections::HashMap<Ipv4Addr, tokio::process::Child>>> =
+    std::sync::OnceLock::new();
+
+/// One action on an Apple TV. Pairing takes two steps: `pair` asks the TV to
+/// show a PIN, and `pair_pin` (value: the PIN) finishes it; pyatv keeps the result.
+pub async fn apple(ip: Ipv4Addr, action: &str, value: &str) -> Result<String, String> {
+    let Some(prog) = atvremote() else {
+        return Err("pyatv, the tool for Apple TV, is not on this computer: offer install_tool with tool pyatv".into());
+    };
+    let waiting = PAIRING.get_or_init(Default::default);
+    match action {
+        "pair" => {
+            let mut c = tokio::process::Command::new(&prog);
+            c.args(["-s", &ip.to_string(), "--protocol", "companion", "pair"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true);
+            let child = c.spawn().map_err(|e| format!("atvremote could not start: {e}"))?;
+            if let Some(mut old) = waiting.lock().await.insert(ip, child) {
+                let _ = old.kill().await;
+            }
+            Ok("The Apple TV now shows a PIN. Ask the person for it, then call pair_pin with the PIN as value.".into())
+        }
+        "pair_pin" => {
+            let pin: String = value.chars().filter(|c| c.is_ascii_digit()).collect();
+            if pin.len() < 4 {
+                return Err("pair_pin takes the PIN of digits the Apple TV shows".into());
+            }
+            let Some(mut child) = waiting.lock().await.remove(&ip) else {
+                return Err("no pairing is waiting for this Apple TV: call pair first".into());
+            };
+            use tokio::io::AsyncWriteExt;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(format!("{pin}\n").as_bytes())
+                    .await
+                    .map_err(|e| format!("could not give the PIN: {e}"))?;
+            }
+            let out = tokio::time::timeout(Duration::from_secs(30), child.wait_with_output())
+                .await
+                .map_err(|_| "pairing did not finish within 30 seconds".to_string())?
+                .map_err(|e| e.to_string())?;
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if out.status.success() && !text.to_lowercase().contains("fail") {
+                Ok("paired: pyatv keeps the pairing on this computer".into())
+            } else {
+                Err(format!("pairing did not work: {}", text.trim()))
+            }
+        }
+        _ => {
+            let args = apple_args(ip, action, value)?;
+            let mut c = tokio::process::Command::new(&prog);
+            c.args(&args).stdin(std::process::Stdio::null()).kill_on_drop(true);
+            let out = tokio::time::timeout(Duration::from_secs(30), c.output())
+                .await
+                .map_err(|_| "the Apple TV did not answer within 30 seconds".to_string())?
+                .map_err(|e| format!("atvremote could not start: {e}"))?;
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if out.status.success() {
+                Ok(text)
+            } else {
+                Err(format!(
+                    "{}\nIf the Apple TV has not been paired, pair it first (pair, then pair_pin).",
+                    text.trim()
+                ))
+            }
+        }
     }
 }
 
@@ -1038,6 +1200,34 @@ mod tests {
         assert_eq!(weight("lg", "key", "poweroff"), Weight::Change);
         assert_eq!(weight("samsung", "pair", ""), Weight::Change);
         assert_eq!(weight("samsung", "key", "home"), Weight::Remote);
+    }
+
+    #[test]
+    fn apple_tv_actions_become_fixed_atvremote_commands() {
+        let ip = Ipv4Addr::new(192, 0, 2, 9);
+        assert_eq!(
+            apple_args(ip, "info", "").unwrap(),
+            vec!["-s", "192.0.2.9", "device_info"]
+        );
+        assert_eq!(apple_args(ip, "key", "Volume Up").unwrap()[2], "volume_up");
+        assert_eq!(apple_args(ip, "key", "poweroff").unwrap()[2], "turn_off");
+        assert_eq!(
+            apple_args(ip, "launch", "com.example.tv").unwrap()[2],
+            "launch_app=com.example.tv"
+        );
+        assert!(apple_args(ip, "launch", "x; rm").is_err());
+        assert!(apple_args(ip, "key", "self_destruct").is_err());
+        assert_eq!(weight("apple", "pair_pin", "1234"), Weight::Change);
+        assert_eq!(weight("apple", "power", ""), Weight::Read);
+        assert_eq!(weight("apple", "key", "poweroff"), Weight::Change);
+        assert_eq!(weight("apple", "key", "menu"), Weight::Remote);
+    }
+
+    #[test]
+    fn helper_installs_are_known_steps() {
+        let (steps, _) = install_plan("pyatv").unwrap();
+        assert!(shown_plan(&steps).contains("pyatv"));
+        assert!(install_plan("anything-else").is_none());
     }
 
     #[test]

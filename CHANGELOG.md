@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Apple TV joins device_control through pyatv: pairing with the PIN the TV shows, info, what
+  is playing, power state, apps, opening an app, remote keys, volume, power on and off.
+  install_tool offers pyatv (through pipx) with a yes first. Not yet run against a real Apple TV.
 - A question's answers wrap instead of being cut at the right edge; on a narrow window each
   answer's note sits under it.
 - Files are read and edited as text whether they are stored as UTF-8, UTF-8 with a byte-order

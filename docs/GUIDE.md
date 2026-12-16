@@ -22,8 +22,8 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   the least invasive fix first. Personal details are hidden before anything reaches the model.
   Fixes come from a fixed list and show what will change and how to undo it before they run; a
   step that needs your password is shown for you to run yourself, never run for you.
-  It can also use a Roku, a Chromecast or Google TV, an LG or Samsung TV, or an Android TV on your
-  home network: read its state, press remote keys, open apps (LG and Samsung TVs ask you to allow
+  It can also use a Roku, a Chromecast or Google TV, an LG or Samsung TV, an Apple TV, or an Android
+  TV on your home network: read its state, press remote keys, open apps (LG and Samsung TVs ask you to allow
   it on their screen the first time); `/devices` lists the ones used and forgets them.
 - **Answers in colour.** Headings, bold words, code, file names, numbers and links each have
   their own colour, and code blocks are coloured by meaning, so an answer reads at a glance.
