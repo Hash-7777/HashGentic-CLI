@@ -379,3 +379,26 @@ fn a_long_scrolled_conversation_shows_the_lines_at_its_place() {
     assert!(top.contains("message number 000"), "{top}");
     assert_eq!(a.scroll, a.scroll_goal);
 }
+
+#[test]
+fn the_scroll_bar_shows_while_scrolling_and_drags_to_a_place() {
+    let mut a = app();
+    for i in 0..300 {
+        a.transcript.push(Kind::User {
+            text: format!("message number {i:03}"),
+            queued: false,
+        });
+    }
+    let at_rest = shot(&mut a, 80, 24);
+    assert!(!at_rest.contains('┃'), "no bar at rest:\n{at_rest}");
+    a.scroll_by(40);
+    a.scroll = 40;
+    let moving = shot(&mut a, 80, 24);
+    assert!(moving.contains('┃'), "a bar while scrolling:\n{moving}");
+    assert!(moving.contains("40 lines below"), "{moving}");
+    // Dragging on the right edge, at its top, goes to the first message.
+    let (x, y, w, _) = a.conv_area;
+    a.scroll_to_row(x + w - 1, y, true);
+    let top = shot(&mut a, 80, 24);
+    assert!(top.contains("message number 000"), "{top}");
+}

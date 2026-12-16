@@ -132,6 +132,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 | `up`, `down` | past messages; scroll at the edges |
 | `tab`, `right` | take the faint prediction |
 | `page up`, `page down`, wheel | scroll, gliding to the line; new lines below never move what you are reading |
+| click or drag at the right edge | jump through the conversation; the scroll bar shows while it moves |
 | `ctrl+c` | stop, clear, or twice to leave |
 | `@` | add a file from the project, by a few letters of its name |
 | `!` | run your own command, like `!git status` |

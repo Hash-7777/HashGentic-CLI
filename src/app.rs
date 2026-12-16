@@ -12,7 +12,7 @@ use crate::store;
 use crate::theme::Theme;
 use crate::tools::{Undo, Workspace};
 use crate::transcript::{Kind, StepState, Transcript};
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -69,6 +69,9 @@ struct RunHandle {
     abort: Vec<AbortHandle>,
 }
 
+/// How long the scroll bar stays after the view stops: bright, then dim, then gone.
+pub const SCROLL_BAR_FOR: Duration = Duration::from_millis(1400);
+
 pub struct App {
     pub settings: Settings,
     pub theme: Theme,
@@ -93,6 +96,12 @@ pub struct App {
     pub scroll: usize,
     /// Where the view is gliding to; `scroll` moves toward it a little each frame.
     pub scroll_goal: usize,
+    /// When the view last moved: the scroll bar shows for a moment after.
+    pub scrolled_at: Option<Instant>,
+    /// Where the conversation was last drawn (x, y, width, height) and how
+    /// many lines it had: the scroll bar's place, for the mouse.
+    pub conv_area: (u16, u16, u16, u16),
+    pub conv_total: usize,
     pub last_total: usize,
     pub new_below: bool,
     pub note: Option<(String, Instant)>,
@@ -163,6 +172,9 @@ impl App {
             expand_thinking: false,
             scroll: 0,
             scroll_goal: 0,
+            scrolled_at: None,
+            conv_area: (0, 0, 0, 0),
+            conv_total: 0,
             last_total: 0,
             new_below: false,
             note: None,
@@ -288,7 +300,8 @@ impl App {
 
     /// Whether something on screen moves with time, so frames keep coming.
     pub fn animating(&self) -> bool {
-        self.is_running()
+        self.scroll_bar_showing()
+            || self.is_running()
             || self.transcript.cells.iter().rev().take(4).any(|c| c.is_live())
             || self.current_note().is_some()
     }
@@ -390,8 +403,32 @@ impl App {
         match m.kind {
             MouseEventKind::ScrollUp => self.scroll_by(self.wheel_lines()),
             MouseEventKind::ScrollDown => self.scroll_by(-self.wheel_lines()),
+            // A click on the scroll bar's edge jumps there; a drag follows the pointer.
+            MouseEventKind::Down(MouseButton::Left) => self.scroll_to_row(m.column, m.row, false),
+            MouseEventKind::Drag(MouseButton::Left) => self.scroll_to_row(m.column, m.row, true),
             _ => {}
         }
+    }
+
+    /// Moves the view to the place on the scroll bar's edge at `row`.
+    pub fn scroll_to_row(&mut self, column: u16, row: u16, drag: bool) {
+        let (x, y, w, h) = self.conv_area;
+        if w < 2 || h < 2 || column + 2 < x + w || row < y || row >= y + h {
+            return;
+        }
+        let max = self.conv_total.saturating_sub(h as usize);
+        if max == 0 {
+            return;
+        }
+        let frac = f64::from(row - y) / f64::from(h - 1);
+        let top = (frac * max as f64).round() as usize;
+        self.scroll_goal = max - top.min(max);
+        if drag || !self.motion() {
+            self.scroll = self.scroll_goal;
+        }
+        self.new_below = self.scroll_goal > 0 && self.new_below;
+        self.scrolled_at = Some(Instant::now());
+        self.dirty = true;
     }
 
     /// Lines one turn of the wheel moves (Settings, Look, Scroll speed).
@@ -407,6 +444,7 @@ impl App {
     pub fn scroll_by(&mut self, d: i64) {
         let s = (self.scroll_goal as i64 + d).max(0) as usize;
         self.scroll_goal = s;
+        self.scrolled_at = Some(Instant::now());
         if s == 0 {
             self.new_below = false;
         }
@@ -416,6 +454,13 @@ impl App {
             self.scroll = s;
             self.dirty = true;
         }
+    }
+
+    /// The scroll bar shows while the view moves and for a moment after.
+    pub fn scroll_bar_showing(&self) -> bool {
+        // A little past its time, so one more frame clears it.
+        self.scrolled_at
+            .is_some_and(|t| t.elapsed() < SCROLL_BAR_FOR + Duration::from_millis(250))
     }
 
     /// Whether the view is still gliding toward where it was sent.
@@ -433,6 +478,7 @@ impl App {
         let left = goal - now;
         let step = (left.abs() / 3).max(1) * left.signum();
         self.scroll = (now + step) as usize;
+        self.scrolled_at = Some(Instant::now());
         self.dirty = true;
     }
 

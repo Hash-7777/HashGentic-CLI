@@ -450,6 +450,30 @@ fn draw_conversation(f: &mut Frame, app: &mut App, area: Rect, from: usize) {
         ..area
     };
     f.render_widget(Paragraph::new(visible), at);
+    app.conv_area = (area.x, area.y, area.width, area.height);
+    app.conv_total = total;
+    // The scroll bar: a thumb at the right edge while the view moves and for a
+    // moment after, bright and then dim, never there at rest.
+    if let Some(since) = app.scrolled_at.map(|t| t.elapsed()) {
+        if since < crate::app::SCROLL_BAR_FOR && total > h && area.width > 4 {
+            let thumb = (h * h / total).clamp(1, h);
+            let max_top = total - h;
+            let top = start.min(max_top) * (h - thumb) / max_top.max(1);
+            let style = if since < std::time::Duration::from_millis(900) {
+                app.theme.gold()
+            } else {
+                app.theme.faint()
+            };
+            let mark = if app.theme.marks.rule == '-' { "|" } else { "┃" };
+            let x = area.x + area.width - 1;
+            for r in 0..thumb {
+                let y = area.y + (top + r) as u16;
+                if let Some(cell) = f.buffer_mut().cell_mut(Position::new(x, y)) {
+                    cell.set_symbol(mark).set_style(style);
+                }
+            }
+        }
+    }
 }
 
 fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
@@ -562,8 +586,15 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
     };
     let right = if let Some(n) = app.current_note() {
         Span::styled(n.to_string(), t.gold())
-    } else if app.new_below && app.scroll > 0 {
-        Span::styled(format!("{} lines below   esc to jump", app.scroll), t.gold())
+    } else if app.scroll_goal > 0 {
+        let n = app.scroll_goal;
+        Span::styled(
+            format!(
+                "{n} line{} below   esc to jump to the end",
+                if n == 1 { "" } else { "s" }
+            ),
+            t.gold(),
+        )
     } else if app.queued() > 0 {
         Span::styled(format!("{} queued", app.queued()), t.dim())
     } else if let Some(p) = &app.last_passed {
@@ -578,6 +609,13 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
             },
             t.faint(),
         )
+    };
+    // Scrolled up, where the reader is matters more than the key hints:
+    // the hints give way when both do not fit.
+    let left = if app.scroll_goal > 0 && left.len() + right.content.len() + 12 > width as usize {
+        String::new()
+    } else {
+        left
     };
     lr(
         vec![Span::raw("     "), Span::styled(left, t.faint())],

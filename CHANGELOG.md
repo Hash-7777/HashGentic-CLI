@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A scroll bar that shows only while you scroll: a gold thumb at the right edge that dims and
+  goes a moment after you stop. Click or drag at the right edge to jump. Scrolled up, the
+  line under the conversation says how many lines are below.
 - Answers in full colour: headings, bold words, code, file names, numbers, bullets and links
   each have their own colour, and code blocks are coloured by meaning (keywords, names,
   text, numbers, comments). Light terminals get darker shades of the same; Plain keeps the
