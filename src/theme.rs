@@ -177,6 +177,9 @@ pub struct Theme {
     pub colours: Colours,
     pub marks: Marks,
     pub spectrum: Spectrum,
+    /// Draw only characters every console font has (the old Windows console,
+    /// or plain marks chosen).
+    pub plain_glyphs: bool,
 }
 
 impl Default for Theme {
@@ -186,6 +189,7 @@ impl Default for Theme {
             colours: GOLD,
             marks: THIN,
             spectrum: SPECTRUM_DARK,
+            plain_glyphs: false,
         }
     }
 }
@@ -206,7 +210,10 @@ impl Theme {
         };
         let depth = if theme == "plain" || std::env::var_os("NO_COLOR").is_some() {
             Depth::Mono
-        } else if std::env::var("COLORTERM").is_ok_and(|v| v.contains("truecolor") || v.contains("24bit")) {
+        } else if std::env::var("COLORTERM").is_ok_and(|v| v.contains("truecolor") || v.contains("24bit"))
+            // Windows consoles draw full colour since Windows 10 (1703), and say nothing about it.
+            || cfg!(windows)
+        {
             Depth::True
         } else {
             Depth::Indexed
@@ -221,6 +228,7 @@ impl Theme {
             colours,
             marks,
             spectrum,
+            plain_glyphs: marks.rule == '-' || legacy_console(),
         }
     }
 
@@ -387,10 +395,35 @@ impl Theme {
         base.fg(self.c(rgb, Color::Reset))
     }
 
+    /// One frame of the working spinner.
+    pub fn spinner(&self, frame: usize) -> &'static str {
+        const FINE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+        const PLAIN: [&str; 4] = ["|", "/", "-", "\\"];
+        if self.plain_glyphs {
+            PLAIN[frame % PLAIN.len()]
+        } else {
+            FINE[frame % FINE.len()]
+        }
+    }
+    /// The mark of a step done.
+    pub fn tick(&self) -> &'static str {
+        if self.plain_glyphs {
+            "+"
+        } else {
+            "✓"
+        }
+    }
+
     /// A rule of `n` cells.
     pub fn rule(&self, n: usize) -> String {
         std::iter::repeat_n(self.marks.rule, n).collect()
     }
+}
+
+/// The old Windows console, whose font has no braille or check marks:
+/// Windows without Windows Terminal or an editor's terminal around it.
+pub fn legacy_console() -> bool {
+    cfg!(windows) && std::env::var_os("WT_SESSION").is_none() && std::env::var_os("TERM_PROGRAM").is_none()
 }
 
 /// What a piece of a code block is, for its colour.
@@ -431,6 +464,15 @@ pub fn nearest_256(rgb: Rgb) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_marks_draw_only_characters_every_console_has() {
+        let t = Theme::new("gold", "plain ascii");
+        assert!(t.plain_glyphs);
+        assert!((0..8).all(|i| t.spinner(i).is_ascii()));
+        assert_eq!(t.tick(), "+");
+        assert_eq!(Theme::new("gold", "thin lines").plain_glyphs, legacy_console());
+    }
 
     #[test]
     fn maps_to_the_nearest_of_256() {

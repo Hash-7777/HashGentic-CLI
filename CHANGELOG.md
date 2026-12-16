@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Windows: full colour in every console; on the old console, whose font has no braille or
+  check marks, the spinner and ticks are drawn with plain characters. The checks run on
+  Windows 10 and Windows 11 based machines, including every computer check through
+  PowerShell and a start of the program itself.
 - LG webOS and Samsung TVs join device_control: pairing on the TV screen, info, apps, opening
   apps, keys and volume, and on LG a message on the screen. The connection is encrypted and held
   to the certificate the TV showed when paired. Built to the TVs' published protocols; not yet

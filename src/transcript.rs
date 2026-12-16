@@ -556,8 +556,7 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             };
             let mut out = vec![Line::from(vec![pad(), Span::styled(title, t.gold())])];
             // One step at a time: the first not yet done spins; later ones wait.
-            const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-            let frame = SPIN[(v.now.duration_since(*started).as_millis() / 90) as usize % SPIN.len()];
+            let frame = t.spinner((v.now.duration_since(*started).as_millis() / 90) as usize);
             let saved = |n: u64| {
                 if n > 0 {
                     format!("-{}", crate::app::short_count(n))
@@ -593,7 +592,7 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             let mut waiting = false;
             for (is_done, doing, did, amount) in steps {
                 let (mark, mark_style, words, words_style) = if is_done {
-                    ("✓", t.ok(), did, t.text())
+                    (t.tick(), t.ok(), did, t.text())
                 } else if !waiting {
                     waiting = true;
                     (frame, t.gold(), doing, t.text())

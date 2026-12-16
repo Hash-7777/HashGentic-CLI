@@ -821,7 +821,10 @@ pub async fn discover(seconds: u64) -> String {
                  macOS usually asks once the first time.\n",
             );
         } else if cfg!(windows) {
-            out.push_str("On Windows, the network may be set as Public, which hides devices: Settings, Network, set it to Private.\n");
+            out.push_str(
+                "On Windows, the network may be set as Public, which hides devices (Settings, Network, set it to \
+                 Private), and Windows Firewall may hold back the answers: allow HashGentic on private networks when it asks.\n",
+            );
         }
     } else {
         all.sort_by(|a, b| a.ip.cmp(&b.ip));
@@ -1100,5 +1103,43 @@ mod live {
         println!("==== network check\n{}", super::network("example.com").await);
         println!("==== devices\n{}", super::discover(4).await);
         println!("==== logs\n{}", super::logs("system", "", 5, 15).await.unwrap());
+    }
+
+    /// Every check runs on this system without a missing program, a failed
+    /// command or a time-out (the checks on Windows run this in CI).
+    #[tokio::test]
+    #[ignore]
+    async fn every_check_answers_on_this_system() {
+        // On Windows every check goes through PowerShell: none may fail there.
+        // Elsewhere some programs are optional (Bluetooth, network manager), so
+        // the checks only have to run and come back.
+        let bad: &[&str] = if cfg!(windows) {
+            &[
+                "is not on this computer",
+                "took too long",
+                "is not recognized",
+                "CommandNotFoundException",
+                "ParameterBindingException",
+            ]
+        } else {
+            &[]
+        };
+        for area in super::AREAS {
+            let t = super::facts(area).await.unwrap();
+            println!("==== {area}\n{t}");
+            for b in bad {
+                assert!(!t.contains(b), "{area}: {b}\n{t}");
+            }
+        }
+        let n = super::network("example.com").await;
+        println!("==== network check\n{n}");
+        assert!(n.contains("name lookup of example.com"), "{n}");
+        let l = super::logs("system", "", 30, 10).await.unwrap();
+        println!("==== logs\n{l}");
+        for b in bad {
+            assert!(!l.contains(b), "logs: {b}\n{l}");
+        }
+        let d = super::discover(2).await;
+        assert!(d.contains("Nearby addresses"), "{d}");
     }
 }

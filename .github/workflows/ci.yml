@@ -24,7 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # windows-2022 is built on Windows 10's base, windows-2025 on Windows 11's.
+        os: [ubuntu-latest, macos-latest, windows-2022, windows-2025]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -33,6 +34,19 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build --release
+      - name: The computer checks answer on this system
+        run: cargo test --lib device::live::every_check_answers_on_this_system -- --ignored --nocapture
+      - name: The program starts, and stops cleanly without a model
+        shell: bash
+        run: |
+          export HASHGENTIC_HOME="$RUNNER_TEMP/hg-home"
+          bin=target/release/hashgentic
+          "$bin" --version
+          set +e
+          "$bin" -p "hello" --model "" ; code=$?
+          set -e
+          echo "exit code $code"
+          test "$code" = "2"
 
   sandbox-linux:
     runs-on: ubuntu-latest
