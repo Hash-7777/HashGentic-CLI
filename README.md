@@ -140,8 +140,15 @@ Everything else, from every key and command to how the sandbox works, is in the
 [**HashMeterAi**](https://github.com/Hash-7777/HashMeterAi), an honest meter for your AI usage ·
 [**HashNotch**](https://github.com/Hash-7777/HashNotch), the MacBook notch as a live activity island
 
-<a href="https://star-history.com/#Hash-7777/HashGentic-CLI&Date"><picture><source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Hash-7777/HashGentic-CLI&type=Date&theme=dark"><img alt="HashGentic stars over time" src="https://api.star-history.com/svg?repos=Hash-7777/HashGentic-CLI&type=Date" width="600"></picture></a>
+## Star History
 
+<a href="https://www.star-history.com/?type=date&repos=Hash-7777%2FHashGentic-CLI">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Hash-7777/HashGentic-CLI&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Hash-7777/HashGentic-CLI&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Hash-7777/HashGentic-CLI&type=date&legend=top-left" />
+ </picture>
+</a>
 <div align="center">
 
 **If HashGentic saves you an afternoon, [star it](https://github.com/Hash-7777/HashGentic-CLI) so others find it.**
