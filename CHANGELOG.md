@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Answers in full colour: headings, bold words, code, file names, numbers, bullets and links
+  each have their own colour, and code blocks are coloured by meaning (keywords, names,
+  text, numbers, comments). Light terminals get darker shades of the same; Plain keeps the
+  terminal's own colours.
 - Scrolling with a trackpad no longer stutters: the glide steps sixty times a second on its own
   clock, and a turn of the wheel only moves where the view is going.
 - The model asks before it keeps a fact about you (god mode excepted), each kept fact shows

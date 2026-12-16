@@ -119,11 +119,64 @@ const PLAIN: Marks = Marks {
     prompt: '>',
 };
 
+/// The colours of answers: each kind of word its own, so an answer reads at a
+/// glance (headings, code, file paths, numbers, links, and code blocks by meaning).
+#[derive(Clone, Copy, Debug)]
+pub struct Spectrum {
+    head: Rgb,
+    bold: Rgb,
+    code: Rgb,
+    code_bg: Rgb,
+    path: Rgb,
+    num: Rgb,
+    bullet: Rgb,
+    kw: Rgb,
+    string: Rgb,
+    func: Rgb,
+    comment: Rgb,
+    link: Rgb,
+    proof: Rgb,
+}
+
+const SPECTRUM_DARK: Spectrum = Spectrum {
+    head: (255, 210, 122),
+    bold: (255, 255, 255),
+    code: (124, 199, 255),
+    code_bg: (20, 32, 43),
+    path: (126, 224, 168),
+    num: (255, 154, 122),
+    bullet: (255, 210, 122),
+    kw: (199, 155, 255),
+    string: (166, 227, 161),
+    func: (124, 199, 255),
+    comment: (107, 103, 95),
+    link: (124, 199, 255),
+    proof: (126, 224, 168),
+};
+
+/// The same roles, dark enough to read on a light background.
+const SPECTRUM_LIGHT: Spectrum = Spectrum {
+    head: (150, 95, 0),
+    bold: (16, 16, 16),
+    code: (0, 92, 168),
+    code_bg: (226, 238, 248),
+    path: (16, 118, 70),
+    num: (186, 66, 36),
+    bullet: (150, 95, 0),
+    kw: (118, 58, 186),
+    string: (48, 118, 38),
+    func: (0, 92, 168),
+    comment: (140, 135, 125),
+    link: (0, 92, 168),
+    proof: (16, 118, 70),
+};
+
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub depth: Depth,
     pub colours: Colours,
     pub marks: Marks,
+    pub spectrum: Spectrum,
 }
 
 impl Default for Theme {
@@ -132,6 +185,7 @@ impl Default for Theme {
             depth: Depth::True,
             colours: GOLD,
             marks: THIN,
+            spectrum: SPECTRUM_DARK,
         }
     }
 }
@@ -157,7 +211,17 @@ impl Theme {
         } else {
             Depth::Indexed
         };
-        Theme { depth, colours, marks }
+        let spectrum = if theme == "ivory" {
+            SPECTRUM_LIGHT
+        } else {
+            SPECTRUM_DARK
+        };
+        Theme {
+            depth,
+            colours,
+            marks,
+            spectrum,
+        }
     }
 
     /// Plain colours, for tests that compare text only.
@@ -255,10 +319,89 @@ impl Theme {
         self.code().bg(self.c(self.colours.selected, Color::Reset))
     }
 
+    fn vivid(&self, rgb: Rgb, mono: Style) -> Style {
+        if self.is_mono() {
+            return mono;
+        }
+        Style::default().fg(self.c(rgb, Color::Reset))
+    }
+    /// A heading in an answer.
+    pub fn heading(&self) -> Style {
+        self.vivid(self.spectrum.head, Style::default())
+            .add_modifier(Modifier::BOLD)
+    }
+    /// Bold words in an answer.
+    pub fn vivid_strong(&self) -> Style {
+        self.vivid(self.spectrum.bold, Style::default())
+            .add_modifier(Modifier::BOLD)
+    }
+    /// A chip of inline code: its own colour on a faint shade.
+    pub fn inline_code(&self) -> Style {
+        if self.is_mono() {
+            return self.code();
+        }
+        self.vivid(self.spectrum.code, Style::default())
+            .bg(self.c(self.spectrum.code_bg, Color::Reset))
+    }
+    /// A file or folder name.
+    pub fn path(&self) -> Style {
+        self.vivid(self.spectrum.path, Style::default())
+    }
+    /// A file or folder name written as code.
+    pub fn path_chip(&self) -> Style {
+        if self.is_mono() {
+            return self.code();
+        }
+        self.path().bg(self.c(self.spectrum.code_bg, Color::Reset))
+    }
+    pub fn number(&self) -> Style {
+        self.vivid(self.spectrum.num, Style::default())
+            .add_modifier(Modifier::BOLD)
+    }
+    pub fn bullet(&self) -> Style {
+        self.vivid(self.spectrum.bullet, self.dim())
+    }
+    pub fn link(&self) -> Style {
+        self.vivid(self.spectrum.link, Style::default())
+            .add_modifier(Modifier::UNDERLINED)
+    }
+    /// The proven mark.
+    pub fn proof(&self) -> Style {
+        self.vivid(self.spectrum.proof, self.gold())
+            .add_modifier(Modifier::BOLD)
+    }
+    /// Words inside a code block, by what they are.
+    pub fn code_word(&self, kind: CodeWord) -> Style {
+        let base = self.code_block();
+        if self.is_mono() {
+            return base;
+        }
+        let rgb = match kind {
+            CodeWord::Plain => return base,
+            CodeWord::Keyword => self.spectrum.kw,
+            CodeWord::Str => self.spectrum.string,
+            CodeWord::Func => self.spectrum.func,
+            CodeWord::Number => self.spectrum.num,
+            CodeWord::Comment => self.spectrum.comment,
+        };
+        base.fg(self.c(rgb, Color::Reset))
+    }
+
     /// A rule of `n` cells.
     pub fn rule(&self, n: usize) -> String {
         std::iter::repeat_n(self.marks.rule, n).collect()
     }
+}
+
+/// What a piece of a code block is, for its colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeWord {
+    Plain,
+    Keyword,
+    Str,
+    Func,
+    Number,
+    Comment,
 }
 
 /// The nearest colour in the standard 256-colour set (the 6x6x6 cube or the grey ramp).

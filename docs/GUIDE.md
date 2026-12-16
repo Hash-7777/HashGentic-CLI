@@ -16,6 +16,8 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
 - **Thinking you can read.** Its thinking streams live in quiet italics with a timer, then
   folds to one line among the steps; a moment's thought takes no line at all. `ctrl+o`
   opens all of it, any time.
+- **Answers in colour.** Headings, bold words, code, file names, numbers and links each have
+  their own colour, and code blocks are coloured by meaning, so an answer reads at a glance.
 - **Questions with ready answers.** When a choice is yours, it asks with numbered answers,
   and typing your own is always the last one.
 - **Searches and reads the web.** Free web search out of the box (or Tavily or Brave with

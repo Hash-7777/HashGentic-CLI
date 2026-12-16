@@ -473,7 +473,7 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
         },
         Kind::Proven(text) => vec![Line::from(vec![
             pad(),
-            Span::styled("[ proven ]", t.gold()),
+            Span::styled("[ proven ]", t.proof()),
             Span::raw("   "),
             Span::styled(text.clone(), t.dim()),
         ])],
