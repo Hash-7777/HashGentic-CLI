@@ -717,7 +717,17 @@ pub fn with_endings(text: &str, crlf: bool) -> String {
 
 /// A file name Windows cannot keep, and why; None when it is fine.
 pub fn windows_name_problem(path: &Path) -> Option<String> {
-    let name = path.file_name()?.to_string_lossy().to_string();
+    // The last part as written: Windows would read "a:b.txt" as b.txt on drive A.
+    let full = path.to_string_lossy();
+    let name = full.rsplit(['/', '\\']).next().unwrap_or(&full).to_string();
+    if name.is_empty() {
+        return None;
+    }
+    // A drive letter on its own (C:) at the start is the drive, not part of the name.
+    let name = match name.as_bytes() {
+        [d, b':'] if d.is_ascii_alphabetic() && full.len() == 2 => return None,
+        _ => name,
+    };
     if let Some(c) = name.chars().find(|c| "<>:\"|?*".contains(*c) || (*c as u32) < 32) {
         return Some(format!("{name} has {c:?}, which Windows does not allow in a file name"));
     }
