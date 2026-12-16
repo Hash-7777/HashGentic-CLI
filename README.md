@@ -39,9 +39,9 @@ One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemet
 <table>
 <tr><td width="28%" valign="top"><b>Proven, not promised</b></td><td valign="top">Done means your own tests pass, and it names the command that proved it. If they still fail, it says "Not proven".</td></tr>
 <tr><td width="28%" valign="top"><b>Any model</b></td><td valign="top">Free local models through Ollama or LM Studio, or ten cloud providers with your key. A backup takes over when one is down.</td></tr>
-<tr><td width="28%" valign="top"><b>You stay in charge</b></td><td valign="top">It asks before every change. Four levels on <code>shift+tab</code>, a blocklist it cannot cross, a sandbox on macOS and Linux, and <code>/undo</code>.</td></tr>
-<tr><td width="28%" valign="top"><b>Smooth to use</b></td><td valign="top">Live thinking, a gliding scroll, text prediction, five themes. Nothing flickers.</td></tr>
-<tr><td width="28%" valign="top"><b>Does more than code</b></td><td valign="top">Word, Excel, PowerPoint and PDF, the web, pictures, and video as frames when ffmpeg is installed. It also looks after your computer: what is taking space, app errors, the network, and the devices around it.</td></tr>
+<tr><td width="28%" valign="top"><b>You stay in charge</b></td><td valign="top">It asks before every change. Four levels on <code>shift+tab</code>; deleting files and installing software ask every time, even in auto. A blocklist it cannot cross, a sandbox on macOS and Linux, and <code>/undo</code>.</td></tr>
+<tr><td width="28%" valign="top"><b>Smooth to use</b></td><td valign="top">Answers in full colour, live thinking, a gliding scroll, text prediction, five themes. Nothing flickers.</td></tr>
+<tr><td width="28%" valign="top"><b>Does more than code</b></td><td valign="top">Word, Excel, PowerPoint and PDF, the web, pictures, and video as frames when ffmpeg is installed. It also looks after your computer (what is taking space, app errors, the network) and uses your TV: Roku, Chromecast, LG, Samsung, Apple TV and Android TV.</td></tr>
 </table>
 
 ## Built in Rust
@@ -128,7 +128,7 @@ Every picture is drawn from the real screen by [`tests/readme_art.rs`](tests/rea
 **Offline?** Yes, with a local model. The web and cloud models need the internet.<br>
 **My code?** It goes only to the model you picked. There is no HashGentic server.<br>
 **My keys?** Saved in `~/.hashgentic/keys.toml`, readable by you only, not encrypted. Keys in the environment are never written down.<br>
-**Windows?** Works, without the sandbox: every command is asked first there.
+**Windows?** Works on Windows 10 and 11, without the sandbox: every command is asked first there.
 
 Everything else, from every key and command to how the sandbox works, is in the
 **[guide](docs/GUIDE.md)** and **[SECURITY.md](docs/SECURITY.md)**.
