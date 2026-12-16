@@ -407,13 +407,15 @@ impl App {
     pub fn scroll_by(&mut self, d: i64) {
         let s = (self.scroll_goal as i64 + d).max(0) as usize;
         self.scroll_goal = s;
-        if !self.motion() {
-            self.scroll = s;
-        }
         if s == 0 {
             self.new_below = false;
         }
-        self.dirty = true;
+        // With motion on, the glide draws the frames; a turn of the wheel
+        // only moves where it is going, so a fast swipe never starves it.
+        if !self.motion() {
+            self.scroll = s;
+            self.dirty = true;
+        }
     }
 
     /// Whether the view is still gliding toward where it was sent.

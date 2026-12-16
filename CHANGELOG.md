@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Scrolling with a trackpad no longer stutters: the glide steps sixty times a second on its own
+  clock, and a turn of the wheel only moves where the view is going.
 - The model asks before it keeps a fact about you (god mode excepted), each kept fact shows
   as a step, and `/memory` lists what is kept and forgets one fact or all of them.
 - Commands that delete files (rm, rmdir, find -delete, git clean and their Windows forms) are
