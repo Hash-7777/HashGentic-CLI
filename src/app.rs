@@ -70,6 +70,8 @@ struct RunHandle {
 }
 
 /// How long the scroll bar stays after the view stops: bright, then dim, then gone.
+/// How long the context bar takes to slide down after /compact.
+pub const USED_SLIDE: Duration = Duration::from_millis(900);
 pub const SCROLL_BAR_FOR: Duration = Duration::from_millis(1400);
 
 pub struct App {
@@ -82,6 +84,10 @@ pub struct App {
     pub cwd: PathBuf,
     pub model: String,
     pub used: u64,
+    /// The context bar slides from this count to `used` after /compact.
+    used_slide: Option<(u64, Instant)>,
+    /// The /compact block being filled in, while compacting.
+    compact_cell: Option<usize>,
     /// Tokens a second of the last reply, and the words streamed in this one
     /// (characters, since when) for a live figure while it writes.
     pub speed: Option<f64>,
@@ -163,6 +169,8 @@ impl App {
             cwd,
             model: settings.model.clone(),
             used: 0,
+            used_slide: None,
+            compact_cell: None,
             speed: None,
             graph: Default::default(),
             meter: None,
@@ -299,8 +307,22 @@ impl App {
     }
 
     /// Whether something on screen moves with time, so frames keep coming.
+    /// The count the context bar shows: sliding down after /compact.
+    pub fn used_shown(&self) -> u64 {
+        match self.used_slide {
+            Some((from, at)) if at.elapsed() < USED_SLIDE && from > self.used => {
+                let p = at.elapsed().as_secs_f64() / USED_SLIDE.as_secs_f64();
+                let eased = 1.0 - (1.0 - p).powi(3);
+                from - ((from - self.used) as f64 * eased) as u64
+            }
+            _ => self.used,
+        }
+    }
+
     pub fn animating(&self) -> bool {
-        self.scroll_bar_showing()
+        self.used_slide
+            .is_some_and(|(_, at)| at.elapsed() < USED_SLIDE + Duration::from_millis(150))
+            || self.scroll_bar_showing()
             || self.is_running()
             || self.transcript.cells.iter().rev().take(4).any(|c| c.is_live())
             || self.current_note().is_some()
@@ -920,8 +942,18 @@ impl App {
                 });
             }
             "compact" => {
-                self.compact_next = true;
-                self.say("older turns are summed up at the start of the next message");
+                if self.is_running() {
+                    self.compact_next = true;
+                    self.say("older turns are summed up at the start of the next message");
+                } else if self.history.is_empty() {
+                    self.card(
+                        "Compact",
+                        vec![],
+                        Some("Nothing to compact yet: the conversation has not started."),
+                    );
+                } else {
+                    self.launch(None);
+                }
             }
             "undo" => {
                 if self.is_running() {
@@ -1049,7 +1081,17 @@ impl App {
     // ── Runs ──────────────────────────────────────────────────────────────
 
     fn start_run(&mut self, prompt: String) {
+        self.launch(Some(prompt));
+    }
+
+    /// Starts a run: a message to the model, or /compact when there is none.
+    fn launch(&mut self, prompt: Option<String>) {
         if self.model.is_empty() {
+            let Some(prompt) = prompt else {
+                self.open_models();
+                self.say("pick a model first");
+                return;
+            };
             // No model yet: the message waits and is sent once one is picked.
             self.pending = Some(prompt);
             self.open_models();
@@ -1069,7 +1111,21 @@ impl App {
             self.grants.clone(),
             self.history.clone(),
         ) {
-            Ok(run) => tokio::spawn(run.go_guarded(prompt)),
+            Ok(run) => match prompt {
+                Some(p) => tokio::spawn(run.go_guarded(p)),
+                None => {
+                    self.compact_cell = Some(self.transcript.push(Kind::Compact {
+                        shrank: None,
+                        summed: None,
+                        kept: false,
+                        done: None,
+                        nothing: None,
+                        started: Instant::now(),
+                    }));
+                    self.follow();
+                    tokio::spawn(run.compact_guarded())
+                }
+            },
             Err(e) => {
                 self.transcript.push(Kind::Notice(e));
                 return;
@@ -1660,6 +1716,21 @@ impl App {
     }
 
     fn on_agent(&mut self, e: AgentEvent) {
+        // While compacting, the three-step block is the whole story: the
+        // summary's own step and words are not shown.
+        if self.compact_cell.is_some()
+            && !matches!(
+                e,
+                AgentEvent::Compact(_)
+                    | AgentEvent::Usage { .. }
+                    | AgentEvent::History(_)
+                    | AgentEvent::Done { .. }
+                    | AgentEvent::Error(_)
+                    | AgentEvent::Note(_)
+            )
+        {
+            return;
+        }
         if !matches!(e, AgentEvent::Usage { .. } | AgentEvent::Speed(_)) {
             self.waiting_since = None;
         }
@@ -1797,7 +1868,35 @@ impl App {
                 crate::clipboard::bell();
                 crate::notch::post(crate::notch::Alert::NeedsYou, self.settings.on("look.notch"));
             }
-            AgentEvent::Usage { used, .. } => self.used = used,
+            AgentEvent::Usage { used, .. } => {
+                if self.compact_cell.is_some() && used < self.used {
+                    self.used_slide = Some((self.used, Instant::now()));
+                }
+                self.used = used;
+            }
+            AgentEvent::Compact(step) => {
+                use crate::agent::CompactStep;
+                if let Some(c) = self.compact_cell.and_then(|i| self.transcript.cells.get_mut(i)) {
+                    if let Kind::Compact {
+                        shrank,
+                        summed,
+                        kept,
+                        done,
+                        nothing,
+                        ..
+                    } = &mut c.kind
+                    {
+                        match step {
+                            CompactStep::Shrank(n) => *shrank = Some(n),
+                            CompactStep::Summed { turns, saved } => *summed = Some((turns, saved)),
+                            CompactStep::Kept => *kept = true,
+                            CompactStep::Done { before, after } => *done = Some((before, after)),
+                            CompactStep::Nothing(why) => *nothing = Some(why),
+                        }
+                    }
+                    c.touch();
+                }
+            }
             AgentEvent::Speed(s) => self.speed = Some(s),
             AgentEvent::StepProgress { id, detail } => {
                 if let Some(&i) = self.steps.get(&id) {
@@ -1818,8 +1917,10 @@ impl App {
                 self.transcript.push(Kind::Proven(t));
             }
             AgentEvent::Done { elapsed } => {
-                crate::notch::post(crate::notch::Alert::Finished, self.settings.on("look.notch"));
-                self.transcript.push(Kind::Done { took: elapsed });
+                if self.compact_cell.take().is_none() {
+                    crate::notch::post(crate::notch::Alert::Finished, self.settings.on("look.notch"));
+                    self.transcript.push(Kind::Done { took: elapsed });
+                }
                 self.run = None;
                 self.end_meter();
                 self.after_edit();

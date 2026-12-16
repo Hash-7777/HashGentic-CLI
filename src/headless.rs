@@ -34,6 +34,7 @@ pub struct Options {
 
 fn event_json(e: &AgentEvent) -> serde_json::Value {
     match e {
+        AgentEvent::Compact(step) => json!({ "type": "compact", "step": format!("{step:?}") }),
         AgentEvent::ThinkingStart => json!({ "type": "thinking_start" }),
         AgentEvent::ThinkingDelta(t) => json!({ "type": "thinking", "text": t }),
         AgentEvent::ThinkingEnd => json!({ "type": "thinking_end" }),

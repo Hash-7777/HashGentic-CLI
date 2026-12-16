@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- /compact works at once when nothing is running: three steps tick off on screen (old command
+  output shrunk, older turns summed up, your last request kept whole), then the tokens before
+  and after, and the context bar slides down to the new size. During a run it applies at the
+  start of your next message, as before.
 - Commands answer with a titled block in the conversation (a title, a thin rule, aligned rows
   that wrap) instead of a note that fades: /help, /context, /memory, /status, /drop and /undo.
   /drop on a cloud model says there is nothing to free.

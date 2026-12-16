@@ -70,6 +70,15 @@ pub enum Kind {
         code: Option<i32>,
     },
     Notice(String),
+    /// /compact at work: three steps that tick off, then before and after.
+    Compact {
+        shrank: Option<u64>,
+        summed: Option<(usize, u64)>,
+        kept: bool,
+        done: Option<(u64, u64)>,
+        nothing: Option<String>,
+        started: Instant,
+    },
     /// A command's answer: a title, a thin rule, aligned rows that wrap
     /// under themselves, and an optional quiet note.
     Card {
@@ -134,6 +143,7 @@ impl Cell {
             Kind::Permission { answer, .. } => answer.is_none(),
             Kind::Question { answer, .. } => answer.is_none(),
             Kind::Shell { code, .. } => code.is_none(),
+            Kind::Compact { done, nothing, .. } => done.is_none() && nothing.is_none(),
             _ => false,
         }
     }
@@ -525,6 +535,100 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             None,
             ind,
         ),
+        Kind::Compact {
+            shrank,
+            summed,
+            kept,
+            done,
+            nothing,
+            started,
+        } => {
+            if let Some(n) = nothing {
+                return vec![
+                    Line::from(vec![pad(), Span::styled("Compact", t.heading())]),
+                    Line::from(vec![pad(), Span::styled(n.clone(), t.dim())]),
+                ];
+            }
+            let title = if done.is_some() {
+                "compacted the conversation"
+            } else {
+                "compacting the conversation"
+            };
+            let mut out = vec![Line::from(vec![pad(), Span::styled(title, t.gold())])];
+            // One step at a time: the first not yet done spins; later ones wait.
+            const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            let frame = SPIN[(v.now.duration_since(*started).as_millis() / 90) as usize % SPIN.len()];
+            let saved = |n: u64| {
+                if n > 0 {
+                    format!("-{}", crate::app::short_count(n))
+                } else {
+                    String::new()
+                }
+            };
+            let steps: [(bool, String, String, String); 3] = [
+                (
+                    shrank.is_some(),
+                    "shrinking old command output".into(),
+                    "shrank old command output".into(),
+                    shrank.map(saved).unwrap_or_default(),
+                ),
+                (
+                    summed.is_some(),
+                    "summing up older turns".into(),
+                    match summed {
+                        Some((0, _)) => "summed up the older steps".into(),
+                        Some((1, _)) => "summed up 1 older turn".into(),
+                        Some((n, _)) => format!("summed up {n} older turns"),
+                        None => String::new(),
+                    },
+                    summed.map(|(_, s)| saved(s)).unwrap_or_default(),
+                ),
+                (
+                    *kept,
+                    "keeping your last request whole".into(),
+                    "kept your last request whole".into(),
+                    String::new(),
+                ),
+            ];
+            let mut waiting = false;
+            for (is_done, doing, did, amount) in steps {
+                let (mark, mark_style, words, words_style) = if is_done {
+                    ("✓", t.ok(), did, t.text())
+                } else if !waiting {
+                    waiting = true;
+                    (frame, t.gold(), doing, t.text())
+                } else {
+                    ("·", t.faint(), doing, t.faint())
+                };
+                let words_w = w(&words);
+                out.push(Line::from(vec![
+                    pad(),
+                    Span::raw("  "),
+                    Span::styled(mark, mark_style),
+                    Span::raw("  "),
+                    Span::styled(words, words_style),
+                    Span::raw(" ".repeat(34usize.saturating_sub(words_w))),
+                    Span::styled(amount, t.dim()),
+                ]));
+            }
+            if let Some((before, after)) = done {
+                let back = if *before > 0 {
+                    (before.saturating_sub(*after)) * 100 / before
+                } else {
+                    0
+                };
+                out.push(Line::default());
+                out.push(Line::from(vec![
+                    pad(),
+                    Span::raw("  "),
+                    Span::styled(crate::app::short_count(*before), t.dim()),
+                    Span::styled("  →  ", t.faint()),
+                    Span::styled(format!("{} tokens", crate::app::short_count(*after)), t.gold_bright()),
+                    Span::styled(format!("   {back}% of the room back"), t.dim()),
+                ]));
+            }
+            out
+        }
         Kind::Card { title, rows, note } => {
             let mut out = vec![
                 Line::from(vec![pad(), Span::styled(title.clone(), t.heading())]),

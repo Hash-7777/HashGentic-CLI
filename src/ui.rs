@@ -106,7 +106,7 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
             } else {
                 right.push(Span::raw("  "));
             }
-            right.extend(meter(t, app.used, app.window(), cells));
+            right.extend(meter(t, app.used_shown(), app.window(), cells));
         }
         right
     };

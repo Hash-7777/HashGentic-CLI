@@ -438,3 +438,45 @@ fn a_command_answer_is_a_titled_block_whose_long_values_wrap() {
         "wraps under itself:\n{s}"
     );
 }
+
+#[test]
+fn compacting_shows_three_steps_then_before_and_after() {
+    let mut a = app();
+    let i = a.transcript.push(Kind::Compact {
+        shrank: Some(18_100),
+        summed: None,
+        kept: false,
+        done: None,
+        nothing: None,
+        started: Instant::now(),
+    });
+    let mid = shot(&mut a, 90, 16);
+    assert!(mid.contains("compacting the conversation"), "{mid}");
+    let k = hashgentic::app::short_count;
+    assert!(
+        mid.contains("✓  shrank old command output") && mid.contains(&format!("-{}", k(18_100))),
+        "{mid}"
+    );
+    assert!(
+        mid.contains("summing up older turns") && mid.contains("·  keeping your last request whole"),
+        "{mid}"
+    );
+    if let Kind::Compact { summed, kept, done, .. } = &mut a.transcript.cells[i].kind {
+        *summed = Some((3, 21_400));
+        *kept = true;
+        *done = Some((52_400, 12_900));
+    }
+    a.transcript.cells[i].touch();
+    let end = shot(&mut a, 90, 16);
+    assert!(end.contains("compacted the conversation"), "{end}");
+    assert!(
+        end.contains("summed up 3 older turns") && end.contains("kept your last request whole"),
+        "{end}"
+    );
+    assert!(
+        end.contains(&k(52_400))
+            && end.contains(&format!("{} tokens", k(12_900)))
+            && end.contains("75% of the room back"),
+        "{end}"
+    );
+}

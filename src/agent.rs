@@ -68,6 +68,16 @@ pub struct Choice {
     pub hint: String,
 }
 
+/// The steps of /compact as they happen, with the tokens each saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompactStep {
+    Shrank(u64),
+    Summed { turns: usize, saved: u64 },
+    Kept,
+    Done { before: u64, after: u64 },
+    Nothing(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum AgentEvent {
     ThinkingStart,
@@ -117,6 +127,8 @@ pub enum AgentEvent {
     },
     /// The run proved its change: the checks that ran and passed.
     Proven(String),
+    /// A step of /compact.
+    Compact(CompactStep),
     /// Something the person should know that is not part of the answer.
     Note(String),
     /// The conversation as the model now knows it, to carry into the next run.

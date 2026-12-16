@@ -734,6 +734,83 @@ impl Run {
         }
     }
 
+    /// /compact: older output and turns summed up now, in three steps the
+    /// screen shows as they happen. Runs `compact`, reporting a failure.
+    pub async fn compact_guarded(self) {
+        use futures::FutureExt;
+        let tx = self.tx.clone();
+        let started = Instant::now();
+        if let Err(p) = std::panic::AssertUnwindSafe(self.compact()).catch_unwind().await {
+            let _ = tx.send(AgentEvent::Error(format!(
+                "compacting stopped on an internal error ({}); the conversation is kept",
+                panic_text(&*p)
+            )));
+            let _ = tx.send(AgentEvent::Done {
+                elapsed: started.elapsed(),
+            });
+        }
+    }
+
+    async fn compact(mut self) {
+        use crate::agent::CompactStep;
+        use crate::window::request_tokens;
+        let started = Instant::now();
+        let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
+        let system = system_prompt(&self.cfg, &root);
+        let specs = tool_specs();
+        let before = request_tokens(&system, &self.history, &specs);
+        let requests = |h: &[Msg]| {
+            h.iter()
+                .filter(
+                    |m| matches!(m, Msg::User(t) if !t.starts_with(crate::context::RECORD_HEAD) && !t.starts_with('[')),
+                )
+                .count()
+        };
+        let assistant: Vec<usize> = self
+            .history
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| matches!(m, Msg::Assistant { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        if assistant.len() < 2 {
+            self.send(AgentEvent::Compact(CompactStep::Nothing(
+                "Nothing to compact yet: the conversation is still short enough to keep word for word.".into(),
+            )));
+            self.send(AgentEvent::Done {
+                elapsed: started.elapsed(),
+            });
+            return;
+        }
+        // Step 1: output already acted on, all but the newest step's.
+        let newest = *assistant.last().expect("two or more");
+        let saved = crate::context::shrink_old(&mut self.history, newest, usize::MAX);
+        let mid = request_tokens(&system, &self.history, &specs);
+        self.send(AgentEvent::Compact(CompactStep::Shrank(
+            before.saturating_sub(mid).max(crate::window::tokens(saved).min(before)),
+        )));
+        // Step 2: older turns into a record, with the model's own summary
+        // when they hold real discussion; the newest request stays whole.
+        let had = requests(&self.history);
+        self.roll_up(&system, newest, 1, 200).await;
+        let turns = had.saturating_sub(requests(&self.history));
+        let after = request_tokens(&system, &self.history, &specs);
+        self.send(AgentEvent::Compact(CompactStep::Summed {
+            turns,
+            saved: mid.saturating_sub(after),
+        }));
+        // Step 3: the newest request is kept word for word.
+        self.send(AgentEvent::Compact(CompactStep::Kept));
+        self.audit("compacted the conversation on request");
+        let window = self.model_window().await;
+        self.send(AgentEvent::Usage { used: after, window });
+        self.send(AgentEvent::Compact(CompactStep::Done { before, after }));
+        self.send(AgentEvent::History(self.history.clone()));
+        self.send(AgentEvent::Done {
+            elapsed: started.elapsed(),
+        });
+    }
+
     pub async fn go(mut self, prompt: String) {
         // Test builds only: a way to prove a failed run is reported.
         #[cfg(debug_assertions)]
@@ -1431,7 +1508,7 @@ impl Run {
             }
             let now = request_tokens(system, &self.history, specs);
             if now > target || forced {
-                self.roll_up(system, acted).await;
+                self.roll_up(system, acted, self.cfg.keep_turns, 1500).await;
             }
         }
         // The hard limit: whatever happened above, never send past the window.
@@ -1446,7 +1523,7 @@ impl Run {
     /// person's message starts, keeping the newest requests word for word;
     /// within one long request it falls before an older step, and the request
     /// itself is kept word for word in the record.
-    async fn roll_up(&mut self, system: &str, acted: usize) {
+    async fn roll_up(&mut self, system: &str, acted: usize, keep: usize, summary_min: usize) {
         use crate::context;
         let starts: Vec<usize> = self
             .history
@@ -1455,12 +1532,7 @@ impl Run {
             .filter(|(_, m)| matches!(m, Msg::User(t) if !t.starts_with(context::RECORD_HEAD) && !t.starts_with('[')))
             .map(|(i, _)| i)
             .collect();
-        let by_request = starts
-            .iter()
-            .rev()
-            .nth(self.cfg.keep_turns.saturating_sub(1))
-            .copied()
-            .unwrap_or(0);
+        let by_request = starts.iter().rev().nth(keep.saturating_sub(1)).copied().unwrap_or(0);
         let (cut, within) = if by_request > 0 {
             (by_request, false)
         } else if acted > 1 && matches!(self.history.get(acted), Some(Msg::Assistant { .. })) {
@@ -1484,7 +1556,7 @@ impl Run {
                 _ => 0,
             })
             .sum();
-        let summary = if words >= 1500 {
+        let summary = if words >= summary_min {
             self.summarise(system, cut).await
         } else {
             None
