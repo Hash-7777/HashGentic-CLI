@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod composer;
 pub mod context;
 pub mod denylist;
+pub mod device;
 pub mod diff;
 pub mod fit;
 pub mod guard;

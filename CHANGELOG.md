@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Looks after your computer, read-only: system_facts (overview, storage, network, power,
+  Bluetooth, printers, start-up items, disks), storage_map (biggest first, labelled), read_logs
+  (system errors, one app, crash reports), network_check, and discover_devices (TVs, speakers,
+  printers on the local network). Personal details are hidden before the model sees them.
 - /compact works at once when nothing is running: three steps tick off on screen (old command
   output shrunk, older turns summed up, your last request kept whole), then the tokens before
   and after, and the context bar slides down to the new size. During a run it applies at the

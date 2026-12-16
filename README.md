@@ -41,7 +41,7 @@ One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemet
 <tr><td width="28%" valign="top"><b>Any model</b></td><td valign="top">Free local models through Ollama or LM Studio, or ten cloud providers with your key. A backup takes over when one is down.</td></tr>
 <tr><td width="28%" valign="top"><b>You stay in charge</b></td><td valign="top">It asks before every change. Four levels on <code>shift+tab</code>, a blocklist it cannot cross, a sandbox on macOS and Linux, and <code>/undo</code>.</td></tr>
 <tr><td width="28%" valign="top"><b>Smooth to use</b></td><td valign="top">Live thinking, a gliding scroll, text prediction, five themes. Nothing flickers.</td></tr>
-<tr><td width="28%" valign="top"><b>Does more than code</b></td><td valign="top">Word, Excel, PowerPoint and PDF, the web, pictures, and video as frames when ffmpeg is installed.</td></tr>
+<tr><td width="28%" valign="top"><b>Does more than code</b></td><td valign="top">Word, Excel, PowerPoint and PDF, the web, pictures, and video as frames when ffmpeg is installed. It also looks after your computer: what is taking space, app errors, the network, and the devices around it.</td></tr>
 </table>
 
 ## Built in Rust

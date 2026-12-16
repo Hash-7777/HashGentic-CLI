@@ -167,10 +167,61 @@ const BY_WORDS: &[(&[&str], &[&str])] = &[
         &["generate_image"],
     ),
     (
+        DEVICE_WORDS,
+        &[
+            "system_facts",
+            "storage_map",
+            "read_logs",
+            "network_check",
+            "discover_devices",
+        ],
+    ),
+    (
         &["remember", "recall", "lesson", "last time", "keep in mind"],
         &["remember_fact", "recall_facts", "save_lesson"],
     ),
 ];
+
+/// Words that make a request about the computer or the devices around it.
+pub const DEVICE_WORDS: &[&str] = &[
+    "storage",
+    "disk",
+    "space",
+    "slow",
+    "wifi",
+    "wi-fi",
+    "internet",
+    "network",
+    "router",
+    "tv",
+    "television",
+    "printer",
+    "bluetooth",
+    "battery",
+    "crash",
+    "freez",
+    "error in",
+    "device",
+    "chromecast",
+    "roku",
+    "speaker",
+    "startup",
+    "log",
+    "my mac",
+    "my pc",
+    "my laptop",
+    "my computer",
+    "fix my",
+    "not working",
+    "won't open",
+    "keeps quitting",
+];
+
+/// Whether a request is about the computer or the devices around it.
+pub fn about_devices(request: &str) -> bool {
+    let r = request.to_lowercase();
+    DEVICE_WORDS.iter().any(|w| r.contains(w))
+}
 
 /// The tools a model of this size is given for this request.
 pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpec> {

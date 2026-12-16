@@ -16,6 +16,10 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
 - **Thinking you can read.** Its thinking streams live in quiet italics with a timer, then
   folds to one line among the steps; a moment's thought takes no line at all. `ctrl+o`
   opens all of it, any time.
+- **Looks after your computer.** Ask what is taking space, why an app keeps crashing, whether the
+  internet works, or which devices are on your Wi-Fi: it reads the system's own facts, logs and
+  network, read-only, labels what the system can rebuild apart from your own files, and suggests
+  the least invasive fix first. Personal details are hidden before anything reaches the model.
 - **Answers in colour.** Headings, bold words, code, file names, numbers and links each have
   their own colour, and code blocks are coloured by meaning, so an answer reads at a glance.
 - **Questions with ready answers.** When a choice is yours, it asks with numbered answers,
