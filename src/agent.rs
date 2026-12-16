@@ -14,6 +14,8 @@ pub enum StepKind {
     Create,
     Run,
     Check,
+    /// A fact kept for future conversations.
+    Remember,
 }
 
 impl StepKind {
@@ -32,6 +34,8 @@ impl StepKind {
             (StepKind::Run, true) => "ran",
             (StepKind::Check, false) => "checking",
             (StepKind::Check, true) => "checked",
+            (StepKind::Remember, false) => "remembering",
+            (StepKind::Remember, true) => "remembered",
         }
     }
 }

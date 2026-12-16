@@ -57,6 +57,10 @@ pub const COMMANDS: &[Command] = &[
         help: "send the oldest queued message to the running task now (ctrl+s)",
     },
     Command {
+        name: "memory",
+        help: "what is kept about you; forget one fact or all",
+    },
+    Command {
         name: "drop",
         help: "free the local model from memory (all: every loaded one)",
     },

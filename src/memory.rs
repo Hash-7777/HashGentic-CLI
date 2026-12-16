@@ -39,13 +39,37 @@ pub fn remember(key: &str, value: &str) -> Result<(), String> {
     std::fs::write(facts_path(), serde_json::to_string_pretty(&f).unwrap_or_default()).map_err(|e| e.to_string())
 }
 
-pub fn forget(key: &str) -> bool {
-    let mut f = facts();
-    let had = f.remove(key.trim()).is_some();
-    if had {
-        let _ = std::fs::write(facts_path(), serde_json::to_string_pretty(&f).unwrap_or_default());
+/// Forgets kept facts: `all`, a number from the `/memory` list, or a fact's
+/// name. Returns the names forgotten.
+pub fn forget(which: &str) -> Result<Vec<String>, String> {
+    forget_in(&facts_path(), which)
+}
+
+fn forget_in(path: &Path, which: &str) -> Result<Vec<String>, String> {
+    let mut f: BTreeMap<String, String> = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let which = which.trim();
+    let gone: Vec<String> = if which.eq_ignore_ascii_case("all") {
+        f.keys().cloned().collect()
+    } else if let Ok(n) = which.parse::<usize>() {
+        f.keys().nth(n.wrapping_sub(1)).cloned().into_iter().collect()
+    } else {
+        f.keys().filter(|k| k.eq_ignore_ascii_case(which)).cloned().collect()
+    };
+    if gone.is_empty() {
+        return Err(format!("nothing kept is called {which}: /memory lists what is kept"));
     }
-    had
+    for k in &gone {
+        f.remove(k);
+    }
+    if f.is_empty() {
+        let _ = std::fs::remove_file(path);
+    } else {
+        std::fs::write(path, serde_json::to_string_pretty(&f).unwrap_or_default()).map_err(|e| e.to_string())?;
+    }
+    Ok(gone)
 }
 
 /// Facts whose key or value shares a word with `query` (all of them for an empty query).
@@ -117,6 +141,21 @@ pub fn save_lesson(root: &Path, lesson: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn facts_are_forgotten_by_number_name_or_all() {
+        let dir = std::env::temp_dir().join(format!("hg-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("memory.json");
+        let write = || std::fs::write(&p, r#"{"alpha": "a", "beta": "b", "gamma": "c"}"#).unwrap();
+        write();
+        assert_eq!(forget_in(&p, "2").unwrap(), vec!["beta"]);
+        assert_eq!(forget_in(&p, "GAMMA").unwrap(), vec!["gamma"]);
+        assert!(forget_in(&p, "nothing").is_err());
+        assert_eq!(forget_in(&p, "all").unwrap(), vec!["alpha"]);
+        assert!(!p.exists(), "an empty memory leaves no file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

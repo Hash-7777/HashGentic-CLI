@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The model asks before it keeps a fact about you (god mode excepted), each kept fact shows
+  as a step, and `/memory` lists what is kept and forgets one fact or all of them.
 - Commands that delete files (rm, rmdir, find -delete, git clean and their Windows forms) are
   asked about every time in auto, and "yes, always" does not carry over to the next one.
 - A run that ends by asking you something waits for your answer; a step done by a command

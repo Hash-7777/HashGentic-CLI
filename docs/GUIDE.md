@@ -31,8 +31,10 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   reached or is overloaded, the run goes on with the backup and says so.
 - **Helpers.** Switch them on and the agent can start up to four read-only helpers that
   research parts of a big task at the same time, then reads their reports.
-- **Remembers.** Facts you want kept everywhere, and lessons about each project for the
-  next conversation, on this computer only.
+- **Remembers, with your yes.** Facts you want kept everywhere, and lessons about each project
+  for the next conversation, on this computer only. Before it keeps a fact about you it asks
+  (god mode excepted), and each one shows as a step; `/memory` lists them and
+  `/memory forget 2`, `/memory forget <name>` or `/memory forget all` removes them.
 - **Word, Excel and PowerPoint.** It reads documents, workbooks and decks, with every
   formula shown; makes workbooks with real formulas, number formats and charts; edits a
   workbook's cells while keeping its formatting; checks every formula's result with
@@ -136,7 +138,7 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 ## Commands
 
 `/help` `/settings` `/model` `/backup` `/key` `/endpoint` `/thinking` `/permissions` `/plan` `/context` `/rewind`
-`/compact` `/now` `/drop` `/undo` `/copy` `/history` `/clear` `/status` `/quit`
+`/compact` `/now` `/memory` `/drop` `/undo` `/copy` `/history` `/clear` `/status` `/quit`
 
 Type `/` and a few letters; the list narrows as you type.
 

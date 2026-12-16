@@ -887,6 +887,30 @@ impl App {
                 self.used = 0;
                 self.say("new conversation");
             }
+            "memory" => {
+                let (sub, rest) = arg.trim().split_once(' ').unwrap_or((arg.trim(), ""));
+                if sub == "forget" {
+                    match crate::memory::forget(rest) {
+                        Ok(gone) => self.notice(format!("Forgotten: {}.", gone.join(", "))),
+                        Err(e) => self.notice(e),
+                    }
+                    return;
+                }
+                let facts = crate::memory::facts();
+                if facts.is_empty() {
+                    self.notice(
+                        "Nothing is kept about you. When the model wants to remember something, it asks first.",
+                    );
+                    return;
+                }
+                let rows = facts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (k, v))| (format!("{}  {k}", i + 1), v))
+                    .collect();
+                self.transcript.push(Kind::Keys(rows));
+                self.notice("Kept on this computer and given to the model at the start of each conversation. /memory forget 2, /memory forget <name>, or /memory forget all.");
+            }
             "status" => {
                 let rows = vec![
                     ("version".to_string(), VERSION.to_string()),

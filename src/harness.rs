@@ -73,6 +73,8 @@ pub struct Grants {
     pub fetch_any: bool,
     /// Programs allowed to run outside the sandbox when it blocks them.
     pub unfenced: HashSet<String>,
+    /// Facts may be kept without asking for the rest of the session.
+    pub remember: bool,
 }
 
 #[derive(Clone)]
@@ -183,7 +185,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             schema: obj(json!({ "path": { "type": "string" }, "prompt": { "type": "string" }, "size": { "type": "string", "description": "1024x1024, 1536x1024 or 1024x1536" } }), &["path", "prompt"]) },
         ToolSpec { name: "start_helpers", description: "Start up to 4 helpers that work at the same time on separate parts of a big task: each reads, searches and researches on its own (no changes, no commands) and sends back a short report. Use it to explore several areas of a project or several questions at once; give each a clear, self-contained task.".into(),
             schema: obj(json!({ "tasks": { "type": "array", "items": { "type": "string" } } }), &["tasks"]) },
-        ToolSpec { name: "remember_fact", description: "Keep a fact for every future conversation: a preference, a name, how the person likes things done. Short key, short value.".into(),
+        ToolSpec { name: "remember_fact", description: "Keep a fact for every future conversation: a preference, a name, how the person likes things done. Short key, short value. The person is asked first; keep only what they would want kept, never details they did not give for this.".into(),
             schema: obj(json!({ "key": { "type": "string" }, "value": { "type": "string" } }), &["key", "value"]) },
         ToolSpec { name: "recall_facts", description: "Look up facts kept before, by a few words.".into(),
             schema: obj(json!({ "query": { "type": "string" } }), &["query"]) },
@@ -2434,8 +2436,35 @@ impl Run {
                 Ok(out)
             }
             "remember_fact" => {
-                crate::memory::remember(Self::arg(c, "key"), Self::arg(c, "value"))?;
-                self.audit(&format!("remembered {}", Self::arg(c, "key")));
+                let (key, value) = (
+                    Self::arg(c, "key").trim().to_string(),
+                    Self::arg(c, "value").trim().to_string(),
+                );
+                // A fact about the person is kept only with their yes (god mode never asks).
+                let granted = self.cfg.permission == Permission::God
+                    || self.grants.lock().unwrap_or_else(|e| e.into_inner()).remember;
+                if !granted {
+                    match self
+                        .ask("Remember this for future conversations?", &format!("{key}: {value}"))
+                        .await
+                    {
+                        Decision::Yes => {}
+                        Decision::Always => self.grants.lock().unwrap_or_else(|e| e.into_inner()).remember = true,
+                        Decision::No(why) => {
+                            return Err(format!(
+                                "the person chose not to keep this{}. Do not ask again in this conversation.",
+                                reason(&why)
+                            ))
+                        }
+                    }
+                }
+                let id = self.step_start(StepKind::Remember, &key);
+                if let Err(e) = crate::memory::remember(&key, &value) {
+                    self.step_end(id, "not kept", false);
+                    return Err(e);
+                }
+                self.step_end(id, "kept on this computer", true);
+                self.audit(&format!("remembered {key}"));
                 Ok("Kept.".into())
             }
             "recall_facts" => {
