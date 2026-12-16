@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 17 December 2026
 
 - Apple TV joins device_control through pyatv: pairing with the PIN the TV shows, info, what
   is playing, power state, apps, opening an app, remote keys, volume, power on and off.
