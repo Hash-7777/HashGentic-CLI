@@ -149,7 +149,7 @@ pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
-fn colour(s: &str) -> Option<[u8; 3]> {
+pub(super) fn colour(s: &str) -> Option<[u8; 3]> {
     let s = s.strip_prefix('#')?;
     if !s.is_ascii() || s.len() != 6 {
         return None;

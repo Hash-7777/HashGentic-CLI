@@ -158,7 +158,7 @@ fn linear(x: u8) -> f32 {
         ((c + 0.055) / 1.055).powf(2.4)
     }
 }
-fn srgb(c: f32) -> u8 {
+pub(super) fn srgb(c: f32) -> u8 {
     let v = if c <= 0.0031308 {
         c * 12.92
     } else {
