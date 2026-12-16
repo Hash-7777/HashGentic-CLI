@@ -402,3 +402,39 @@ fn the_scroll_bar_shows_while_scrolling_and_drags_to_a_place() {
     let top = shot(&mut a, 80, 24);
     assert!(top.contains("message number 000"), "{top}");
 }
+
+#[test]
+fn a_command_answer_is_a_titled_block_whose_long_values_wrap() {
+    let mut a = app();
+    a.card(
+        "Memory",
+        vec![(
+            "2  seif".into(),
+            "a long fact about the person that will not fit on one line of a narrow window".into(),
+        )],
+        Some("forget one: /memory forget 2"),
+    );
+    a.card(
+        "Memory",
+        vec![("3  a name much longer than its column".into(), "its value".into())],
+        None,
+    );
+    let s = shot(&mut a, 60, 20);
+    assert!(s.contains("Memory"), "{s}");
+    assert!(!s.contains("columnits"), "a long name keeps clear of its value:\n{s}");
+    assert!(s.contains("────────"), "{s}");
+    let rows: Vec<&str> = s
+        .lines()
+        .filter(|l| l.contains("fact") || l.contains("narrow"))
+        .collect();
+    assert!(rows.len() >= 2, "the value wraps:\n{s}");
+    let col = |l: &str| l.find(|c: char| c.is_alphabetic()).unwrap_or(0);
+    assert_eq!(
+        col(rows[1]),
+        s.lines()
+            .find(|l| l.contains("a long fact"))
+            .map(|l| l.find("a long").unwrap())
+            .unwrap(),
+        "wraps under itself:\n{s}"
+    );
+}

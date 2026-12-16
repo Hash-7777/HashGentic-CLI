@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Commands answer with a titled block in the conversation (a title, a thin rule, aligned rows
+  that wrap) instead of a note that fades: /help, /context, /memory, /status, /drop and /undo.
+  /drop on a cloud model says there is nothing to free.
 - Only small local models are sent back when an answer shows or describes a change instead of
   making it; larger models are taken at their word.
 - Numbered lists past 9 keep the space after the number, and a long item wraps under its text.

@@ -760,13 +760,27 @@ impl App {
             ("@", "add a file from the project"),
             ("!", "run your own command, like !git status"),
         ];
-        let mut list: Vec<(String, String)> = rows.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        list.push((String::new(), String::new()));
-        for c in menu::COMMANDS {
-            list.push((format!("/{}", c.name), c.help.to_string()));
-        }
-        self.transcript.push(Kind::Keys(list));
+        let keys: Vec<(String, String)> = rows.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        self.card("Keys", keys, None);
+        let cmds = menu::COMMANDS
+            .iter()
+            .map(|c| (format!("/{}", c.name), c.help.to_string()))
+            .collect();
+        self.card(
+            "Commands",
+            cmds,
+            Some("Type / and a few letters; the list narrows as you type."),
+        );
         self.follow();
+    }
+
+    /// A command's answer as a titled block in the conversation.
+    pub fn card(&mut self, title: &str, rows: Vec<(String, String)>, note: Option<&str>) {
+        self.transcript.push(Kind::Card {
+            title: title.to_string(),
+            rows,
+            note: note.map(str::to_string),
+        });
     }
 
     // ── Sending ───────────────────────────────────────────────────────────
@@ -853,11 +867,22 @@ impl App {
             "context" => {
                 let pct = self.used as f64 * 100.0 / self.window() as f64;
                 let tidy = self.settings.word("context.tidy");
-                self.transcript.push(Kind::Notice(format!(
-                    "Context: {} of {} used ({pct:.0}%). Older steps are summed up at {tidy}.",
-                    short_count(self.used),
-                    short_count(self.window())
-                )));
+                self.card(
+                    "Context",
+                    vec![
+                        (
+                            "used".into(),
+                            format!(
+                                "{} of {}   {pct:.0}%",
+                                short_count(self.used),
+                                short_count(self.window())
+                            ),
+                        ),
+                        ("tidies up at".into(), tidy.to_string()),
+                        ("model".into(), self.model.clone()),
+                    ],
+                    Some("/compact sums up older turns now to make room."),
+                );
             }
             "rewind" => self.open_rewind(),
             "now" => self.send_now(),
@@ -869,7 +894,11 @@ impl App {
                 let all = arg.trim() == "all";
                 let Some((p, m)) = crate::model::split(&self.model).filter(|(p, _)| p.local || all) else {
                     // Not a local model: free whatever Ollama holds when asked for all.
-                    self.say("the model in use runs in the cloud; /drop all frees every model Ollama holds");
+                    self.card(
+                        "Drop",
+                        vec![("model".into(), self.model.clone())],
+                        Some("Nothing to free: this model runs in the cloud. /drop all frees every model Ollama holds on this computer."),
+                    );
                     return;
                 };
                 let p = if all {
@@ -900,17 +929,25 @@ impl App {
                     return;
                 }
                 let r = self.undo.lock().unwrap_or_else(|e| e.into_inner()).undo_last();
-                let text = match r {
+                match r {
                     Ok(paths) => {
-                        let names: Vec<String> = paths
+                        let rows = paths
                             .iter()
-                            .map(|p| p.strip_prefix(&self.cwd).unwrap_or(p).display().to_string())
+                            .map(|p| {
+                                (
+                                    "put back".to_string(),
+                                    p.strip_prefix(&self.cwd).unwrap_or(p).display().to_string(),
+                                )
+                            })
                             .collect();
-                        format!("Put back as they were: {}.", names.join(", "))
+                        self.card(
+                            "Undo",
+                            rows,
+                            Some("These files are as they were before the last run's changes."),
+                        );
                     }
-                    Err(_) => "Nothing to undo in this session.".to_string(),
-                };
-                self.transcript.push(Kind::Notice(text));
+                    Err(_) => self.card("Undo", vec![], Some("Nothing to undo in this session.")),
+                }
             }
             "copy" => match self.last_answer() {
                 Some(a) => {
@@ -939,15 +976,17 @@ impl App {
                 let (sub, rest) = arg.trim().split_once(' ').unwrap_or((arg.trim(), ""));
                 if sub == "forget" {
                     match crate::memory::forget(rest) {
-                        Ok(gone) => self.notice(format!("Forgotten: {}.", gone.join(", "))),
-                        Err(e) => self.notice(e),
+                        Ok(gone) => self.card("Memory", vec![("forgotten".into(), gone.join(", "))], None),
+                        Err(e) => self.card("Memory", vec![], Some(&e)),
                     }
                     return;
                 }
                 let facts = crate::memory::facts();
                 if facts.is_empty() {
-                    self.notice(
-                        "Nothing is kept about you. When the model wants to remember something, it asks first.",
+                    self.card(
+                        "Memory",
+                        vec![],
+                        Some("Nothing is kept about you. When the model wants to remember something, it asks first."),
                     );
                     return;
                 }
@@ -956,8 +995,11 @@ impl App {
                     .enumerate()
                     .map(|(i, (k, v))| (format!("{}  {k}", i + 1), v))
                     .collect();
-                self.transcript.push(Kind::Keys(rows));
-                self.notice("Kept on this computer and given to the model at the start of each conversation. /memory forget 2, /memory forget <name>, or /memory forget all.");
+                self.card(
+                    "Memory",
+                    rows,
+                    Some("Kept on this computer and given to the model at each start. Forget one: /memory forget 2 or /memory forget <name>. All: /memory forget all."),
+                );
             }
             "status" => {
                 let rows = vec![
@@ -971,7 +1013,7 @@ impl App {
                         format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
                     ),
                 ];
-                self.transcript.push(Kind::Keys(rows));
+                self.card("Status", rows, None);
             }
             "quit" | "exit" | "q" => self.quit = true,
             "" => self.show_keys(),

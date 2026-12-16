@@ -70,7 +70,13 @@ pub enum Kind {
         code: Option<i32>,
     },
     Notice(String),
-    Keys(Vec<(String, String)>),
+    /// A command's answer: a title, a thin rule, aligned rows that wrap
+    /// under themselves, and an optional quiet note.
+    Card {
+        title: String,
+        rows: Vec<(String, String)>,
+        note: Option<String>,
+    },
     Done {
         took: Duration,
     },
@@ -519,21 +525,49 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             None,
             ind,
         ),
-        Kind::Keys(rows) => {
-            let kw = rows.iter().map(|(k, _)| w(k)).max().unwrap_or(0) + 4;
-            rows.iter()
-                .map(|(k, d)| {
-                    if k.is_empty() {
-                        Line::from(vec![pad(), Span::styled(d.clone(), t.dim())])
-                    } else {
-                        Line::from(vec![
-                            pad(),
-                            Span::styled(format!("{k:<kw$}"), t.gold()),
-                            Span::styled(d.clone(), t.text()),
-                        ])
-                    }
-                })
-                .collect()
+        Kind::Card { title, rows, note } => {
+            let mut out = vec![
+                Line::from(vec![pad(), Span::styled(title.clone(), t.heading())]),
+                Line::from(vec![
+                    pad(),
+                    Span::styled(t.rule(width.saturating_sub(ind * 2).clamp(8, 44)), t.faint()),
+                ]),
+            ];
+            let kw = rows.iter().map(|(k, _)| w(k)).max().unwrap_or(0).min(20) + 3;
+            for (k, d) in rows {
+                if k.is_empty() && d.is_empty() {
+                    out.push(Line::default());
+                    continue;
+                }
+                // A name too long for its column gets a line of its own.
+                let first = if w(k) + 2 > kw {
+                    out.push(Line::from(vec![
+                        Span::raw(" ".repeat(ind + 2)),
+                        Span::styled(k.clone(), t.gold()),
+                    ]));
+                    vec![Span::raw(" ".repeat(ind + 2 + kw))]
+                } else {
+                    vec![
+                        Span::raw(" ".repeat(ind + 2)),
+                        Span::styled(format!("{k:<kw$}"), t.gold()),
+                    ]
+                };
+                out.extend(wrap::wrap_spans(
+                    &[Span::styled(d.clone(), t.text())],
+                    width.saturating_sub(2),
+                    Some(first),
+                    ind + 2 + kw,
+                ));
+            }
+            if let Some(n) = note {
+                out.extend(wrap::wrap_spans(
+                    &[Span::styled(n.clone(), t.dim())],
+                    width.saturating_sub(2),
+                    None,
+                    ind + 2,
+                ));
+            }
+            out
         }
         Kind::Done { took } => vec![Line::from(vec![
             pad(),
