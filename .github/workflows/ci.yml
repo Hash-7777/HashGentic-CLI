@@ -46,6 +46,10 @@ jobs:
         env:
           FILM_STILLS: film-stills
         run: cargo test --lib motion::live::every_preset -- --ignored --nocapture
+      - name: Open a private film page and capture its viewport
+        env:
+          FILM_STILLS: film-stills
+        run: cargo test --lib motion::live::browser_page -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
         with:
           name: film-stills-${{ matrix.os }}

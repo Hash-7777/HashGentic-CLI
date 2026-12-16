@@ -120,3 +120,65 @@ async fn every_preset() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "needs a headless browser"]
+async fn browser_page() {
+    use super::{browser::Browser, serve::Server};
+    use serde_json::json;
+    let dir = super::encode::Scratch::new(&std::env::temp_dir()).unwrap();
+    fs::write(
+        dir.0.join("index.html"),
+        r##"<!doctype html>
+<meta charset="utf-8"><style>body{margin:0;background:#101725}</style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+<rect width="960" height="540" fill="#101725"/>
+<g fill="none" stroke="#6ed9be" stroke-width="3">
+<circle cx="680" cy="270" r="180" opacity=".25"/>
+<circle cx="710" cy="270" r="150" opacity=".45"/>
+<circle cx="740" cy="270" r="120" opacity=".7"/>
+<circle cx="770" cy="270" r="90"/>
+</g><circle cx="800" cy="270" r="60" fill="#ffb959"/>
+<g font-family="sans-serif" fill="#f6f8fc">
+<text x="76" y="190" font-size="22" letter-spacing="4" fill="#6ed9be">HASHGENTIC 1.2</text>
+<text x="70" y="285" font-size="92" font-weight="bold">Motion</text>
+<text x="76" y="344" font-size="24">Private page test</text></g></svg>"##,
+    )
+    .unwrap();
+    let server = Server::start(&dir.0).await.unwrap();
+    let other = Server::start(&dir.0).await.unwrap();
+    let mut browser = Browser::start(&server).await.unwrap();
+    let profile = browser.profile().to_owned();
+    let result = async {
+        browser.test_data_page().await?;
+        browser
+            .call(
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width":960,"height":540,"deviceScaleFactor":1,"mobile":false}),
+            )
+            .await?;
+        browser.open().await?;
+        let offline = browser
+            .evaluate(&format!(
+                "Promise.all([fetch('./').then(r=>r.ok),fetch({},{{mode:'no-cors'}}).then(()=>false,()=>true)])",
+                json!(other.url())
+            ))
+            .await?;
+        let picture = browser.screenshot(true).await?;
+        Ok::<_, std::io::Error>((offline, picture))
+    }
+    .await;
+    browser.stop().await;
+    other.stop().await;
+    server.stop().await;
+    assert!(!profile.exists());
+    let (offline, bytes) = result.unwrap();
+    assert_eq!(offline, json!([true, true]));
+    let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!(image.dimensions(), (960, 540));
+    assert_eq!(image.get_pixel(800, 270).0, [255, 185, 89]);
+    if let Some(dir) = std::env::var_os("FILM_STILLS") {
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(Path::new(&dir).join("browser.png"), bytes).unwrap();
+    }
+}
