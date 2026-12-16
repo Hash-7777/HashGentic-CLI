@@ -70,6 +70,13 @@ pub fn ffmpeg() -> Option<PathBuf> {
         "/usr/local/bin/ffmpeg".into(),
         "/usr/bin/ffmpeg".into(),
     ];
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            c.push(PathBuf::from(local).join(r"Microsoft\WinGet\Links\ffmpeg.exe"));
+        }
+        c.push(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe".into());
+    }
     if let Some(paths) = std::env::var_os("PATH") {
         for d in std::env::split_paths(&paths) {
             c.push(d.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }));

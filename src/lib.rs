@@ -25,6 +25,7 @@ pub mod menu;
 pub mod merge;
 pub mod model;
 pub mod monitor;
+pub mod motion;
 pub mod notch;
 pub mod office;
 pub mod ollama;
