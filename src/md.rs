@@ -25,11 +25,12 @@ pub fn render(src: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'st
                 return;
             }
             let extra = depth.saturating_sub(1) * 2;
+            let lead_w = lead.as_deref().map(wrap::width).unwrap_or(2);
             let first = lead
                 .take()
                 .map(|l| vec![Span::raw(" ".repeat(indent + extra)), Span::styled(l, t.bullet())]);
             let hang = if first.is_some() {
-                indent + extra + 2
+                indent + extra + lead_w
             } else {
                 indent + extra
             };
@@ -106,9 +107,9 @@ pub fn render(src: &str, width: usize, indent: usize, t: &Theme) -> Vec<Line<'st
                 flush(&mut spans, &mut out, &mut item_lead, list_depth);
                 item_lead = Some(match ordered.last_mut() {
                     Some(Some(n)) => {
-                        let l = format!("{n}.");
+                        let l = format!("{n}. ");
                         *n += 1;
-                        format!("{l:<2}")
+                        l
                     }
                     _ if t.marks.rule == '-' => "- ".to_string(),
                     _ => "• ".to_string(),
@@ -477,6 +478,21 @@ mod tests {
                 && !looks_like_path("https://example.org/a.html")
                 && !looks_like_path("and/or what")
         );
+    }
+
+    #[test]
+    fn long_numbered_lists_keep_a_space_and_wrap_under_their_text() {
+        let t = Theme::mono();
+        let src: String = (1..=12).map(|i| format!("{i}. item number {i}\n")).collect();
+        let out = plain(&render(&src, 80, 0, &t));
+        assert_eq!(out[11], "12. item number 12");
+        let wrapped = plain(&render(
+            "10. a long line that has to wrap onto a second line here",
+            30,
+            0,
+            &t,
+        ));
+        assert!(wrapped[1].starts_with("    "), "{wrapped:?}");
     }
 
     #[test]
