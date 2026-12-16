@@ -26,6 +26,8 @@ pub enum Weight {
 pub const KINDS: &[(&str, &str)] = &[
     ("roku", "Roku: info, apps, playing, key (Home, Back, Select, Up, Down, Left, Right, Play, Rev, Fwd, VolumeUp, VolumeDown, VolumeMute, PowerOff, PowerOn, InputHDMI1-4), launch (app id from apps)"),
     ("cast", "Chromecast or Google TV: info"),
+    ("lg", "LG webOS TV: pair (accept on the TV screen), info, software, apps, playing, launch (app id), notify (a short message), key (volumeup, volumedown, mute, unmute, play, pause, stop, poweroff)"),
+    ("samsung", "Samsung TV: pair (allow on the TV screen), info, apps, launch (app id), key (home, back, select, up, down, left, right, play, pause, volumeup, volumedown, volumemute, source, power)"),
     ("android", "Android TV or Google TV through adb: pair (value: port and code shown on the TV), connect (value: port), info, apps, key (Home, Back, Select, Up, Down, Left, Right, Play, VolumeUp, VolumeDown, VolumeMute, Power), launch (app package), reboot"),
 ];
 
@@ -46,9 +48,10 @@ pub fn home_address(host: &str) -> Result<Ipv4Addr, String> {
 /// What an action weighs, by device kind and action.
 pub fn weight(kind: &str, action: &str, value: &str) -> Weight {
     match (kind, action) {
-        (_, "info" | "apps" | "playing") => Weight::Read,
+        (_, "info" | "apps" | "playing" | "software") => Weight::Read,
         (_, "reboot" | "pair") => Weight::Change,
         (_, "key") if matches!(value.to_lowercase().as_str(), "poweroff" | "power" | "poweron") => Weight::Change,
+        (_, "notify") => Weight::Remote,
         _ => Weight::Remote,
     }
 }
@@ -372,6 +375,10 @@ pub struct Known {
     pub kind: String,
     pub host: String,
     pub name: String,
+    /// The pairing key the device gave, when it gives one.
+    pub token: String,
+    /// The SHA-256 of the certificate the device showed when paired.
+    pub pin: String,
 }
 
 fn known_path() -> std::path::PathBuf {
@@ -395,6 +402,8 @@ fn known_in(path: &std::path::Path) -> Vec<Known> {
                 kind: v.get("kind")?.as_str()?.to_string(),
                 host: v.get("host")?.as_str()?.to_string(),
                 name: v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+                token: v.get("token").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+                pin: v.get("pin").and_then(|n| n.as_str()).unwrap_or("").to_string(),
             })
         })
         .collect()
@@ -403,12 +412,18 @@ fn known_in(path: &std::path::Path) -> Vec<Known> {
 fn save_in(path: &std::path::Path, all: &[Known]) {
     let v: Vec<serde_json::Value> = all
         .iter()
-        .map(|k| serde_json::json!({ "kind": k.kind, "host": k.host, "name": k.name }))
+        .map(|k| serde_json::json!({ "kind": k.kind, "host": k.host, "name": k.name, "token": k.token, "pin": k.pin }))
         .collect();
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
     }
     let _ = std::fs::write(path, serde_json::to_string_pretty(&v).unwrap_or_default());
+    // Pairing keys are in here: readable by this user only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
 }
 
 /// Notes a device as used (its name when known).
@@ -425,9 +440,32 @@ fn remember_in(path: &std::path::Path, kind: &str, host: &str, name: &str) {
             kind: kind.into(),
             host: host.into(),
             name: name.into(),
+            token: String::new(),
+            pin: String::new(),
         }),
     }
     save_in(path, &all);
+}
+
+/// The pairing kept for a device, if any.
+pub fn pairing(kind: &str, host: &str) -> Option<Known> {
+    known().into_iter().find(|k| k.kind == kind && k.host == host)
+}
+
+/// Keeps a device's pairing key and certificate pin.
+pub fn keep_pairing(kind: &str, host: &str, token: &str, pin: &str) {
+    let path = known_path();
+    remember_in(&path, kind, host, "");
+    let mut all = known_in(&path);
+    if let Some(k) = all.iter_mut().find(|k| k.kind == kind && k.host == host) {
+        if !token.is_empty() {
+            k.token = token.into();
+        }
+        if !pin.is_empty() {
+            k.pin = pin.into();
+        }
+    }
+    save_in(&path, &all);
 }
 
 /// Forgets devices: `all`, or a number from the /devices list.
@@ -476,6 +514,437 @@ pub async fn answers(ip: Ipv4Addr, port: u16) -> bool {
     )
     .await
     .is_ok_and(|r| r.is_ok())
+}
+
+// ── TVs that speak over an encrypted WebSocket (LG webOS, Samsung) ─────────
+
+use futures::{SinkExt, StreamExt};
+use std::sync::{Arc, Mutex};
+use tokio_tungstenite::tungstenite::Message;
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Trusts the certificate a TV shows on first pairing, and only that one
+/// after: TVs sign their own certificates, so no public authority can vouch
+/// for them. The certificate's fingerprint is kept with the pairing.
+#[derive(Debug)]
+struct Pin {
+    expected: Option<String>,
+    seen: Arc<Mutex<Option<String>>>,
+    algorithms: rustls::crypto::WebPkiSupportedAlgorithms,
+}
+
+/// The hex SHA-256 of a certificate.
+pub fn fingerprint(der: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, der)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl rustls::client::danger::ServerCertVerifier for Pin {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        let fp = fingerprint(end_entity.as_ref());
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(fp.clone());
+        match &self.expected {
+            Some(pin) if *pin != fp => Err(rustls::Error::General(
+                "the TV's certificate is not the one it showed when paired".into(),
+            )),
+            _ => Ok(rustls::client::danger::ServerCertVerified::assertion()),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.algorithms.supported_schemes()
+    }
+}
+
+/// Opens `url` (wss) to a home-network TV, pinned to `pin` when there is one.
+/// The socket and the fingerprint the TV showed.
+async fn open(url: &str, pin: &str) -> Result<(Socket, String), String> {
+    // The ring provider is marked old only for lacking post-quantum key
+    // exchange, which no TV offers; it is the provider the rest of the build uses.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    let seen = Arc::new(Mutex::new(None));
+    let verifier = Pin {
+        expected: (!pin.is_empty()).then(|| pin.to_string()),
+        seen: seen.clone(),
+        algorithms: provider.signature_verification_algorithms,
+    };
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| e.to_string())?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    let connector = tokio_tungstenite::Connector::Rustls(Arc::new(config));
+    let (ws, _) = tokio::time::timeout(
+        Duration::from_secs(8),
+        tokio_tungstenite::connect_async_tls_with_config(url, None, false, Some(connector)),
+    )
+    .await
+    .map_err(|_| "the TV did not answer within 8 seconds".to_string())?
+    .map_err(|e| format!("the TV refused the connection: {e}"))?;
+    let fp = seen
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default();
+    Ok((ws, fp))
+}
+
+/// The next text message within `wait`, as JSON.
+async fn next_json(ws: &mut Socket, wait: Duration) -> Result<serde_json::Value, String> {
+    let end = tokio::time::Instant::now() + wait;
+    loop {
+        let left = end.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return Err("no answer from the TV in time".into());
+        }
+        match tokio::time::timeout(left, ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                return serde_json::from_str(t.as_str()).map_err(|e| format!("the TV sent something unreadable: {e}"))
+            }
+            Ok(Some(Ok(_))) => continue,
+            Ok(Some(Err(e))) => return Err(format!("the connection broke: {e}")),
+            Ok(None) => return Err("the TV closed the connection".into()),
+            Err(_) => return Err("no answer from the TV in time".into()),
+        }
+    }
+}
+
+async fn send_json(ws: &mut Socket, v: serde_json::Value) -> Result<(), String> {
+    ws.send(Message::text(v.to_string()))
+        .await
+        .map_err(|e| format!("could not send to the TV: {e}"))
+}
+
+/// What the LG connection asks the TV to allow.
+const LG_PERMISSIONS: &[&str] = &[
+    "LAUNCH",
+    "LAUNCH_WEBAPP",
+    "APP_TO_APP",
+    "CONTROL_AUDIO",
+    "CONTROL_DISPLAY",
+    "CONTROL_INPUT_MEDIA_PLAYBACK",
+    "CONTROL_POWER",
+    "READ_INSTALLED_APPS",
+    "READ_RUNNING_APPS",
+    "READ_NETWORK_STATE",
+    "READ_UPDATE_INFO",
+    "READ_TV_CURRENT_TIME",
+    "WRITE_NOTIFICATION_TOAST",
+];
+
+/// One action on an LG webOS TV. The first time, the TV shows a request to
+/// allow HashGentic, and its answer is a key kept for the next times.
+pub async fn lg(ip: Ipv4Addr, action: &str, value: &str) -> Result<String, String> {
+    let host = ip.to_string();
+    let known = pairing("lg", &host);
+    let (key, pin) = known.map(|k| (k.token, k.pin)).unwrap_or_default();
+    let (mut ws, seen) = open(&format!("wss://{ip}:3001/"), &pin).await?;
+    let mut register = serde_json::json!({
+        "type": "register",
+        "id": "register_0",
+        "payload": {
+            "forcePairing": false,
+            "pairingType": "PROMPT",
+            "manifest": { "manifestVersion": 1, "permissions": LG_PERMISSIONS },
+        }
+    });
+    if !key.is_empty() {
+        register["payload"]["client-key"] = serde_json::Value::String(key.clone());
+    }
+    send_json(&mut ws, register).await?;
+    // With no key yet the TV asks on its screen; the person has a minute to answer.
+    let wait = if key.is_empty() { 60 } else { 10 };
+    let new_key = loop {
+        let m = next_json(&mut ws, Duration::from_secs(wait)).await.map_err(|e| {
+            if key.is_empty() {
+                format!("{e}: accept HashGentic on the TV screen when it asks")
+            } else {
+                e
+            }
+        })?;
+        match m.get("type").and_then(|t| t.as_str()) {
+            Some("registered") => {
+                break m
+                    .pointer("/payload/client-key")
+                    .and_then(|k| k.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            }
+            Some("error") => {
+                return Err(format!(
+                    "the TV refused: {}",
+                    m.get("error").and_then(|e| e.as_str()).unwrap_or("no reason given")
+                ))
+            }
+            _ => continue,
+        }
+    };
+    keep_pairing("lg", &host, &new_key, if pin.is_empty() { &seen } else { "" });
+    let (uri, payload): (&str, serde_json::Value) = match action {
+        "pair" => return Ok("paired: the TV gave its key, kept on this computer".into()),
+        "info" => ("ssap://system/getSystemInfo", serde_json::json!({})),
+        "software" => (
+            "ssap://com.webos.service.update/getCurrentSWInformation",
+            serde_json::json!({}),
+        ),
+        "apps" => (
+            "ssap://com.webos.applicationManager/listLaunchPoints",
+            serde_json::json!({}),
+        ),
+        "playing" => (
+            "ssap://com.webos.applicationManager/getForegroundAppInfo",
+            serde_json::json!({}),
+        ),
+        "launch" => {
+            let id = value.trim();
+            if id.is_empty()
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+            {
+                return Err("launch takes an app id from apps".into());
+            }
+            ("ssap://system.launcher/launch", serde_json::json!({ "id": id }))
+        }
+        "notify" => {
+            let text: String = value.chars().filter(|c| !c.is_control()).take(120).collect();
+            if text.trim().is_empty() {
+                return Err("notify takes a short message to show on the TV".into());
+            }
+            (
+                "ssap://system.notifications/createToast",
+                serde_json::json!({ "message": text }),
+            )
+        }
+        "key" => match value.trim().to_lowercase().as_str() {
+            "volumeup" => ("ssap://audio/volumeUp", serde_json::json!({})),
+            "volumedown" => ("ssap://audio/volumeDown", serde_json::json!({})),
+            "volumemute" | "mute" => ("ssap://audio/setMute", serde_json::json!({ "mute": true })),
+            "unmute" => ("ssap://audio/setMute", serde_json::json!({ "mute": false })),
+            "play" => ("ssap://media.controls/play", serde_json::json!({})),
+            "pause" => ("ssap://media.controls/pause", serde_json::json!({})),
+            "stop" => ("ssap://media.controls/stop", serde_json::json!({})),
+            "poweroff" | "power" => ("ssap://system/turnOff", serde_json::json!({})),
+            other => {
+                return Err(format!(
+                    "an LG key here is volumeup, volumedown, mute, unmute, play, pause, stop or poweroff, not {other}"
+                ))
+            }
+        },
+        other => return Err(format!("an LG TV does not do {other} here")),
+    };
+    send_json(
+        &mut ws,
+        serde_json::json!({ "type": "request", "id": "hg_1", "uri": uri, "payload": payload }),
+    )
+    .await?;
+    let reply = loop {
+        let m = next_json(&mut ws, Duration::from_secs(10)).await?;
+        if m.get("id").and_then(|i| i.as_str()) == Some("hg_1") {
+            break m;
+        }
+    };
+    let _ = ws.close(None).await;
+    if reply.get("type").and_then(|t| t.as_str()) == Some("error") {
+        return Err(format!(
+            "the TV said: {}",
+            reply
+                .get("error")
+                .and_then(|e| e.as_str())
+                .unwrap_or("it could not do that")
+        ));
+    }
+    let payload = reply.get("payload").cloned().unwrap_or_default();
+    Ok(match action {
+        "apps" => payload
+            .get("launchPoints")
+            .and_then(|a| a.as_array())
+            .map(|a| {
+                a.iter()
+                    .map(|p| {
+                        format!(
+                            "{}  {}\n",
+                            p.get("id").and_then(|x| x.as_str()).unwrap_or(""),
+                            p.get("title").and_then(|x| x.as_str()).unwrap_or("")
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => serde_json::to_string_pretty(&payload).unwrap_or_default(),
+    })
+}
+
+const SAMSUNG_KEYS: &[(&str, &str)] = &[
+    ("home", "KEY_HOME"),
+    ("back", "KEY_RETURN"),
+    ("select", "KEY_ENTER"),
+    ("up", "KEY_UP"),
+    ("down", "KEY_DOWN"),
+    ("left", "KEY_LEFT"),
+    ("right", "KEY_RIGHT"),
+    ("play", "KEY_PLAY"),
+    ("pause", "KEY_PAUSE"),
+    ("volumeup", "KEY_VOLUP"),
+    ("volumedown", "KEY_VOLDOWN"),
+    ("volumemute", "KEY_MUTE"),
+    ("source", "KEY_SOURCE"),
+    ("power", "KEY_POWER"),
+];
+
+/// One action on a Samsung TV. The first time, the TV asks on its screen to
+/// allow HashGentic, and gives a key kept for the next times.
+pub async fn samsung(ip: Ipv4Addr, action: &str, value: &str) -> Result<String, String> {
+    if action == "info" {
+        let r = client()
+            .get(format!("http://{ip}:8001/api/v2/"))
+            .send()
+            .await
+            .map_err(|e| format!("the TV did not answer: {e}"))?;
+        let v: serde_json::Value = r.json().await.map_err(|e| e.to_string())?;
+        let d = v.get("device").cloned().unwrap_or_default();
+        let mut out = String::new();
+        for (label, key) in [
+            ("name", "name"),
+            ("model", "modelName"),
+            ("system", "OS"),
+            ("power", "PowerState"),
+            ("network", "networkType"),
+        ] {
+            if let Some(x) = d.get(key) {
+                out.push_str(&format!("{label}: {x}\n"));
+            }
+        }
+        return Ok(out);
+    }
+    let host = ip.to_string();
+    let (token, pin) = pairing("samsung", &host).map(|k| (k.token, k.pin)).unwrap_or_default();
+    let name = "SGFzaEdlbnRpYw=="; // "HashGentic" in base64, the name the TV shows.
+    let mut url = format!("wss://{ip}:8002/api/v2/channels/samsung.remote.control?name={name}");
+    if !token.is_empty() {
+        url.push_str(&format!("&token={token}"));
+    }
+    let (mut ws, seen) = open(&url, &pin).await?;
+    let wait = if token.is_empty() { 60 } else { 10 };
+    let hello = next_json(&mut ws, Duration::from_secs(wait)).await.map_err(|e| {
+        if token.is_empty() {
+            format!("{e}: allow HashGentic on the TV screen when it asks")
+        } else {
+            e
+        }
+    })?;
+    match hello.get("event").and_then(|e| e.as_str()) {
+        Some("ms.channel.connect") => {
+            let new = hello.pointer("/data/token").and_then(|t| t.as_str()).unwrap_or("");
+            keep_pairing("samsung", &host, new, if pin.is_empty() { &seen } else { "" });
+        }
+        Some("ms.channel.unauthorized") => return Err("the TV did not allow HashGentic".into()),
+        other => {
+            return Err(format!(
+                "the TV answered something unexpected: {}",
+                other.unwrap_or("nothing")
+            ))
+        }
+    }
+    let out = match action {
+        "pair" => "paired: the TV allowed HashGentic, kept on this computer".to_string(),
+        "key" => {
+            let code = SAMSUNG_KEYS
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(value.trim()))
+                .map(|(_, c)| *c)
+                .ok_or_else(|| {
+                    format!(
+                        "a Samsung key is one of {}",
+                        SAMSUNG_KEYS.iter().map(|k| k.0).collect::<Vec<_>>().join(", ")
+                    )
+                })?;
+            send_json(
+                &mut ws,
+                serde_json::json!({ "method": "ms.remote.control", "params": {
+                    "Cmd": "Click", "DataOfCmd": code, "Option": "false", "TypeOfRemote": "SendRemoteKey"
+                }}),
+            )
+            .await?;
+            format!("pressed {}", value.trim())
+        }
+        "apps" => {
+            send_json(
+                &mut ws,
+                serde_json::json!({ "method": "ms.channel.emit", "params": { "event": "ed.installedApp.get", "to": "host" }}),
+            )
+            .await?;
+            let reply = loop {
+                let m = next_json(&mut ws, Duration::from_secs(10)).await?;
+                if m.get("event").and_then(|e| e.as_str()) == Some("ed.installedApp.get") {
+                    break m;
+                }
+            };
+            reply
+                .pointer("/data/data")
+                .and_then(|a| a.as_array())
+                .map(|a| {
+                    a.iter()
+                        .map(|p| {
+                            format!(
+                                "{}  {}\n",
+                                p.get("appId").and_then(|x| x.as_str()).unwrap_or(""),
+                                p.get("name").and_then(|x| x.as_str()).unwrap_or("")
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_else(|| "this TV did not list its apps".into())
+        }
+        "launch" => {
+            let id = value.trim();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
+                return Err("launch takes an app id from apps".into());
+            }
+            send_json(
+                &mut ws,
+                serde_json::json!({ "method": "ms.channel.emit", "params": {
+                    "event": "ed.apps.launch", "to": "host", "data": { "appId": id, "action_type": "DEEP_LINK" }
+                }}),
+            )
+            .await?;
+            format!("asked the TV to open {id}")
+        }
+        other => return Err(format!("a Samsung TV does not do {other} here")),
+    };
+    let _ = ws.close(None).await;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -527,6 +996,48 @@ mod tests {
         assert_eq!(forget_in(&p, "all").unwrap(), 1);
         assert!(!p.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_paired_tv_is_held_to_the_certificate_it_first_showed() {
+        use rustls::client::danger::ServerCertVerifier;
+        use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+        #[allow(deprecated)]
+        let algorithms = rustls::crypto::ring::default_provider().signature_verification_algorithms;
+        let first = CertificateDer::from(vec![1u8, 2, 3]);
+        let other = CertificateDer::from(vec![9u8, 9, 9]);
+        let name = ServerName::try_from("tv").unwrap();
+        // First pairing: any certificate, and its fingerprint is noted.
+        let seen = Arc::new(Mutex::new(None));
+        let new = Pin {
+            expected: None,
+            seen: seen.clone(),
+            algorithms,
+        };
+        assert!(new.verify_server_cert(&first, &[], &name, &[], UnixTime::now()).is_ok());
+        let fp = seen.lock().unwrap().clone().unwrap();
+        assert_eq!(fp, fingerprint(&[1, 2, 3]));
+        // After: only that certificate.
+        let held = Pin {
+            expected: Some(fp),
+            seen: Arc::new(Mutex::new(None)),
+            algorithms,
+        };
+        assert!(held
+            .verify_server_cert(&first, &[], &name, &[], UnixTime::now())
+            .is_ok());
+        assert!(held
+            .verify_server_cert(&other, &[], &name, &[], UnixTime::now())
+            .is_err());
+    }
+
+    #[test]
+    fn lg_and_samsung_actions_weigh_by_what_they_do() {
+        assert_eq!(weight("lg", "software", ""), Weight::Read);
+        assert_eq!(weight("lg", "notify", "hello"), Weight::Remote);
+        assert_eq!(weight("lg", "key", "poweroff"), Weight::Change);
+        assert_eq!(weight("samsung", "pair", ""), Weight::Change);
+        assert_eq!(weight("samsung", "key", "home"), Weight::Remote);
     }
 
     #[test]

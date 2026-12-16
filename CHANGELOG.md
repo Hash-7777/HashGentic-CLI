@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- LG webOS and Samsung TVs join device_control: pairing on the TV screen, info, apps, opening
+  apps, keys and volume, and on LG a message on the screen. The connection is encrypted and held
+  to the certificate the TV showed when paired. Built to the TVs' published protocols; not yet
+  run against a real LG or Samsung TV.
 - TVs and streamers on the home network (device_control): a Roku (info, apps, what is playing,
   remote keys, opening apps), a Chromecast or Google TV (info), and an Android TV through adb
   (pairing with the TV's code, info, apps, keys, opening apps, restart). Reading asks nothing,
