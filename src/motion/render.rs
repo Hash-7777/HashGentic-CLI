@@ -86,7 +86,7 @@ async fn load(page: &mut Page, preset: Preset) -> Result<Value> {
         await f.ready();
         await document.fonts.ready;
         await Promise.all([...document.images].map(i => i.decode()));
-        return {{duration:f.duration,beats:f.beats||[],marks:f.marks||{{}},cuts:f.cuts||[]}};
+        return {{duration:f.duration,beats:f.beats||[],marks:f.marks||{{}},cuts:f.cuts||[],transitions:f.transitions||[],statements:f.statements||[]}};
     }})()"#
     ))
     .await
@@ -127,16 +127,7 @@ pub async fn stills(folder: &Path, preset: Preset, times: &[f64]) -> Result<Vec<
         let end = duration(&meta)?;
         let mut samples = times.to_vec();
         if samples.is_empty() {
-            samples.push(0.);
-            for beat in meta["beats"].as_array().into_iter().flatten().filter_map(Value::as_f64) {
-                if beat > 0. && beat < end {
-                    samples.push(beat);
-                }
-            }
-            samples.sort_by(f64::total_cmp);
-            samples.dedup();
-            samples.push(end);
-            samples = samples.windows(2).flat_map(|w| [w[0], (w[0] + w[1]) / 2.]).collect();
+            samples = super::check::times(&meta, preset.fps());
         }
         let mut out = Vec::new();
         for t in samples {
