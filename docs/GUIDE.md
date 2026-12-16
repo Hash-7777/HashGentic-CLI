@@ -226,4 +226,3 @@ cargo clippy --all-targets -- -D warnings
 `cargo test` includes pictures of every screen at several widths
 ([`tests/screens.rs`](../tests/screens.rs)); a change to how anything is drawn shows up as a
 changed picture. [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Contributing](../CONTRIBUTING.md) · [Changelog](../CHANGELOG.md)
-
