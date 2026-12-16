@@ -852,7 +852,10 @@ impl Run {
                     let answer = self.last_answer();
                     // Never when the work was done by a command, or when the answer
                     // asks the person something: that question is theirs to answer.
-                    if !self.changed
+                    // Only for small local models, which often describe or show a
+                    // change instead of making it; larger models answer as they mean to.
+                    if self.small
+                        && !self.changed
                         && !self.acted
                         && !asks_person(&answer)
                         && pushes < 2

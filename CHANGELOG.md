@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Only small local models are sent back when an answer shows or describes a change instead of
+  making it; larger models are taken at their word.
 - Numbered lists past 9 keep the space after the number, and a long item wraps under its text.
 - A scroll bar that shows only while you scroll: a gold thumb at the right edge that dims and
   goes a moment after you stop. Click or drag at the right edge to jump. Scrolled up, the
