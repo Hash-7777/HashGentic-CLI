@@ -168,6 +168,9 @@ impl Browser {
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-networking",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
             "--disable-extensions",
             "--disable-sync",
             "--disable-gpu",
@@ -340,7 +343,19 @@ impl Page {
         } else {
             json!({"format":"jpeg","quality":95})
         };
-        let result = self.call("Page.captureScreenshot", params).await?;
+        // A hidden tab can miss its compositor update. Retry this instant once.
+        let result = match timeout(
+            Duration::from_secs(15),
+            self.exchange("Page.captureScreenshot", params.clone()),
+        )
+        .await
+        {
+            Ok(reply) => reply?,
+            Err(_) => {
+                self.call("Page.bringToFront", json!({})).await?;
+                self.call("Page.captureScreenshot", params).await?
+            }
+        };
         let data = result["data"]
             .as_str()
             .ok_or_else(|| Error::other("The browser returned no picture."))?;

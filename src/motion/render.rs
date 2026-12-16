@@ -276,7 +276,8 @@ impl Export<'_> {
         let count = range.end - range.start;
         let workers = (std::thread::available_parallelism().map_or(1, usize::from) / 2)
             .clamp(1, 4)
-            .min(count as usize);
+            // Avoid spinning up extra tabs for short range edits.
+            .min((count as usize).div_ceil(8));
         let mut tabs = Vec::new();
         for _ in 1..workers {
             let mut tab = browser.tab().await?;
