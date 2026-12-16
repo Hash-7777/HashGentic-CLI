@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Guided fixes for your computer from a fixed list (propose_fix): each shows what will change,
+  the command, whether a password is needed, the undo and the risk before it runs, and asks in
+  manual and auto. Steps that need a password are shown for you to run (admin_handoff). Fixes
+  are kept in a local change journal, and undo_fix reverses the newest.
 - More commands count as deleting and are asked about every time in auto: removing Time Machine
   snapshots, emptying the Recycle Bin, prune and cleanup commands of package and container
   tools, and a deleting command passed to a shell as text.

@@ -20,6 +20,8 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   internet works, or which devices are on your Wi-Fi: it reads the system's own facts, logs and
   network, read-only, labels what the system can rebuild apart from your own files, and suggests
   the least invasive fix first. Personal details are hidden before anything reaches the model.
+  Fixes come from a fixed list and show what will change and how to undo it before they run; a
+  step that needs your password is shown for you to run yourself, never run for you.
 - **Answers in colour.** Headings, bold words, code, file names, numbers and links each have
   their own colour, and code blocks are coloured by meaning, so an answer reads at a glance.
 - **Questions with ready answers.** When a choice is yours, it asks with numbered answers,

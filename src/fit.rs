@@ -174,6 +174,9 @@ const BY_WORDS: &[(&[&str], &[&str])] = &[
             "read_logs",
             "network_check",
             "discover_devices",
+            "propose_fix",
+            "admin_handoff",
+            "undo_fix",
         ],
     ),
     (

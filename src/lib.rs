@@ -11,6 +11,7 @@ pub mod denylist;
 pub mod device;
 pub mod diff;
 pub mod fit;
+pub mod fix;
 pub mod guard;
 pub mod harness;
 pub mod headless;
