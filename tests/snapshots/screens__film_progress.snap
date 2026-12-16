@@ -1,0 +1,21 @@
+---
+source: tests/screens.rs
+assertion_line: 525
+expression: "shot(&mut a, 88, 16)"
+---
+"  #  HashGentic                      no model yet: /model      context  ━───────   14%  "
+"     /work/shop                                                                 manual  "
+"  ────────────────────────────────────────────────────────────────────────────────────  "
+"                                                                                        "
+"                                                                                        "
+"                                                                                        "
+"                                                                                        "
+"                                                                                        "
+"                                                                                        "
+"     landscape-4k  frame 940 of 1800  3 min left                                        "
+"     ━━━━━━━━━━━━━━━━━━━━────────────────────                                           "
+"  ────────────────────────────────────────────────────────────────────────────────────  "
+"                                                                                        "
+"  ›  what next?                                                                         "
+"                                                                                        "
+"     shift+tab  ask less      /  commands      @  files      ?  keys        18k tokens  "

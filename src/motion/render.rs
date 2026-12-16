@@ -1,0 +1,381 @@
+//! Ordered, bounded frame capture. Each tab owns one clock and one page.
+use super::browser::{Browser, Page};
+use super::encode::encode;
+use super::presets::Preset;
+use super::serve::Server;
+use futures::future::try_join_all;
+use image::{DynamicImage, ImageFormat, RgbaImage};
+use serde_json::{json, Value};
+use std::io::{Cursor, Error, Result};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use tokio::sync::mpsc;
+
+pub const KIT: &str = include_str!("kit/film.js");
+pub const STARTER: &str = include_str!("kit/starter.html");
+
+/// Leave the person's composition intact on subsequent calls.
+pub fn prepare(folder: &Path) -> Result<()> {
+    use std::io::Write;
+    let kit = folder.join(".kit");
+    std::fs::create_dir_all(folder)?;
+    for dir in [folder, &kit] {
+        if dir.is_symlink() {
+            return Err(Error::other("Choose a film folder without links."));
+        }
+    }
+    std::fs::create_dir_all(&kit)?;
+    for (path, text) in [(kit.join("film.js"), KIT), (folder.join("index.html"), STARTER)] {
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => file.write_all(text.as_bytes())?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() && !path.is_symlink() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Layout {
+    width: u32,
+    height: u32,
+    scale: u32,
+    shape: &'static str,
+}
+fn layout((w, h): (u32, u32)) -> Layout {
+    let scale = if w.max(h) >= 3840 && w % 2 == 0 && h % 2 == 0 {
+        2
+    } else {
+        1
+    };
+    Layout {
+        width: w / scale,
+        height: h / scale,
+        scale,
+        shape: match w.cmp(&h) {
+            std::cmp::Ordering::Less => "vertical",
+            std::cmp::Ordering::Equal => "square",
+            _ => "landscape",
+        },
+    }
+}
+
+async fn load(page: &mut Page, preset: Preset) -> Result<Value> {
+    let l = layout(preset.size());
+    page.call(
+        "Emulation.setDeviceMetricsOverride",
+        json!({"width":l.width,"height":l.height,"deviceScaleFactor":l.scale,"mobile":false}),
+    )
+    .await?;
+    if preset.needs_png() {
+        page.call(
+            "Emulation.setDefaultBackgroundColorOverride",
+            json!({"color":{"r":0,"g":0,"b":0,"a":0}}),
+        )
+        .await?;
+    }
+    page.open().await?;
+    let setup = json!({"width":l.width,"height":l.height,"fps":preset.fps(),"shape":l.shape});
+    page.evaluate(&format!(
+        r#"(async () => {{
+        const f = window.__film, s = {setup};
+        if (!f || typeof f.render !== 'function' || !(f.duration > 0)) throw Error('Missing film or duration.');
+        if (s.shape !== 'landscape' && typeof f.layout !== 'function') throw Error('Lay out this format separately.');
+        Object.assign(f, {{width:s.width, height:s.height, fps:s.fps}});
+        await f.layout?.(s.shape);
+        await f.ready();
+        await document.fonts.ready;
+        await Promise.all([...document.images].map(i => i.decode()));
+        return {{duration:f.duration,beats:f.beats||[],marks:f.marks||{{}},cuts:f.cuts||[]}};
+    }})()"#
+    ))
+    .await
+}
+
+pub struct Still {
+    pub time: f64,
+    pub png: Vec<u8>,
+    pub boxes: Value,
+    pub state: Value,
+}
+
+async fn draw(page: &mut Page, t: f64, inspect: bool) -> Result<Value> {
+    page.evaluate(&format!(
+        r#"(async () => {{
+        const f=window.__film, t={t};
+        window.Motion?.seek(t,f.seed);
+        await f.render(t);
+        await Promise.all([...document.images].map(i => i.decode()));
+        return {inspect} ? {{boxes:f.boxes?.(t)||[],state:f.state?.(t)||{{}}}} : null;
+    }})()"#
+    ))
+    .await
+}
+
+fn duration(meta: &Value) -> Result<f64> {
+    meta["duration"]
+        .as_f64()
+        .filter(|d| *d > 0.0 && d.is_finite())
+        .ok_or_else(|| Error::other("Choose a positive film length."))
+}
+
+pub async fn stills(folder: &Path, preset: Preset, times: &[f64]) -> Result<Vec<Still>> {
+    let server = Server::start(folder).await?;
+    let mut browser = Browser::start(&server).await?;
+    let result = async {
+        let meta = load(&mut browser, preset).await?;
+        let end = duration(&meta)?;
+        let mut samples = times.to_vec();
+        if samples.is_empty() {
+            samples.push(0.);
+            for beat in meta["beats"].as_array().into_iter().flatten().filter_map(Value::as_f64) {
+                if beat > 0. && beat < end {
+                    samples.push(beat);
+                }
+            }
+            samples.sort_by(f64::total_cmp);
+            samples.dedup();
+            samples.push(end);
+            samples = samples.windows(2).flat_map(|w| [w[0], (w[0] + w[1]) / 2.]).collect();
+        }
+        let mut out = Vec::new();
+        for t in samples {
+            if !(0.0..end).contains(&t) {
+                return Err(Error::other("A still falls outside the film."));
+            }
+            let info = draw(&mut browser, t, true).await?;
+            out.push(Still {
+                time: t,
+                png: browser.screenshot(true).await?,
+                boxes: info["boxes"].clone(),
+                state: info["state"].clone(),
+            });
+        }
+        Ok(out)
+    }
+    .await;
+    browser.stop().await;
+    server.stop().await;
+    result
+}
+
+fn linear(x: u8) -> f32 {
+    let c = x as f32 / 255.;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+fn srgb(c: f32) -> u8 {
+    let v = if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1. / 2.4) - 0.055
+    };
+    (v * 255.).round() as u8
+}
+
+fn blend(images: Vec<Vec<u8>>, png: bool) -> Result<Vec<u8>> {
+    let mut sums: Vec<[f32; 4]> = Vec::new();
+    let mut size = (0, 0);
+    let count = images.len() as f32;
+    let lut: [f32; 256] = std::array::from_fn(|i| linear(i as u8));
+    for bytes in images {
+        let img = image::load_from_memory(&bytes).map_err(Error::other)?.to_rgba8();
+        if sums.is_empty() {
+            size = img.dimensions();
+            sums.resize(img.pixels().len(), [0.; 4]);
+        }
+        if size != img.dimensions() {
+            return Err(Error::other("Frame size changed during motion blur."));
+        }
+        for (sum, pixel) in sums.iter_mut().zip(img.pixels()) {
+            let a = pixel[3] as f32 / 255.;
+            for i in 0..3 {
+                sum[i] += lut[pixel[i] as usize] * a;
+            }
+            sum[3] += a;
+        }
+    }
+    let mut output = RgbaImage::new(size.0, size.1);
+    for (pixel, sum) in output.pixels_mut().zip(sums) {
+        if sum[3] > 0. {
+            for i in 0..3 {
+                pixel[i] = srgb(sum[i] / sum[3]);
+            }
+            pixel[3] = (255. * sum[3] / count).round() as u8;
+        }
+    }
+    let mut buf = Cursor::new(Vec::new());
+    if png {
+        output.write_to(&mut buf, ImageFormat::Png).map_err(Error::other)?;
+    } else {
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 95);
+        encoder
+            .encode_image(&DynamicImage::ImageRgba8(output).to_rgb8())
+            .map_err(Error::other)?;
+    }
+    Ok(buf.into_inner())
+}
+
+fn shutter(frame: u32, fps: u32, samples: u32, cuts: &[f64]) -> Vec<f64> {
+    let t = f64::from(frame) / f64::from(fps);
+    let start = cuts.iter().copied().filter(|v| *v <= t).fold(0., f64::max);
+    let end = cuts.iter().copied().filter(|v| *v > t).fold(f64::INFINITY, f64::min);
+    (0..samples)
+        .map(|n| {
+            let dt = ((n as f64 + 0.5) / samples as f64 - 0.5) * 0.5 / fps as f64;
+            (t + dt).clamp(start, (end - 1e-9).max(t))
+        })
+        .collect()
+}
+
+async fn capture(page: &mut Page, preset: Preset, index: u32, samples: u32, cuts: &[f64]) -> Result<Vec<u8>> {
+    let mut pictures = Vec::new();
+    for t in shutter(index, preset.fps(), samples, cuts) {
+        draw(page, t, false).await?;
+        pictures.push(page.screenshot(samples > 1 || preset.needs_png()).await?);
+    }
+    if samples == 1 {
+        return Ok(pictures.pop().unwrap());
+    }
+    tokio::task::spawn_blocking(move || blend(pictures, preset.needs_png()))
+        .await
+        .map_err(Error::other)?
+}
+
+pub struct Export<'a> {
+    pub preset: Preset,
+    pub folder: &'a Path,
+    pub delivery: &'a Path,
+    pub name: &'a str,
+    pub audio: Option<&'a Path>,
+    /// Absolute frame indices, with an exclusive end.
+    pub range: Option<Range<u32>>,
+    pub samples: u32,
+}
+
+impl Export<'_> {
+    pub async fn run(&self, progress: impl FnMut(u32, u32)) -> Result<PathBuf> {
+        let server = Server::start(self.folder).await?;
+        let mut browser = Browser::start(&server).await?;
+        let result = self.stream(&mut browser, progress).await;
+        browser.stop().await;
+        server.stop().await;
+        result
+    }
+
+    async fn stream(&self, browser: &mut Browser, mut progress: impl FnMut(u32, u32)) -> Result<PathBuf> {
+        let p = self.preset;
+        let meta = load(browser, p).await?;
+        let seconds = duration(&meta)?;
+        let total = (seconds * p.fps() as f64).round() as u32;
+        let range = self.range.clone().unwrap_or(0..total);
+        if range.is_empty() || range.end > total || !(1..=8).contains(&self.samples) {
+            return Err(Error::other("Choose frames inside the film and one to eight samples."));
+        }
+        let mut cuts: Vec<_> = meta["cuts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_f64)
+            .collect();
+        cuts.push(seconds);
+        let count = range.end - range.start;
+        let workers = (std::thread::available_parallelism().map_or(1, usize::from) / 2)
+            .clamp(1, 4)
+            .min(count as usize);
+        let mut tabs = Vec::new();
+        for _ in 1..workers {
+            let mut tab = browser.tab().await?;
+            load(&mut tab, p).await?;
+            tabs.push(tab);
+        }
+        let (tx, rx) = mpsc::channel(workers);
+        let interval = range.clone();
+        let produce = async move {
+            let mut indices = range;
+            loop {
+                let group = std::iter::once(&mut **browser)
+                    .chain(tabs.iter_mut())
+                    .zip(&mut indices)
+                    .map(|(page, index)| capture(page, p, index, self.samples, &cuts));
+                let batch = try_join_all(group).await?;
+                if batch.is_empty() {
+                    break;
+                }
+                for bytes in batch {
+                    if tx.send(bytes).await.is_err() {
+                        return Ok(());
+                    }
+                }
+            }
+            Ok::<_, Error>(())
+        };
+        let consume = encode(p, self.delivery, self.name, self.audio, interval, rx, |n| {
+            progress(n, count)
+        });
+        let (_, file) = tokio::try_join!(produce, consume)?;
+        Ok(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn supersampling_preserves_layout() {
+        for (size, expected) in [
+            ((3840, 2160), (1920, 1080, 2, "landscape")),
+            ((2160, 3840), (1080, 1920, 2, "vertical")),
+            ((1080, 1350), (1080, 1350, 1, "vertical")),
+            ((1080, 1080), (1080, 1080, 1, "square")),
+        ] {
+            let l = layout(size);
+            assert_eq!((l.width, l.height, l.scale, l.shape), expected);
+        }
+    }
+
+    #[test]
+    fn shutter_does_not_cross_a_cut() {
+        assert!(shutter(60, 60, 8, &[1.]).iter().all(|t| *t >= 1.));
+        assert!(shutter(0, 60, 4, &[]).iter().all(|t| *t >= 0.));
+        assert_eq!(shutter(100, 50, 1, &[]), [2.]);
+    }
+
+    #[test]
+    fn blend_uses_linear_light_and_alpha() {
+        let sample = |pixel| {
+            let mut buf = Cursor::new(Vec::new());
+            RgbaImage::from_pixel(1, 1, image::Rgba(pixel))
+                .write_to(&mut buf, ImageFormat::Png)
+                .unwrap();
+            buf.into_inner()
+        };
+        let white = sample([255; 4]);
+        let black = sample([0, 0, 0, 255]);
+        let check = |pictures| {
+            image::load_from_memory(&blend(pictures, true).unwrap())
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)
+                .0
+        };
+        assert_eq!(check(vec![white.clone(), black]), [188, 188, 188, 255]);
+        assert_eq!(check(vec![white, sample([0; 4])]), [255, 255, 255, 128]);
+    }
+
+    #[test]
+    fn starter_preserves_the_composition() {
+        let dir = super::super::encode::Scratch::new(&std::env::temp_dir()).unwrap();
+        prepare(&dir.0).unwrap();
+        let file = dir.0.join("index.html");
+        std::fs::write(&file, "composition").unwrap();
+        prepare(&dir.0).unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "composition");
+        for banned in ["setTimeout(", "setInterval(", "requestAnimationFrame("] {
+            assert!(!KIT.contains(banned) && !STARTER.contains(banned));
+        }
+    }
+}

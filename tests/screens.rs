@@ -511,3 +511,18 @@ fn long_answer_choices_wrap_instead_of_being_cut() {
         assert!(joined.contains("Type my own answer"), "{s}");
     }
 }
+
+#[test]
+fn render_progress() {
+    let mut a = app();
+    a.theme.plain_glyphs = false;
+    a.transcript.push(Kind::Render {
+        done: 940,
+        total: 1800,
+        eta: Some(Duration::from_secs(173)),
+        format: "landscape-4k".into(),
+    });
+    insta::assert_snapshot!("film_progress", shot(&mut a, 88, 16));
+    a.theme = hashgentic::theme::Theme::new("gold", "plain ascii");
+    insta::assert_snapshot!("film_progress_plain", shot(&mut a, 38, 18));
+}

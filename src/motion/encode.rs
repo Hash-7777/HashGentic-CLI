@@ -44,7 +44,7 @@ impl Preset {
         }
     }
 
-    fn command(self, program: &Path, frames: u32, audio: Option<&Path>) -> Result<Command> {
+    fn command(self, program: &Path, frames: u32, audio: Option<&Path>, start: u32) -> Result<Command> {
         use Codec::*;
         if frames == 0 {
             return Err(Error::new(ErrorKind::InvalidInput, "The film has no frames."));
@@ -70,6 +70,9 @@ impl Preset {
         ]);
         let audio = audio.filter(|_| self.codec != Gif);
         if let Some(wav) = audio {
+            if start > 0 {
+                cmd.args(["-ss", &format!("{:.9}", start as f64 / self.fps as f64)]);
+            }
             cmd.args(["-protocol_whitelist", "file", "-f", "wav", "-i"])
                 .arg(std::path::absolute(wav)?);
         }
@@ -195,7 +198,8 @@ impl Preset {
             }
         }
         if matches!(self.codec, Avc(..) | Phone | Hevc) {
-            cmd.args(["-movflags", "+faststart", "-use_editlist", "0"]);
+            // A stream without an edit list must not start with reordered pictures.
+            cmd.args(["-bf", "0", "-movflags", "+faststart", "-use_editlist", "0"]);
         }
         if self.codec != Png {
             cmd.arg(self.output());
@@ -268,7 +272,7 @@ pub async fn encode(
     folder: &Path,
     name: &str,
     audio: Option<&Path>,
-    frames: u32,
+    range: std::ops::Range<u32>,
     mut pictures: Receiver<Vec<u8>>,
     mut progress: impl FnMut(u32),
 ) -> Result<PathBuf> {
@@ -278,10 +282,11 @@ pub async fn encode(
             "Choose a film name without a path.",
         ));
     }
+    let frames = range.end.saturating_sub(range.start);
     let program = crate::media::ffmpeg().ok_or_else(|| Error::new(ErrorKind::NotFound, "ffmpeg was not found."))?;
     let scratch = Scratch::new(folder)?;
     let mut child = preset
-        .command(&std::path::absolute(program)?, frames, audio)?
+        .command(&std::path::absolute(program)?, frames, audio, range.start)?
         .current_dir(&scratch.0)
         .kill_on_drop(true)
         .stdin(Stdio::piped())
@@ -349,7 +354,12 @@ mod tests {
     fn args(name: &str, fps: u32, frames: u32, audio: bool) -> Vec<String> {
         let preset = Preset::new(name, (640, 360), fps).unwrap();
         let cmd = preset
-            .command(Path::new("ffmpeg"), frames, audio.then_some(Path::new("mix file.wav")))
+            .command(
+                Path::new("ffmpeg"),
+                frames,
+                audio.then_some(Path::new("mix file.wav")),
+                0,
+            )
             .unwrap();
         cmd.as_std()
             .get_args()

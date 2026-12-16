@@ -72,7 +72,7 @@ fn endpoint(text: &str) -> Option<String> {
     Some(format!("ws://127.0.0.1:{port}/devtools/browser/{id}"))
 }
 
-async fn connect(child: &mut Child, dir: &Path) -> Result<Socket> {
+async fn connect(child: &mut Child, dir: &Path) -> Result<(Socket, String)> {
     let file = dir.join("DevToolsActivePort");
     loop {
         if child.try_wait()?.is_some() {
@@ -80,8 +80,8 @@ async fn connect(child: &mut Child, dir: &Path) -> Result<Socket> {
         }
         if let Ok(text) = tokio::fs::read_to_string(&file).await {
             if let Some(url) = endpoint(&text) {
-                if let Ok((socket, _)) = connect_async(url).await {
-                    return Ok(socket);
+                if let Ok((socket, _)) = connect_async(&url).await {
+                    return Ok((socket, url));
                 }
             }
         }
@@ -122,6 +122,23 @@ impl Drop for Process {
 
 pub struct Browser {
     process: Process,
+    endpoint: String,
+    page: Page,
+}
+
+impl std::ops::Deref for Browser {
+    type Target = Page;
+    fn deref(&self) -> &Page {
+        &self.page
+    }
+}
+impl std::ops::DerefMut for Browser {
+    fn deref_mut(&mut self) -> &mut Page {
+        &mut self.page
+    }
+}
+
+pub struct Page {
     socket: Socket,
     session: String,
     next: u64,
@@ -182,18 +199,43 @@ impl Browser {
             child: Some(child),
             profile,
         };
-        let socket = timeout(
+        let (socket, endpoint) = timeout(
             Duration::from_secs(30),
             connect(process.child.as_mut().unwrap(), &process.profile),
         )
         .await
         .map_err(|_| Error::other("The browser took too long to start."))??;
-        let mut browser = Self {
+        let page = Page::attach(socket, server.url()).await?;
+        Ok(Self {
             process,
+            endpoint,
+            page,
+        })
+    }
+
+    pub(super) async fn tab(&self) -> Result<Page> {
+        let (socket, _) = timeout(Duration::from_secs(10), connect_async(&self.endpoint))
+            .await
+            .map_err(|_| Error::other("The browser took too long to open a tab."))?
+            .map_err(Error::other)?;
+        Page::attach(socket, &self.url).await
+    }
+
+    pub async fn stop(mut self) {
+        let _ = timeout(Duration::from_secs(2), self.call("Browser.close", json!({}))).await;
+        if let Some(child) = self.process.child.take() {
+            clean(child, self.process.profile.clone()).await;
+        }
+    }
+}
+
+impl Page {
+    async fn attach(socket: Socket, url: &str) -> Result<Self> {
+        let mut browser = Self {
             socket,
             session: String::new(),
             next: 0,
-            url: server.url().into(),
+            url: url.into(),
         };
         let target = browser
             .call("Target.createTarget", json!({"url":"about:blank"}))
@@ -305,13 +347,6 @@ impl Browser {
         base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(Error::other)
-    }
-
-    pub async fn stop(mut self) {
-        let _ = timeout(Duration::from_secs(2), self.call("Browser.close", json!({}))).await;
-        if let Some(child) = self.process.child.take() {
-            clean(child, self.process.profile.clone()).await;
-        }
     }
 }
 

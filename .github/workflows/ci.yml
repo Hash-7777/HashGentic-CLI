@@ -50,10 +50,14 @@ jobs:
         env:
           FILM_STILLS: film-stills
         run: cargo test --lib motion::live::browser_page -- --ignored --nocapture
+      - name: Render a film with sound and check a 4K still
+        env:
+          FILM_STILLS: film-stills
+        run: cargo test --lib motion::live::renders_ -- --ignored --nocapture --test-threads=1
       - uses: actions/upload-artifact@v4
         with:
           name: film-stills-${{ matrix.os }}
-          path: film-stills/*.png
+          path: film-stills/
           if-no-files-found: error
       - run: cargo build --release
       - name: The computer checks answer on this system

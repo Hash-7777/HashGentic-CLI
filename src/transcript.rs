@@ -70,6 +70,12 @@ pub enum Kind {
         code: Option<i32>,
     },
     Notice(String),
+    Render {
+        done: u32,
+        total: u32,
+        eta: Option<Duration>,
+        format: String,
+    },
     /// /compact at work: three steps that tick off, then before and after.
     Compact {
         shrank: Option<u64>,
@@ -143,6 +149,7 @@ impl Cell {
             Kind::Permission { answer, .. } => answer.is_none(),
             Kind::Question { answer, .. } => answer.is_none(),
             Kind::Shell { code, .. } => code.is_none(),
+            Kind::Render { done, total, .. } => done < total,
             Kind::Compact { done, nothing, .. } => done.is_none() && nothing.is_none(),
             _ => false,
         }
@@ -550,6 +557,40 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             None,
             ind,
         ),
+        Kind::Render {
+            done,
+            total,
+            eta,
+            format,
+        } => {
+            let n = width.saturating_sub(ind + 2).min(40);
+            let filled = (*done).min(*total) as usize * n / (*total).max(1) as usize;
+            let (bar, gap) = if t.plain_glyphs { ("#", "-") } else { ("━", "─") };
+            let time = match eta {
+                Some(d) if done < total && d.as_secs() >= 60 => format!("  {} min left", d.as_secs().div_ceil(60)),
+                Some(d) if done < total => format!("  {} s left", d.as_secs()),
+                _ => String::new(),
+            };
+            let mut count = format!("  frame {done} of {total}");
+            if ind + w(format) + w(&count) + w(&time) > right_edge {
+                count = format!("  {done}/{total}");
+            }
+            let mut lines = wrap::wrap_spans(
+                &[
+                    Span::styled(format.clone(), t.heading()),
+                    Span::styled(format!("{count}{time}"), t.dim()),
+                ],
+                right_edge,
+                None,
+                ind,
+            );
+            lines.push(Line::from(vec![
+                pad(),
+                Span::styled(bar.repeat(filled), t.gold()),
+                Span::styled(gap.repeat(n - filled), t.faint()),
+            ]));
+            lines
+        }
         Kind::Compact {
             shrank,
             summed,

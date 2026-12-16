@@ -63,7 +63,7 @@ async fn every_preset() {
             drop(tx);
         };
         let mut count = 0;
-        let ((), result) = tokio::join!(send, encode(p, &folder, name, Some(&wav), 60, rx, |n| count = n));
+        let ((), result) = tokio::join!(send, encode(p, &folder, name, Some(&wav), 0..60, rx, |n| count = n));
         let file = result.unwrap();
         assert_eq!(count, 60);
         let input = if name == "png" {
@@ -180,5 +180,135 @@ async fn browser_page() {
     if let Some(dir) = std::env::var_os("FILM_STILLS") {
         fs::create_dir_all(&dir).unwrap();
         fs::write(Path::new(&dir).join("browser.png"), bytes).unwrap();
+    }
+}
+
+// Exercise a moving plane, seeded noise, the film clock and a shared object.
+fn test_film() -> super::encode::Scratch {
+    use super::render;
+    let dir = super::encode::Scratch::new(&std::env::temp_dir()).unwrap();
+    render::prepare(&dir.0).unwrap();
+    let page = render::STARTER
+        .replace("duration:30, beats:[]", "duration:2, beats:[0,0.5,1,1.5]")
+        .replace(
+            "// Draw this instant with the moves in Motion.",
+            r##"
+    ctx.fillStyle='#101725';
+    ctx.fillRect(0,0,this.width,this.height);
+    const p=Motion.ease.settle(t/1.7);
+    const stage=Motion.createStage();
+    stage.draw(ctx,{camera:Motion.camera('push',t/2),planes:[{
+      id:'sheet', w:760, h:480, pose:{x:1270,y:540,z:50*p,ry:38-32*p},
+      paint(g){
+        g.fillStyle='#60d8bc'; g.fillRect(0,0,760,480);
+        g.fillStyle='#142c3a';
+        for(let i=0;i<3;i++)g.fillRect(90,110+110*i,240+90*i+20*Math.random(),30);
+      }
+    }]},Motion.viewFor(canvas.width,canvas.height));
+    const dot=Motion.carry({x:940,y:770},{x:1560,y:390},(t-.25)/1.4);
+    ctx.fillStyle='#ffb959';ctx.beginPath();ctx.arc(dot.x,dot.y,85,0,2*Math.PI);ctx.fill();
+    ctx.fillStyle='#f6f8fc';ctx.font='bold 140px sans-serif';
+    ctx.fillText('Motion',150+50*t,575);
+    "##,
+        )
+        .replace("state(t) { return {}; }", "state(t) { return {ms:Date.now(),t}; }");
+    fs::write(dir.0.join("index.html"), page).unwrap();
+    dir
+}
+
+#[tokio::test]
+#[ignore = "needs a browser and ffmpeg"]
+async fn renders_a_two_second_film() {
+    let dir = test_film();
+    let ff = crate::media::ffmpeg().unwrap();
+    let wav = dir.0.join("tone.wav");
+    run(
+        &ff,
+        &[
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.2*sin(2*PI*1000*t)|0.2*sin(2*PI*1000*t):s=48000:d=2",
+        ],
+        &wav,
+        &[],
+    );
+    let preset = Preset::new("landscape-1080", (1920, 1080), 30).unwrap();
+    let export = super::render::Export {
+        folder: &dir.0,
+        delivery: &dir.0,
+        name: "Motion",
+        preset,
+        audio: Some(&wav),
+        range: None,
+        samples: 1,
+    };
+    let mut count = (0, 0);
+    let movie = export.run(|n, total| count = (n, total)).await.unwrap();
+    assert_eq!(count, (60, 60));
+    let bytes = run(
+        Path::new("ffprobe"),
+        &["-v", "error", "-show_streams", "-show_format", "-of", "json"],
+        &movie,
+        &[],
+    );
+    let probe: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let video = &probe["streams"][0];
+    assert_eq!(video["codec_name"], "h264");
+    assert_eq!(probe["streams"][1]["codec_name"], "aac");
+    assert_eq!(video["width"], 1920);
+    assert_eq!(video["height"], 1080);
+    assert_eq!(video["r_frame_rate"], "30/1");
+    assert_eq!(video["nb_frames"], "60");
+    let length = probe["format"]["duration"].as_str().unwrap().parse::<f64>().unwrap();
+    assert!((length - 2.).abs() <= 1. / 30., "{length} seconds");
+    let meter = Command::new(&ff)
+        .arg("-i")
+        .arg(&movie)
+        .args(["-af", "ebur128=peak=true", "-f", "null", "-"])
+        .output()
+        .unwrap();
+    assert!(meter.status.success());
+    let report = String::from_utf8_lossy(&meter.stderr);
+    let loudness = report
+        .rsplit_once("I:")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!((loudness + 14.).abs() <= 1., "{loudness} LUFS");
+    if let Some(path) = std::env::var_os("FILM_STILLS") {
+        fs::create_dir_all(&path).unwrap();
+        fs::copy(&movie, Path::new(&path).join("motion.mp4")).unwrap();
+    }
+    let preview = super::render::Export {
+        preset: Preset::new("phone-preview", preset.size(), 30).unwrap(),
+        range: Some(15..18),
+        samples: 2,
+        ..export
+    };
+    let clip = preview.run(|_, _| {}).await.unwrap();
+    assert!(clip.metadata().unwrap().len() > 0);
+}
+
+#[tokio::test]
+#[ignore = "needs a headless browser"]
+async fn renders_4k_by_supersampling() {
+    let dir = test_film();
+    let p = Preset::new("landscape-4k", (1920, 1080), 30).unwrap();
+    let stills = super::render::stills(&dir.0, p, &[0.75, 0.0, 0.75]).await.unwrap();
+    assert_eq!(stills[0].state["ms"], 750);
+    assert_eq!(stills[0].png, stills[2].png);
+    assert_ne!(stills[0].png, stills[1].png);
+    let img = image::load_from_memory(&stills[0].png).unwrap();
+    assert_eq!((img.width(), img.height()), (3840, 2160));
+    if let Some(path) = std::env::var_os("FILM_STILLS") {
+        fs::create_dir_all(&path).unwrap();
+        fs::write(Path::new(&path).join("motion-4k.png"), &stills[0].png).unwrap();
     }
 }

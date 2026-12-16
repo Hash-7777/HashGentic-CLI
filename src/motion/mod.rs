@@ -2,6 +2,7 @@
 pub mod browser;
 pub mod encode;
 pub mod presets;
+pub mod render;
 pub mod serve;
 
 #[cfg(test)]

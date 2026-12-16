@@ -1,0 +1,23 @@
+---
+source: tests/screens.rs
+assertion_line: 527
+expression: "shot(&mut a, 38, 18)"
+---
+"  #  HashGentic       #-------   14%  "
+"     /work/shop               manual  "
+"  ----------------------------------  "
+"                                      "
+"                                      "
+"                                      "
+"                                      "
+"                                      "
+"                                      "
+"                                      "
+"                                      "
+"  landscape-4k  940/1800  3 min left  "
+"  #################-----------------  "
+"  ----------------------------------  "
+"                                      "
+"  >  what next?                       "
+"                                      "
+"     ?  keys    /  commands           "
