@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Lighter requests: the tools for the computer and its devices are offered only when the
+  conversation is about them (and stay once used), so a coding request carries about a third
+  less tool text. Device topics are now recognised by whole words, so a slow test or a log
+  message no longer counts as one.
 - Installing or removing software on the computer itself (brew, apt, winget, choco, scoop,
   global npm, pip outside a project environment, cargo, gem and others) is asked about every
   time below god mode, while installs inside the project are not. A command that downloads a

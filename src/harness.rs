@@ -895,6 +895,31 @@ impl Run {
         }
     }
 
+    /// What the conversation is about, for choosing tools: the newest
+    /// request with the two before it, and "devices" once device tools were
+    /// used, so a short follow-up keeps the tools the talk needs.
+    fn topic(&self, prompt: &str) -> String {
+        let mut t: Vec<&str> = self
+            .history
+            .iter()
+            .rev()
+            .filter_map(|m| match m {
+                Msg::User(u) if !u.starts_with(crate::context::RECORD_HEAD) && !u.starts_with('[') => Some(u.as_str()),
+                _ => None,
+            })
+            .take(3)
+            .collect();
+        t.push(prompt);
+        let used_devices = self.history.iter().any(|m| {
+            matches!(m, Msg::Assistant { calls, .. } if calls.iter().any(|c| crate::fit::DEVICE_TOOLS.contains(&c.name.as_str())))
+        });
+        let mut s = t.join("\n");
+        if used_devices {
+            s.push_str("\ndevices");
+        }
+        s
+    }
+
     /// /compact: older output and turns summed up now, in three steps the
     /// screen shows as they happen. Runs `compact`, reporting a failure.
     pub async fn compact_guarded(self) {
@@ -1053,13 +1078,13 @@ impl Run {
             if crate::fit::small_talk(&prompt_text) {
                 Vec::new()
             } else {
-                crate::fit::tools_for(size, &prompt_text, all)
+                crate::fit::tools_for(size, &self.topic(&prompt_text), all)
             }
         };
         if specs.iter().any(|t| t.name == "write_excel") {
             system.push_str(OFFICE_RULES);
         }
-        if specs.iter().any(|t| t.name == "system_facts") && crate::fit::about_devices(&prompt_text) {
+        if specs.iter().any(|t| t.name == "system_facts") {
             system.push_str(DEVICE_RULES);
         }
         // A small model is given the files the request names with the request,

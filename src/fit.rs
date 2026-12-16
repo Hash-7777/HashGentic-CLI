@@ -166,21 +166,7 @@ const BY_WORDS: &[(&[&str], &[&str])] = &[
         &["image", "picture", "photo", "logo", "icon", "draw", "illustration"],
         &["generate_image"],
     ),
-    (
-        DEVICE_WORDS,
-        &[
-            "system_facts",
-            "storage_map",
-            "read_logs",
-            "network_check",
-            "discover_devices",
-            "propose_fix",
-            "admin_handoff",
-            "undo_fix",
-            "device_control",
-            "install_tool",
-        ],
-    ),
+    (DEVICE_WORDS, DEVICE_TOOLS),
     (
         &["remember", "recall", "lesson", "last time", "keep in mind"],
         &["remember_fact", "recall_facts", "save_lesson"],
@@ -188,50 +174,90 @@ const BY_WORDS: &[(&[&str], &[&str])] = &[
 ];
 
 /// Words that make a request about the computer or the devices around it.
+/// Phrases are matched as written; short words as whole words only.
 pub const DEVICE_WORDS: &[&str] = &[
     "storage",
-    "disk",
-    "space",
-    "slow",
+    "disk space",
+    "free space",
+    "taking space",
+    "taking up space",
     "wifi",
     "wi-fi",
     "internet",
-    "network",
     "router",
+    "network",
     "tv",
     "television",
     "printer",
+    "printing",
     "bluetooth",
     "battery",
-    "crash",
-    "freez",
-    "error in",
-    "device",
+    "crash report",
+    "keeps crashing",
+    "crashes",
+    "freezes",
+    "frozen",
     "chromecast",
     "roku",
+    "apple tv",
+    "android tv",
+    "google tv",
     "speaker",
-    "startup",
-    "log",
+    "startup item",
+    "login item",
     "my mac",
     "my pc",
     "my laptop",
     "my computer",
+    "my device",
     "fix my",
-    "not working",
-    "won't open",
-    "keeps quitting",
+    "dns",
+    "ping",
+    "won't connect",
+    "not connecting",
+    "running slow",
+    "slow computer",
+    "devices",
 ];
 
 /// Whether a request is about the computer or the devices around it.
 pub fn about_devices(request: &str) -> bool {
     let r = request.to_lowercase();
-    DEVICE_WORDS.iter().any(|w| r.contains(w))
+    let words: Vec<&str> = r.split(|c: char| !c.is_alphanumeric() && c != '-').collect();
+    DEVICE_WORDS.iter().any(|w| {
+        if w.contains(' ') || w.len() > 6 {
+            r.contains(w)
+        } else {
+            words.contains(w)
+        }
+    })
 }
+
+/// The tools for the person's computer and devices.
+pub const DEVICE_TOOLS: &[&str] = &[
+    "system_facts",
+    "storage_map",
+    "read_logs",
+    "network_check",
+    "discover_devices",
+    "propose_fix",
+    "admin_handoff",
+    "undo_fix",
+    "device_control",
+    "install_tool",
+];
 
 /// The tools a model of this size is given for this request.
 pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
     if size == Size::Large {
-        return specs;
+        // Every tool but those for the computer and its devices, which come
+        // only when the conversation is about them: a coding request does not
+        // carry their descriptions.
+        let devices = about_devices(request);
+        return specs
+            .into_iter()
+            .filter(|s| devices || !DEVICE_TOOLS.contains(&s.name))
+            .collect();
     }
     let r = request.to_lowercase();
     let mut keep: Vec<&str> = CORE.to_vec();
@@ -239,7 +265,12 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
         keep.retain(|n| !matches!(*n, "uses_of" | "move_file" | "delete_file" | "ask_user"));
     }
     for (words, tools) in BY_WORDS {
-        if words.iter().any(|w| r.contains(w)) {
+        let hit = if words.as_ptr() == DEVICE_WORDS.as_ptr() {
+            about_devices(request)
+        } else {
+            words.iter().any(|w| r.contains(w))
+        };
+        if hit {
             keep.extend_from_slice(tools);
         }
     }
@@ -322,10 +353,23 @@ mod tests {
         let all = crate::harness::tool_specs();
         let n = all.len();
         let names = |v: &[ToolSpec]| v.iter().map(|s| s.name).collect::<Vec<_>>();
+        // A large model gets every tool but the device ones on a coding request,
+        // and all of them when the talk is about the computer or a TV.
+        let coding = tools_for(Size::Large, "fix the test", crate::harness::tool_specs());
+        assert_eq!(coding.len(), n - DEVICE_TOOLS.len());
+        assert!(!names(&coding).contains(&"device_control"));
         assert_eq!(
-            tools_for(Size::Large, "fix the test", crate::harness::tool_specs()).len(),
+            tools_for(
+                Size::Large,
+                "what is taking space on my mac",
+                crate::harness::tool_specs()
+            )
+            .len(),
             n
         );
+        assert!(!about_devices("the log message in the test is slow"));
+        assert!(about_devices("turn up the TV volume"));
+        assert!(!about_devices("rename the tvShows table"));
         let small = tools_for(Size::Small, "fix the failing test", crate::harness::tool_specs());
         assert!(names(&small).contains(&"edit_file") && !names(&small).contains(&"write_excel"));
         assert!(small.len() < n);
