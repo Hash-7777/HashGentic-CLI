@@ -309,35 +309,95 @@ pub fn network_programs(line: &str) -> Vec<String> {
 
 pub fn wants_network(line: &str) -> bool {
     let l = line.to_lowercase();
-    let words: Vec<&str> = l.split_whitespace().collect();
-    let first = words.first().copied().unwrap_or("");
-    let second = words.get(1).copied().unwrap_or("");
-    matches!(
-        first,
-        "curl"
-            | "wget"
-            | "ssh"
-            | "scp"
-            | "rsync"
-            | "brew"
-            | "apt"
-            | "apt-get"
-            | "dnf"
-            | "pip"
-            | "pip3"
-            | "pipx"
-            | "uv"
-            | "gh"
-    ) || (matches!(first, "npm" | "pnpm" | "yarn" | "bun")
-        && matches!(
-            second,
-            "install" | "i" | "add" | "update" | "upgrade" | "publish" | "ci"
-        ))
-        || (first == "cargo" && matches!(second, "install" | "add" | "update" | "fetch" | "publish" | "search"))
-        || (first == "git" && matches!(second, "clone" | "fetch" | "pull" | "push" | "submodule"))
-        || (first == "go" && matches!(second, "get" | "install" | "mod"))
-        || l.contains("http://")
-        || l.contains("https://")
+    if l.contains("http://") || l.contains("https://") {
+        return true;
+    }
+    // Each part of a chained command is judged: `cd app && pip install x` too.
+    l.split(['|', ';', '&', '\n']).any(|seg| {
+        let words: Vec<&str> = seg.split_whitespace().collect();
+        let first = words
+            .first()
+            .map(|w| w.rsplit(['/', '\\']).next().unwrap_or(w).trim_end_matches(".exe"))
+            .unwrap_or("");
+        let second = words.get(1).copied().unwrap_or("");
+        let has = |x: &str| words.contains(&x);
+        matches!(
+            first,
+            "curl"
+                | "wget"
+                | "ssh"
+                | "scp"
+                | "rsync"
+                | "brew"
+                | "port"
+                | "apt"
+                | "apt-get"
+                | "dnf"
+                | "yum"
+                | "pacman"
+                | "zypper"
+                | "snap"
+                | "flatpak"
+                | "winget"
+                | "choco"
+                | "scoop"
+                | "pip"
+                | "pip3"
+                | "pipx"
+                | "uv"
+                | "uvx"
+                | "npx"
+                | "bunx"
+                | "gem"
+                | "conda"
+                | "mamba"
+                | "composer"
+                | "gh"
+                | "invoke-webrequest"
+                | "iwr"
+                | "invoke-restmethod"
+                | "irm"
+                | "start-bitstransfer"
+        ) || (matches!(first, "npm" | "pnpm" | "yarn" | "bun")
+            && matches!(
+                second,
+                "install" | "i" | "add" | "update" | "upgrade" | "publish" | "ci" | "dlx" | "create" | "init" | "x"
+            ))
+            || (first == "cargo" && matches!(second, "install" | "add" | "update" | "fetch" | "publish" | "search"))
+            || (first == "git" && matches!(second, "clone" | "fetch" | "pull" | "push" | "submodule"))
+            || (first == "go" && matches!(second, "get" | "install" | "mod"))
+            || (first == "docker" && matches!(second, "pull" | "push" | "build" | "run" | "login"))
+            || (first == "poetry" && matches!(second, "install" | "add" | "update" | "lock"))
+            || (first == "dotnet" && matches!(second, "restore" | "add" | "tool" | "new"))
+            || (matches!(first, "python" | "python3" | "py") && has("-m") && (has("pip") || has("ensurepip")))
+    })
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::wants_network;
+
+    #[test]
+    fn installers_and_downloads_on_every_system_want_the_network() {
+        for c in [
+            "winget install jq",
+            "choco install jq",
+            "scoop install jq",
+            "python3 -m pip install requests",
+            "py -m pip install requests",
+            "npx create-vite app",
+            "gem install rails",
+            "docker pull ubuntu",
+            "cd app && pip install requests",
+            "Invoke-WebRequest -Uri x -OutFile y",
+            "port install jq",
+        ] {
+            assert!(wants_network(c), "{c}");
+        }
+        for c in ["ls -la", "cargo test", "npm test", "python3 -m unittest", "git status"] {
+            assert!(!wants_network(c), "{c}");
+        }
+    }
 }
 
 #[cfg(test)]

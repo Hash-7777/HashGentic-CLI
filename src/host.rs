@@ -54,6 +54,21 @@ const LOOK_FOR: &[&str] = &[
     "libreoffice",
     "soffice",
     "ffmpeg",
+    "py",
+    "pipx",
+    "winget",
+    "choco",
+    "scoop",
+    "port",
+    "dnf",
+    "pacman",
+    "snap",
+    "conda",
+];
+
+/// The computer's own software installers, most usual first.
+const INSTALLERS: &[&str] = &[
+    "brew", "port", "winget", "scoop", "choco", "apt", "dnf", "pacman", "snap",
 ];
 
 /// Whether a program of this name is on the search path.
@@ -84,7 +99,18 @@ pub fn line() -> String {
     if p.is_empty() {
         return String::new();
     }
-    format!("Programs on this computer: {}. Use these names exactly.", p.join(", "))
+    let mut s = format!("Programs on this computer: {}. Use these names exactly.", p.join(", "));
+    let installers: Vec<&str> = INSTALLERS.iter().copied().filter(|i| p.contains(i)).collect();
+    s.push_str(" Install what a task needs inside the project first (npm install, a .venv); ");
+    if installers.is_empty() {
+        s.push_str("this computer has no software installer, so say what the person should install.");
+    } else {
+        s.push_str(&format!(
+            "software for the computer itself comes from {}, and the person is asked first.",
+            installers.join(" or ")
+        ));
+    }
+    s
 }
 
 /// What to say when `program` was not found: the one that is there instead.

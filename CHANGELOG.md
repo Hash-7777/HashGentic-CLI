@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Installing or removing software on the computer itself (brew, apt, winget, choco, scoop,
+  global npm, pip outside a project environment, cargo, gem and others) is asked about every
+  time below god mode, while installs inside the project are not. A command that downloads a
+  file and then runs it is refused, as piping a download into a shell already was. The
+  internet question now knows the installers of every system, also inside chained commands.
+  The model is told which installer this computer has and to install inside the project first.
+
 ## 1.1.0 — 17 December 2026
 
 - On Windows the model meter waits longer for PowerShell and netstat on a slow or busy machine,

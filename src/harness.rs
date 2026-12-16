@@ -485,6 +485,68 @@ pub fn tail_lines(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
+/// Commands that install or remove software on the computer itself rather
+/// than in the project: asked about every time below god mode.
+pub fn installs_software(command: &str) -> bool {
+    const SYSTEM: &[&str] = &[
+        "brew", "port", "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "snap", "flatpak", "winget", "choco",
+        "scoop", "gem", "conda", "mamba", "pipx",
+    ];
+    const VERBS: &[&str] = &[
+        "install",
+        "reinstall",
+        "uninstall",
+        "remove",
+        "upgrade",
+        "-s",
+        "-r",
+        "-syu",
+        "erase",
+        "purge",
+    ];
+    command.split(['|', ';', '&', '\n']).any(|seg| {
+        let all: Vec<String> = seg
+            .split_whitespace()
+            .map(|x| x.trim_matches(['"', '\'']).to_lowercase())
+            .collect();
+        // Past sudo, env and settings like X=1 to the program itself.
+        let skip = all
+            .iter()
+            .take_while(|x| matches!(x.as_str(), "sudo" | "doas" | "env" | "command" | "exec") || x.contains('='))
+            .count();
+        let w = &all[skip..];
+        let Some(head) = w.first() else { return false };
+        let name = head
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(head)
+            .trim_end_matches(".exe")
+            .to_string();
+        let verb = w.get(1).map(String::as_str).unwrap_or("");
+        let global = w.iter().any(|x| x == "-g" || x == "--global") || (w.get(1).is_some_and(|x| x == "global"));
+        let local_target = w.iter().any(|x| x == "-t" || x == "--target" || x == "--prefix");
+        // A project environment's own pip (.venv/bin/pip) installs into the project.
+        let in_env = head.contains("venv");
+        match name.as_str() {
+            n if SYSTEM.contains(&n) => VERBS.contains(&verb),
+            "npm" | "pnpm" | "yarn" | "bun" => global,
+            "pip" | "pip3" => matches!(verb, "install" | "uninstall") && !local_target && !in_env,
+            "python" | "python3" | "py" => {
+                let i = w.iter().position(|x| x == "-m");
+                i.is_some_and(|i| w.get(i + 1).is_some_and(|m| m == "pip"))
+                    && w.iter().any(|x| x == "install" || x == "uninstall")
+                    && !local_target
+                    && !in_env
+            }
+            "cargo" => matches!(verb, "install" | "uninstall"),
+            "go" => verb == "install",
+            "uv" => verb == "tool" && w.get(2).is_some_and(|x| x == "install"),
+            "dotnet" => verb == "tool" && w.get(2).is_some_and(|x| x == "install") && global,
+            _ => false,
+        }
+    })
+}
+
 /// Commands that delete files: asked about in auto, every time.
 pub fn deletes_files(command: &str) -> bool {
     const DELETERS: &[&str] = &[
@@ -1976,6 +2038,7 @@ impl Run {
         }
         let read = reads_only(cmd);
         let deletes = !read && deletes_files(cmd);
+        let installs = !read && installs_software(cmd);
         let first = cmd.split_whitespace().next().unwrap_or("").to_string();
         let fenced = self.cfg.sandbox && crate::sandbox::available();
         // Without a fence, every command that does more than read is asked about, even in auto.
@@ -1985,6 +2048,7 @@ impl Run {
         let allowed = read
             || god
             || (!deletes
+                && !installs
                 && ((self.cfg.permission == Permission::Auto && !unfenced_needs_yes)
                     || self
                         .grants
@@ -1998,6 +2062,8 @@ impl Run {
             }
             let action = if deletes {
                 "Delete for good? This command removes files."
+            } else if installs {
+                "Install or remove software on this computer?"
             } else if unfenced_needs_yes {
                 "Run without a sandbox? (none on this system)"
             } else if is_proof {
@@ -2007,7 +2073,7 @@ impl Run {
             };
             match self.ask(action, cmd).await {
                 Decision::Yes => {}
-                Decision::Always if !deletes => {
+                Decision::Always if !deletes && !installs => {
                     self.grants
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -3100,6 +3166,43 @@ mod tests {
         let cmd = super::test_command(&root).unwrap();
         assert!(cmd.starts_with(".venv") && cmd.ends_with("-m unittest"), "{cmd}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn installs_on_the_computer_are_told_apart_from_project_installs() {
+        use super::installs_software;
+        for c in [
+            "brew install jq",
+            "brew uninstall jq",
+            "sudo apt install -y jq",
+            "winget install jq",
+            "choco install jq",
+            "scoop install jq",
+            "npm install -g typescript",
+            "yarn global add serve",
+            "pip install requests",
+            "python3 -m pip install requests",
+            "py -m pip install requests",
+            "cargo install ripgrep",
+            "gem install rails",
+            "pacman -S jq",
+            "cd app && pipx install black",
+        ] {
+            assert!(installs_software(c), "{c}");
+        }
+        for c in [
+            "npm install",
+            "npm i lodash",
+            "pnpm add zod",
+            ".venv/bin/pip install requests",
+            "pip install -t vendor requests",
+            "cargo add serde",
+            "brew list",
+            "brew info jq",
+            "pip list",
+        ] {
+            assert!(!installs_software(c), "{c}");
+        }
     }
 
     #[test]
