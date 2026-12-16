@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Commands that delete files (rm, rmdir, find -delete, git clean and their Windows forms) are
+  asked about every time in auto, and "yes, always" does not carry over to the next one.
+- A run that ends by asking you something waits for your answer; a step done by a command
+  counts as done.
+
 ## 1.0.0 — 16 December 2026
 
 The first release. Everything below is in it.

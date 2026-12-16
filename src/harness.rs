@@ -112,6 +112,8 @@ pub struct Run {
     history: Vec<Msg>,
     next_id: u64,
     changed: bool,
+    /// A command that does more than read ran and succeeded in this run.
+    acted: bool,
     tests_after_change: bool,
     /// The test command the model itself ran, passing, after the last change.
     passed_by: Option<String>,
@@ -434,6 +436,58 @@ pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "no details".into())
 }
 
+/// Commands that delete files: asked about in auto, every time.
+pub fn deletes_files(command: &str) -> bool {
+    const DELETERS: &[&str] = &[
+        "rm",
+        "rmdir",
+        "unlink",
+        "shred",
+        "srm",
+        "del",
+        "erase",
+        "rd",
+        "remove-item",
+        "ri",
+    ];
+    command
+        .split(['|', ';', '&', '\n'])
+        .flat_map(|seg| {
+            let words: Vec<String> = seg
+                .split_whitespace()
+                .map(|w| w.trim_matches(['"', '\'', '(', ')']).to_lowercase())
+                .collect();
+            let first = words
+                .iter()
+                .position(|w| {
+                    !matches!(
+                        w.as_str(),
+                        "sudo" | "command" | "builtin" | "exec" | "xargs" | "nohup" | "time" | "env"
+                    )
+                })
+                .map(|i| words[i..].to_vec())
+                .unwrap_or_default();
+            Some(first)
+        })
+        .any(|w| {
+            let Some(head) = w.first() else { return false };
+            let name = head.rsplit(['/', '\\']).next().unwrap_or(head);
+            DELETERS.contains(&name)
+                || (name == "find" && w.iter().any(|x| x == "-delete"))
+                || (name == "git" && w.get(1).is_some_and(|x| x == "clean"))
+        })
+}
+
+/// An answer that ends by asking the person something: theirs to answer, not a push.
+pub fn asks_person(answer: &str) -> bool {
+    answer
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .is_some_and(|l| l.trim_end_matches(['*', '_', ')']).ends_with('?'))
+}
+
 /// Commands that only read, allowed without asking in every level.
 pub fn reads_only(command: &str) -> bool {
     const READERS: &[&str] = &[
@@ -596,6 +650,7 @@ impl Run {
             history,
             next_id: 1000,
             changed: false,
+            acted: false,
             tests_after_change: false,
             passed_by: None,
             proof_tries: 0,
@@ -793,7 +848,14 @@ impl Run {
                     // Asked to change something, nothing changed yet, and the
                     // answer only says what it will do: send it back to do it.
                     let answer = self.last_answer();
-                    if !self.changed && pushes < 2 && asks_for_change(&prompt_text) {
+                    // Never when the work was done by a command, or when the answer
+                    // asks the person something: that question is theirs to answer.
+                    if !self.changed
+                        && !self.acted
+                        && !asks_person(&answer)
+                        && pushes < 2
+                        && asks_for_change(&prompt_text)
+                    {
                         let wrote_code = shows_code(&answer);
                         if wrote_code || only_intends(&answer) || pushes == 0 {
                             pushes += 1;
@@ -804,11 +866,13 @@ impl Run {
                                  Then run the tests with run_command."
                                     .into()
                             } else if only_intends(&answer) {
-                                "Go on and do it now with the tools, one step at a time. Do not describe the step: make the call."
+                                "Make the step you described now with the tools, if the person's request asked for it. \
+                                 Do nothing the request did not ask for; anything more needs the person's yes, so ask instead."
                                     .into()
                             } else {
-                                "Nothing has been changed yet. Read the files the request names, find the cause, and make the \
-                                 change with edit_file. If no change is needed, say why in one line."
+                                "No file has been changed yet. If the request is not done, read the files it names and make \
+                                 the change with edit_file. If it is already done, or the next step needs the person's yes, \
+                                 say so in one line and stop."
                                     .into()
                             }));
                             continue;
@@ -1732,25 +1796,30 @@ impl Run {
             );
         }
         let read = reads_only(cmd);
+        let deletes = !read && deletes_files(cmd);
         let first = cmd.split_whitespace().next().unwrap_or("").to_string();
         let fenced = self.cfg.sandbox && crate::sandbox::available();
         // Without a fence, every command that does more than read is asked about, even in auto.
         let unfenced_needs_yes = self.cfg.sandbox && !fenced && !read;
         let god = self.cfg.permission == Permission::God;
+        // Deleting is asked about every time below god mode: a deleted file has no undo.
         let allowed = read
             || god
-            || (self.cfg.permission == Permission::Auto && !unfenced_needs_yes)
-            || self
-                .grants
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .commands
-                .contains(&first);
+            || (!deletes
+                && ((self.cfg.permission == Permission::Auto && !unfenced_needs_yes)
+                    || self
+                        .grants
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .commands
+                        .contains(&first)));
         if !allowed {
             if self.cfg.permission == Permission::PlanOnly {
                 return Err("plan only is on: only commands that read are run".into());
             }
-            let action = if unfenced_needs_yes {
+            let action = if deletes {
+                "Delete for good? This command removes files."
+            } else if unfenced_needs_yes {
                 "Run without a sandbox? (none on this system)"
             } else if is_proof {
                 "Run the tests?"
@@ -1759,13 +1828,14 @@ impl Run {
             };
             match self.ask(action, cmd).await {
                 Decision::Yes => {}
-                Decision::Always => {
+                Decision::Always if !deletes => {
                     self.grants
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .commands
                         .insert(first.clone());
                 }
+                Decision::Always => {}
                 Decision::No(why) => return Err(format!("the person said no to running it{}", reason(&why))),
             }
         }
@@ -1888,6 +1958,9 @@ impl Run {
             (c, None) => format!("failed (code {c})"),
         };
         self.step_end(id, &detail, code == 0);
+        if code == 0 && !read && !is_proof {
+            self.acted = true;
+        }
         // Only a passing run of the tests counts as proof; a failing one leaves
         // the work unproven, so the tests are run again before the run ends.
         if is_proof || test_command(&root).is_some_and(|t| cmd.contains(t.split_whitespace().last().unwrap_or("test")))
@@ -2479,6 +2552,46 @@ fn reason(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deleting_commands_are_known_in_every_spelling() {
+        use super::deletes_files;
+        for c in [
+            "rm -r ~/.Trash/old",
+            "ls -d x; rm -rf build",
+            "cd /tmp && /bin/rm a.txt",
+            "sudo rm x",
+            "find . -name '*.log' -delete",
+            "git clean -fdx",
+            "rmdir empty",
+            "del /s old.txt",
+            "Remove-Item -Recurse old",
+            "ls | xargs rm",
+        ] {
+            assert!(deletes_files(c), "{c}");
+        }
+        for c in [
+            "mv a ~/.Trash/a",
+            "ls -la",
+            "find . -name x",
+            "git status",
+            "cargo test",
+            "echo rm",
+        ] {
+            assert!(!deletes_files(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_asks_is_left_for_the_person() {
+        use super::asks_person;
+        assert!(asks_person(
+            "Done, it is in the Trash.\n\nWant me to empty it from the Trash for good?"
+        ));
+        assert!(asks_person("Shall I go on?**"));
+        assert!(!asks_person("Done. It is in the Trash."));
+        assert!(!asks_person("Is it done? Yes, all six tests pass."));
+    }
+
     #[test]
     fn a_sandbox_refusal_is_recognised_and_its_program_named() {
         assert!(sandbox_blocked(
