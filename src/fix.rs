@@ -213,7 +213,12 @@ pub async fn plan(recipe: &str, a: &Args) -> Result<Plan, String> {
             } else if win {
                 Step::new(
                     "powershell",
-                    &["-NoProfile", "-Command", &format!("Stop-Process -Name '{app}'")],
+                    &[
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-Command",
+                        &format!("Stop-Process -Name '{app}'"),
+                    ],
                 )
             } else {
                 Step::new("pkill", &["-x", &app])
@@ -336,6 +341,7 @@ pub async fn plan(recipe: &str, a: &Args) -> Result<Plan, String> {
                     "powershell",
                     &[
                         "-NoProfile",
+                        "-NonInteractive",
                         "-Command",
                         &format!("(Get-DnsClientServerAddress -InterfaceAlias '{service}' -AddressFamily IPv4).ServerAddresses -join ','"),
                     ],

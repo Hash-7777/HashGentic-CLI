@@ -197,13 +197,12 @@ impl Workspace {
     pub fn read_file(&mut self, path: &Path, offset: usize, limit: usize) -> Result<(String, usize), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", self.shown(path)))?;
         self.reads.insert(path.to_path_buf(), stamp(path));
-        if bytes.iter().take(8000).any(|b| *b == 0) {
+        let Some((text, _)) = decode(&bytes) else {
             return Ok((
                 format!("{} is a binary file of {} bytes.", self.shown(path), bytes.len()),
                 0,
             ));
-        }
-        let text = String::from_utf8_lossy(&bytes);
+        };
         let lines: Vec<&str> = text.lines().collect();
         let total = lines.len();
         let start = offset.max(1) - 1;
@@ -293,10 +292,7 @@ impl Workspace {
                 continue;
             }
             let Ok(bytes) = std::fs::read(&full) else { continue };
-            if bytes.iter().take(4000).any(|b| *b == 0) {
-                continue;
-            }
-            let text = String::from_utf8_lossy(&bytes);
+            let Some((text, _)) = decode(&bytes) else { continue };
             for (i, line) in text.lines().enumerate() {
                 let hay = if case { line.to_string() } else { line.to_lowercase() };
                 if hay.contains(&q) {
@@ -344,7 +340,7 @@ impl Workspace {
             ));
         }
         let before = std::fs::read(path).map_err(|e| e.to_string())?;
-        let text = String::from_utf8(before.clone()).map_err(|_| "not a text file".to_string())?;
+        let (text, enc) = decode(&before).ok_or_else(|| "not a text file".to_string())?;
         if old.is_empty() {
             return Err("old_text is empty: give the exact text to replace".into());
         }
@@ -371,27 +367,35 @@ impl Workspace {
             ))
             }
         };
-        Ok(self.pending_text(path, Some(before), after))
+        Ok(self.pending_text(path, Some(before), after, enc))
     }
 
-    /// Prepares writing a whole text file.
+    /// Prepares writing a whole text file. A file that exists keeps how it is
+    /// stored and its line endings; a new one takes the project's line endings.
     pub fn prepare_write(&self, path: &Path, content: &str) -> Result<Pending, String> {
         self.may_change(path)?;
         let before = std::fs::read(path).ok();
-        Ok(self.pending_text(path, before, content.to_string()))
+        if before.is_none() && cfg!(windows) {
+            if let Some(why) = windows_name_problem(path) {
+                return Err(why);
+            }
+        }
+        let (enc, crlf) = match before.as_deref().and_then(decode) {
+            Some((old, enc)) => (enc, old.contains("\r\n")),
+            None => (Encoding::Utf8, before.is_none() && wants_crlf(&self.root, path)),
+        };
+        let after = with_endings(content, crlf);
+        Ok(self.pending_text(path, before, after, enc))
     }
 
-    fn pending_text(&self, path: &Path, before: Option<Vec<u8>>, after: String) -> Pending {
-        let old = before
-            .as_ref()
-            .map(|b| String::from_utf8_lossy(b).to_string())
-            .unwrap_or_default();
+    fn pending_text(&self, path: &Path, before: Option<Vec<u8>>, after: String, enc: Encoding) -> Pending {
+        let old = before.as_deref().and_then(decode).map(|(t, _)| t).unwrap_or_default();
         Pending {
             path: path.to_path_buf(),
             shown: self.shown(path),
             diff: Some(crate::diff::diff(&old, &after)),
             before,
-            after: after.into_bytes(),
+            after: encode(&after, enc),
             summary: None,
         }
     }
@@ -432,8 +436,11 @@ impl Workspace {
                 .map(|e| format!("{}.", e.to_string_lossy()))
                 .unwrap_or_default()
         ));
-        std::fs::write(&tmp, &p.after).map_err(|e| format!("cannot write {}: {e}", p.shown))?;
-        std::fs::rename(&tmp, &p.path).map_err(|e| format!("cannot write {}: {e}", p.shown))?;
+        std::fs::write(&tmp, &p.after).map_err(|e| io_said(&e, "write", &p.shown))?;
+        if let Err(e) = std::fs::rename(&tmp, &p.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io_said(&e, "write", &p.shown));
+        }
         self.reads.insert(p.path.clone(), stamp(&p.path));
         Ok(())
     }
@@ -451,7 +458,7 @@ impl Workspace {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .keep(path, Some(before));
-        std::fs::remove_file(path).map_err(|e| format!("cannot delete {}: {e}", self.shown(path)))?;
+        std::fs::remove_file(path).map_err(|e| io_said(&e, "delete", &self.shown(path)))?;
         self.reads.remove(path);
         Ok(())
     }
@@ -467,6 +474,11 @@ impl Workspace {
                 self.shown(to)
             ));
         }
+        if cfg!(windows) {
+            if let Some(why) = windows_name_problem(to) {
+                return Err(why);
+            }
+        }
         let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
         {
             let mut u = self.undo.lock().unwrap_or_else(|e| e.into_inner());
@@ -476,7 +488,7 @@ impl Workspace {
         if let Some(d) = to.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        std::fs::rename(from, to).map_err(|e| format!("cannot move: {e}"))?;
+        std::fs::rename(from, to).map_err(|e| io_said(&e, "move", &self.shown(from)))?;
         self.reads.remove(from);
         Ok(())
     }
@@ -573,6 +585,161 @@ impl Workspace {
             found_uses.iter().take(200).cloned().collect::<Vec<_>>().join("\n")
         )
     }
+}
+
+/// How a text file is stored, so it is written back the same way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Encoding {
+    Utf8,
+    /// UTF-8 starting with a byte-order mark, which some Windows tools write.
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+}
+
+/// A file's text and how it is stored, or None for a binary file.
+pub fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
+    let utf16 = |b: &[u8], le: bool| -> String {
+        let units: Vec<u16> = b
+            .chunks_exact(2)
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return Some((String::from_utf8_lossy(rest).into_owned(), Encoding::Utf8Bom));
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return Some((utf16(rest, true), Encoding::Utf16Le));
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return Some((utf16(rest, false), Encoding::Utf16Be));
+    }
+    let head = &bytes[..bytes.len().min(8000)];
+    if !head.contains(&0) {
+        return Some((String::from_utf8_lossy(bytes).into_owned(), Encoding::Utf8));
+    }
+    // UTF-16 without a mark: text in every other byte, nothing in the rest.
+    let pairs = head.len() / 2;
+    if pairs > 4 && bytes.len() % 2 == 0 {
+        let zero_odd = head.chunks_exact(2).filter(|c| c[1] == 0 && c[0] != 0).count();
+        if zero_odd * 10 >= pairs * 9 {
+            return Some((utf16(bytes, true), Encoding::Utf16Le));
+        }
+    }
+    None
+}
+
+/// `text` stored as `enc`.
+pub fn encode(text: &str, enc: Encoding) -> Vec<u8> {
+    match enc {
+        Encoding::Utf8 => text.as_bytes().to_vec(),
+        Encoding::Utf8Bom => [&[0xEF, 0xBB, 0xBF][..], text.as_bytes()].concat(),
+        Encoding::Utf16Le => {
+            let mut b = vec![0xFF, 0xFE];
+            text.encode_utf16().for_each(|u| b.extend_from_slice(&u.to_le_bytes()));
+            b
+        }
+        Encoding::Utf16Be => {
+            let mut b = vec![0xFE, 0xFF];
+            text.encode_utf16().for_each(|u| b.extend_from_slice(&u.to_be_bytes()));
+            b
+        }
+    }
+}
+
+/// Whether a new file in `dir` should have Windows line endings: the
+/// project's .gitattributes or .editorconfig say so, or files like it there use them.
+pub fn wants_crlf(root: &Path, path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if let Ok(g) = std::fs::read_to_string(root.join(".gitattributes")) {
+        for line in g.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+            let mut parts = line.split_whitespace();
+            let pattern = parts.next().unwrap_or("");
+            let applies = pattern == "*" || (!ext.is_empty() && pattern == format!("*.{ext}"));
+            if applies {
+                if parts.clone().any(|a| a == "eol=crlf") {
+                    return true;
+                }
+                if parts.any(|a| a == "eol=lf") {
+                    return false;
+                }
+            }
+        }
+    }
+    if let Ok(e) = std::fs::read_to_string(root.join(".editorconfig")) {
+        let e = e.to_lowercase().replace(' ', "");
+        if e.contains("end_of_line=crlf") {
+            return true;
+        }
+        if e.contains("end_of_line=lf") {
+            return false;
+        }
+    }
+    // Otherwise as most files of the same kind beside it.
+    let dir = path.parent().unwrap_or(root);
+    let (mut crlf, mut lf) = (0, 0);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().take(40) {
+        let p = e.path();
+        if p.extension().map(|x| x.to_string_lossy().to_lowercase()) != Some(ext.clone()) {
+            continue;
+        }
+        if let Ok(t) = std::fs::read(&p) {
+            let t = &t[..t.len().min(16_000)];
+            if t.windows(2).any(|w| w == b"\r\n") {
+                crlf += 1;
+            } else if t.contains(&b'\n') {
+                lf += 1;
+            }
+        }
+    }
+    crlf > lf
+}
+
+/// `text` with every line ending as `\r\n` (or `\n`).
+pub fn with_endings(text: &str, crlf: bool) -> String {
+    let lf = text.replace("\r\n", "\n");
+    if crlf {
+        lf.replace('\n', "\r\n")
+    } else {
+        lf
+    }
+}
+
+/// A file name Windows cannot keep, and why; None when it is fine.
+pub fn windows_name_problem(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    if let Some(c) = name.chars().find(|c| "<>:\"|?*".contains(*c) || (*c as u32) < 32) {
+        return Some(format!("{name} has {c:?}, which Windows does not allow in a file name"));
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Some(format!("{name} ends in a dot or a space, which Windows removes"));
+    }
+    let stem = name.split('.').next().unwrap_or("").to_uppercase();
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1",
+        "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    RESERVED
+        .contains(&stem.as_str())
+        .then(|| format!("{name} is a name Windows keeps for a device ({stem}); choose another"))
+}
+
+/// A file error in plain words; on Windows a file another program has open is named as such.
+fn io_said(e: &std::io::Error, what: &str, shown: &str) -> String {
+    if cfg!(windows) && matches!(e.raw_os_error(), Some(32) | Some(33)) {
+        return format!("{shown} is open in another program, and Windows will not let it be changed while it is: close it there and try again");
+    }
+    format!("cannot {what} {shown}: {e}")
 }
 
 pub fn human(n: u64) -> String {
@@ -673,6 +840,58 @@ mod tests {
             ws.resolve("../../.ssh/config").is_err() || ws.resolve("../../.ssh/config").unwrap().1 == Place::Outside
         );
         assert_eq!(ws.resolve("/usr/share").map(|r| r.1).ok(), Some(Place::Outside));
+    }
+
+    #[test]
+    fn utf16_and_marked_files_are_edited_as_text_and_stay_as_they_were() {
+        let root = scratch("enc");
+        let mut ws = Workspace::new(root.clone(), Default::default());
+        std::fs::write(root.join("u16.txt"), encode("name = old\r\n", Encoding::Utf16Le)).unwrap();
+        std::fs::write(root.join("bom.txt"), encode("hello\n", Encoding::Utf8Bom)).unwrap();
+        for f in ["u16.txt", "bom.txt"] {
+            let (p, _) = ws.resolve(f).unwrap();
+            let (shown, _) = ws.read_file(&p, 1, 50).unwrap();
+            assert!(!shown.contains("binary"), "{f}: {shown}");
+        }
+        let (p, _) = ws.resolve("u16.txt").unwrap();
+        let c = ws.prepare_edit(&p, "old", "new", false).unwrap();
+        assert_eq!(
+            decode(&c.after),
+            Some(("name = new\r\n".to_string(), Encoding::Utf16Le))
+        );
+        let (p, _) = ws.resolve("bom.txt").unwrap();
+        let c = ws.prepare_write(&p, "bye\n").unwrap();
+        assert_eq!(&c.after[..3], &[0xEF, 0xBB, 0xBF], "the mark stays");
+        assert_eq!(
+            decode(&encode("x", Encoding::Utf16Be)),
+            Some(("x".to_string(), Encoding::Utf16Be))
+        );
+        assert_eq!(decode(&[0, 1, 2, 3, 255, 0, 7]), None, "binary stays binary");
+    }
+
+    #[test]
+    fn a_new_file_takes_the_line_endings_the_project_asks_for() {
+        let root = scratch("eol");
+        std::fs::write(root.join(".gitattributes"), "*.txt text eol=crlf\n").unwrap();
+        let ws = Workspace::new(root.clone(), Default::default());
+        let (p, _) = ws.resolve("new.txt").unwrap();
+        let c = ws.prepare_write(&p, "a\nb\n").unwrap();
+        assert_eq!(c.after, b"a\r\nb\r\n");
+        let (p, _) = ws.resolve("new.md").unwrap();
+        let c = ws.prepare_write(&p, "a\nb\n").unwrap();
+        assert_eq!(c.after, b"a\nb\n", "other kinds keep plain endings");
+    }
+
+    #[test]
+    fn names_windows_cannot_keep_are_named() {
+        for bad in [
+            "CON", "nul.txt", "aux.rs", "COM1.log", "a:b.txt", "what?.md", "end.", "end ",
+        ] {
+            assert!(windows_name_problem(Path::new(bad)).is_some(), "{bad}");
+        }
+        for good in ["console.txt", "notes.md", "a-b_c.rs", "CONTRIBUTING.md"] {
+            assert!(windows_name_problem(Path::new(good)).is_none(), "{good}");
+        }
     }
 
     #[test]

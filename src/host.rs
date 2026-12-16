@@ -56,7 +56,8 @@ const LOOK_FOR: &[&str] = &[
     "ffmpeg",
 ];
 
-fn on_path(name: &str) -> bool {
+/// Whether a program of this name is on the search path.
+pub fn on_path(name: &str) -> bool {
     let Some(path) = std::env::var_os("PATH") else {
         return false;
     };

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Files are read and edited as text whether they are stored as UTF-8, UTF-8 with a byte-order
+  mark or UTF-16, and written back the same way; a new file takes the line endings the project
+  asks for (.gitattributes, .editorconfig, or files like it). On Windows, a file name Windows
+  cannot keep is refused with the reason, and a file open in another program is named as such.
+  Windows' own read-only commands (findstr, ver, systeminfo, tasklist and others) count as
+  reading; Python tests run with the project's own environment, or the py launcher on Windows.
 - Windows: full colour in every console; on the old console, whose font has no braille or
   check marks, the spinner and ticks are drawn with plain characters. The checks run on
   Windows 10 and Windows 11 based machines, including every computer check through

@@ -230,6 +230,7 @@ impl Meter {
                 "powershell",
                 &[
                     "-NoProfile",
+                    "-NonInteractive",
                     "-Command",
                     "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
                 ],
@@ -255,7 +256,7 @@ impl Meter {
     async fn procs(&self) -> Vec<Proc> {
         if cfg!(windows) {
             let script = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $([double]($_.KernelModeTime + $_.UserModeTime) / 1e7) $($_.WorkingSetSize)\" }";
-            let text = output("powershell", &["-NoProfile", "-Command", script])
+            let text = output("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
                 .await
                 .unwrap_or_default();
             text.lines()

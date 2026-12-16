@@ -552,6 +552,16 @@ pub fn reads_only(command: &str) -> bool {
         "ls", "dir", "pwd", "cat", "type", "head", "tail", "wc", "grep", "rg", "find", "tree", "echo", "which",
         "where", "file", "stat", "du", "df", "date", "whoami", "uname",
     ];
+    const WINDOWS_READERS: &[&str] = &[
+        "findstr",
+        "ver",
+        "hostname",
+        "systeminfo",
+        "tasklist",
+        "fc",
+        "more",
+        "vol",
+    ];
     const GIT_READ: &[&str] = &[
         "status",
         "diff",
@@ -572,12 +582,46 @@ pub fn reads_only(command: &str) -> bool {
         .filter(|s| !s.is_empty())
         .all(|seg| {
             let mut words = seg.split_whitespace();
-            match words.next() {
+            // Windows names its programs in any case; its own readers count there only.
+            let first = words
+                .next()
+                .map(|w| if cfg!(windows) { w.to_lowercase() } else { w.to_string() });
+            match first.as_deref() {
                 Some("git") => words.next().is_some_and(|w| GIT_READ.contains(&w)),
+                Some("ipconfig") if cfg!(windows) => matches!(words.next(), None | Some("/all")),
+                Some(w) if cfg!(windows) && WINDOWS_READERS.contains(&w) => true,
                 Some(w) => READERS.contains(&w) && !(w == "find" && (seg.contains("-delete") || seg.contains("-exec"))),
                 None => true,
             }
         })
+}
+
+/// The Python a project runs with: its own environment's when it has one;
+/// on Windows the py launcher, as `python3` is often missing there.
+pub fn python_for(root: &Path) -> String {
+    for env in [".venv", "venv", "env"] {
+        let p = if cfg!(windows) {
+            root.join(env).join("Scripts").join("python.exe")
+        } else {
+            root.join(env).join("bin").join("python")
+        };
+        if p.is_file() {
+            return if cfg!(windows) {
+                format!("{env}\\Scripts\\python")
+            } else {
+                format!("{env}/bin/python")
+            };
+        }
+    }
+    if cfg!(windows) {
+        if crate::host::on_path("py") {
+            "py".into()
+        } else {
+            "python".into()
+        }
+    } else {
+        "python3".into()
+    }
 }
 
 /// The project's own test command, found from its files.
@@ -613,8 +657,7 @@ pub fn test_command(root: &Path) -> Option<String> {
         })
     };
     if python_tests(root) || python_tests(&root.join("tests")) {
-        let python = if cfg!(windows) { "python" } else { "python3" };
-        return Some(format!("{python} -m unittest"));
+        return Some(format!("{} -m unittest", python_for(root)));
     }
     None
 }
@@ -3027,6 +3070,23 @@ fn reason(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_project_environment_python_is_used_for_its_tests() {
+        let root = std::env::temp_dir().join(format!("hg-venv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = if cfg!(windows) {
+            root.join(".venv/Scripts")
+        } else {
+            root.join(".venv/bin")
+        };
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(if cfg!(windows) { "python.exe" } else { "python" }), "").unwrap();
+        std::fs::write(root.join("test_x.py"), "import unittest\n").unwrap();
+        let cmd = super::test_command(&root).unwrap();
+        assert!(cmd.starts_with(".venv") && cmd.ends_with("-m unittest"), "{cmd}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn deleting_commands_are_known_in_every_spelling() {
         use super::deletes_files;
