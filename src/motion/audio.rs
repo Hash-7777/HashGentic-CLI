@@ -201,6 +201,16 @@ fn play(track: &mut [Frame], note: &Value, start: f64, duration: f64) -> Result<
         let phase = (t * hz).fract();
         let wave = match voice {
             "sine" => (2. * PI * phase).sin(),
+            // Exponentially decaying partials keep the attack brighter than the tail.
+            "pluck" => {
+                let angle = 2. * PI * phase;
+                (angle.sin() * 0.65 * (-4. * t).exp()
+                    + (2. * angle).sin() * 0.24 * (-10. * t).exp()
+                    + (3. * angle).sin() * 0.11 * (-19. * t).exp())
+                    * (1. - (-800. * t).exp())
+            }
+            // Integrate the falling frequency so phase stays continuous.
+            "kick" => (2. * PI * hz * (t + 0.05 * (1. - (-60. * t).exp()))).sin() * (-13. * t).exp(),
             "triangle" => 4. * (phase - 0.5).abs() - 1.,
             "saw" => {
                 low += 0.17 * (2. * phase - 1. - low);
@@ -211,7 +221,7 @@ fn play(track: &mut [Frame], note: &Value, start: f64, duration: f64) -> Result<
                 low += 0.3 * (seed as f64 / u32::MAX as f64 * 2. - 1. - low);
                 low
             }
-            _ => return Err(Error::other("Choose sine, triangle, saw or noise.")),
+            _ => return Err(Error::other("Choose sine, triangle, saw, pluck, kick or noise.")),
         };
         let envelope = if t < attack {
             t / attack
@@ -301,7 +311,12 @@ fn effects(doc: &Value, len: usize) -> Result<Track> {
         let at = doc["marks"][mark]
             .as_f64()
             .ok_or_else(|| Error::other("The hit names a missing mark."))?;
-        play(&mut track, hit, at, field(hit, "seconds", 0.08))?;
+        play(
+            &mut track,
+            hit,
+            at + field(hit, "offset", 0.),
+            field(hit, "seconds", 0.08),
+        )?;
     }
     finish(&mut track, doc);
     Ok(track)
@@ -563,7 +578,11 @@ pub fn score(doc: &Value, voice: Option<&[Frame]>) -> Result<Score> {
             effect_gain = gain((speech - bed).min(0.)) as f32;
             amplify(&mut mixdown, effect_gain.into());
         }
-        mix(&mut mixdown, v, 8.)?;
+        let duck = field(doc, "duck_db", 8.);
+        if !(0.0..=18.).contains(&duck) {
+            return Err(Error::other("Choose 0 to 18 dB of speech ducking."));
+        }
+        mix(&mut mixdown, v, duck)?;
     }
     for (x, y) in mixdown.iter_mut().flatten().zip(effects.iter().flatten()) {
         *x += y * effect_gain;

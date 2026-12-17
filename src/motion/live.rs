@@ -325,3 +325,30 @@ async fn renders_4k_by_supersampling() {
         fs::write(Path::new(&path).join("motion-4k.png"), &stills[0].png).unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "needs a headless browser"]
+async fn sequence_survives_reverse_seeks_and_cut_review() {
+    let dir = test_film();
+    let path = dir.0.join("index.html");
+    let page = fs::read_to_string(&path)
+        .unwrap()
+        .replace(
+            "async ready() {",
+            r#"async ready() {
+        this.seq=Motion.sequence([{id:'open',beats:1.5},{id:'land',beats:2.5}],this.fps,120);
+        Object.assign(this,{duration:this.seq.duration,cuts:this.seq.cuts,marks:this.seq.marks});
+    "#,
+        )
+        .replace("return {ms:Date.now(),t};", "return this.seq.at(t);");
+    fs::write(&path, page).unwrap();
+    let p = Preset::new("phone-preview", (1280, 720), 30).unwrap();
+    let (samples, report) = super::render::review(&dir.0, p, &[], Some(1)).await.unwrap();
+    assert!(report.contains("[0, 22, 23, 24, 59]"), "{report}");
+    assert_eq!(samples[1].state["id"], "open");
+    assert_eq!(samples[2].state["id"], "land");
+    assert_eq!(samples[2].state["local"], 0);
+    let again = super::render::stills(&dir.0, p, &[1.1, 0., 1.1]).await.unwrap();
+    assert_eq!(again[0].state, again[2].state);
+    assert_eq!(again[0].png, again[2].png);
+}

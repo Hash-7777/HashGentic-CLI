@@ -436,7 +436,39 @@ async function recording(g, image, x, y, width, height) {
   g.restore();
 }
 
-window.Motion = Object.freeze({seek, ease, cubicBezier, carry, camera, readingTime, textAt,
+// Integer shot boundaries from one tempo origin. A shot owns [start, end).
+function sequence(shots, fps, bpm=120, origin=0) {
+  if (!Array.isArray(shots) || !shots.length || !Number.isInteger(fps) || fps<1 ||
+      !Number.isFinite(bpm) || bpm<=0 || !Number.isFinite(origin)) throw Error('Check shots, fps, tempo and origin.');
+  const marks=Object.create(null);
+  const grid=beat=>Math.round((origin+beat*60/bpm)*fps);
+  let beat=0, start=0;
+  const list=shots.map(({id,beats},i)=>{
+    if (typeof id!=='string' || !id.trim() || id in marks || !Number.isFinite(beats) || beats<=0)
+      throw Error('Shots need unique names and positive beat lengths.');
+    beat+=beats;
+    const end=grid(beat);
+    if (!Number.isSafeInteger(end) || end<=start) throw Error('Shot shorter than a frame or outside the timeline.');
+    marks[id]=start/fps;
+    const item={id,index:i,start,end};
+    start=end;
+    return item;
+  });
+  return {
+    duration:start/fps, marks, cuts:list.slice(1).map(s=>s.start/fps),
+    at(t) {
+      if (!Number.isFinite(t) || t<0 || t>=start/fps) return null;
+      const position=t*fps, frame=Math.floor(position+1e-8);
+      const shot=list.find(s=>frame<s.end) || list[list.length-1];
+      const local=Math.min(frame,shot.end-1)-shot.start;
+      const length=shot.end-shot.start;
+      return {...shot,local,seconds:Math.max(0,t-shot.start/fps),progress:length===1?1:clamp((position-shot.start)/(length-1))};
+    }
+  };
+}
+
+
+window.Motion = Object.freeze({sequence, seek, ease, cubicBezier, carry, camera, readingTime, textAt,
   odometer, recording, cameraAt, keysAt, viewFor, cameraRig, projectPlane,
   createStage: () => createStage({makeCanvas:(w,h) => new OffscreenCanvas(w,h)})});
 })();

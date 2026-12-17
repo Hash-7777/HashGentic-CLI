@@ -136,16 +136,76 @@ fn duration(meta: &Value) -> Result<f64> {
         .ok_or_else(|| Error::other("Choose a positive film length."))
 }
 
+// Keep a whole boundary together, even when a review needs several calls.
+fn cut_samples(meta: &Value, fps: u32, page: usize) -> Result<(Vec<f64>, String)> {
+    let rate = fps as f64;
+    let count = (duration(meta)? * rate).round() as u32;
+    if count == 0 {
+        return Err(Error::other("The film has no complete output frames."));
+    }
+    let mut cuts = Vec::new();
+    for value in meta["cuts"]
+        .as_array()
+        .ok_or_else(|| Error::other("Declare cuts as an array of seconds."))?
+    {
+        let t = value
+            .as_f64()
+            .filter(|v| *v >= 0.)
+            .ok_or_else(|| Error::other("Invalid cut time."))?;
+        let f = (t * rate - 1e-8).ceil() as u32;
+        if f >= count {
+            return Err(Error::other("Cut lies beyond the last output frame."));
+        }
+        if f > 0 {
+            cuts.push(f);
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let pages = cuts.len().div_ceil(3).max(1);
+    if !(1..=pages).contains(&page) {
+        return Err(Error::other(format!("Choose cut_page from 1 to {pages}.")));
+    }
+    let mut frames = Vec::new();
+    if page == 1 {
+        frames.push(0);
+    }
+    if cuts.is_empty() {
+        frames.push(count / 2);
+    }
+    for &f in cuts.iter().skip(3 * (page - 1)).take(3) {
+        frames.extend([f - 1, f, (f + 1).min(count - 1)]);
+    }
+    if page == pages {
+        frames.push(count - 1);
+    }
+    frames.sort_unstable();
+    frames.dedup();
+    let label = if cuts.is_empty() {
+        "No declared cuts. Sampling start, middle and end.".to_owned()
+    } else {
+        format!("Declared cuts, page {page} of {pages}.")
+    };
+    let report = format!("{label} Frames at {fps} fps: {frames:?}.");
+    Ok((frames.into_iter().map(|f| f as f64 / rate).collect(), report))
+}
+
 pub async fn stills(folder: &Path, preset: Preset, times: &[f64]) -> Result<Vec<Still>> {
+    Ok(review(folder, preset, times, None).await?.0)
+}
+
+pub async fn review(folder: &Path, preset: Preset, times: &[f64], page: Option<usize>) -> Result<(Vec<Still>, String)> {
     let server = Server::start(folder).await?;
     let mut browser = Browser::start(&server).await?;
     let result = async {
         let meta = load(&mut browser, preset).await?;
         let end = duration(&meta)?;
-        let mut samples = times.to_vec();
-        if samples.is_empty() {
-            samples = super::check::times(&meta, preset.fps());
-        }
+        let (samples, report) = match page {
+            Some(n) if times.is_empty() => cut_samples(&meta, preset.fps(), n)?,
+            Some(_) => return Err(Error::other("Choose cut_page or times.")),
+            None if times.is_empty() => (super::check::times(&meta, preset.fps()), String::new()),
+            None => (times.to_vec(), String::new()),
+        };
         let mut out = Vec::new();
         for t in samples {
             if !(0.0..end).contains(&t) {
@@ -159,7 +219,7 @@ pub async fn stills(folder: &Path, preset: Preset, times: &[f64]) -> Result<Vec<
                 state: info["state"].clone(),
             });
         }
-        Ok(out)
+        Ok((out, report))
     }
     .await;
     browser.stop().await;
@@ -333,6 +393,23 @@ impl Export<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_keeps_neighbouring_frames_together() {
+        let meta = json!({"duration":2,"cuts":[1.95,0.5,0.701,1.,0.5]});
+        let frames = |page| {
+            cut_samples(&meta, 30, page)
+                .unwrap()
+                .0
+                .iter()
+                .map(|t| (t * 30.).round() as u32)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(frames(1), [0, 14, 15, 16, 21, 22, 23, 29, 30, 31]);
+        assert_eq!(frames(2), [58, 59]);
+        assert!(cut_samples(&meta, 30, 3).is_err());
+        assert!(cut_samples(&json!({"duration":1,"cuts":[1]}), 30, 1).is_err());
+    }
+
     #[test]
     fn supersampling_preserves_layout() {
         for (size, expected) in [

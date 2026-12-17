@@ -247,7 +247,7 @@ pub const DEVICE_TOOLS: &[&str] = &[
     "install_tool",
 ];
 
-pub const MOTION_TOOLS: &[&str] = &["film_render", "film_voice", "motion_guide"];
+pub const MOTION_TOOLS: &[&str] = &["film_render", "film_voice", "film_score", "motion_guide"];
 
 // A WAV audition needs the narrator, without scene schemas or a movie encoder.
 fn media_needs(request: &str) -> (bool, bool) {
@@ -278,7 +278,25 @@ pub fn attachment_limit(size: Size) -> usize {
 /// The tools a model of this size is given for this request.
 pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
     let (film, voice) = media_needs(request);
-    let motion = film || voice;
+    let music = request
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| {
+            matches!(
+                w,
+                "music"
+                    | "soundtrack"
+                    | "sfx"
+                    | "foley"
+                    | "jingle"
+                    | "instrumental"
+                    | "sound"
+                    | "beats"
+                    | "audio"
+                    | "bpm"
+            )
+        });
+    let motion = film || voice || music;
     if size == Size::Large {
         // Every tool but those for the computer and its devices, which come
         // only when the conversation is about them: a coding request does not
@@ -308,8 +326,13 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
     if film {
         keep.extend_from_slice(MOTION_TOOLS);
         keep.push("install_tool");
-    } else if voice {
-        keep.push("film_voice");
+    } else {
+        if music {
+            keep.extend(["film_score", "motion_guide"]);
+        }
+        if voice {
+            keep.push("film_voice");
+        }
     }
     specs.into_iter().filter(|s| keep.contains(&s.name)).collect()
 }
@@ -395,6 +418,9 @@ mod tests {
                     .iter()
                     .any(|t| matches!(t.name, "film_render" | "motion_guide" | "install_tool")));
             }
+            let music = tools_for(size, "compose music with foley", crate::harness::tool_specs());
+            assert!(music.iter().any(|s| s.name == "film_score"));
+            assert!(!music.iter().any(|s| s.name == "film_render"));
             let tools = tools_for(size, "animate a logo with a narrator", crate::harness::tool_specs());
             assert!(MOTION_TOOLS.iter().all(|name| tools.iter().any(|t| t.name == *name)));
         }

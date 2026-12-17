@@ -2,6 +2,7 @@
 pub mod audio;
 pub mod browser;
 pub mod check;
+pub mod compose;
 pub mod direction;
 pub mod encode;
 pub mod guide;

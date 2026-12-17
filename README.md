@@ -72,15 +72,21 @@ The agent uses a JavaScript project's package manager declaration or lockfile to
 
 > Turn the release into a 15-second film. Start with the finished feature, follow one interaction and end on the release name. Show me the first cut before exporting a vertical version.
 
-The agent can consult 16 short filmmaking chapters as it works, from planning the opening shot to checking the final mix.
+The agent can consult 21 short filmmaking chapters as it works, from planning the opening shot to checking the final mix.
 
 **Compose.** HashGentic prepares a local canvas page. Use its drawing kit for timed text, layered artwork, easing and camera moves. Compose the vertical version separately so the subject stays legible.
 
-**Review.** Pick stills around the reveal or preview a short frame range. A brief and take number can suggest a palette, typography, tempo and camera moves. Sampled frame checks use the image and declared text boxes and effects. Supply expected states for the chosen times to flag the first sampled mismatch, such as a checked item losing its check when a list moves.
+**Review.** Step through declared cuts in groups of three. Check the frame before each cut, the first frame of the new shot and the next frame. Pick stills around the reveal or preview a short frame range. A brief and take number can suggest a palette, typography, tempo and camera moves. Sampled frame checks use the image and declared text boxes and effects. Supply expected states for the chosen times to flag the first sampled mismatch, such as a checked item losing its check when a list moves.
 
 **Export.** Choose from 14 presets, including 1080p, 4K, vertical, square, transparent ProRes, WebM and GIF. A Chromium browser draws frames locally. HashGentic can write GIFs and PNG sequences directly. Movie encoding uses FFmpeg. Add a local WAV for sound, follow progress in the terminal and press `Ctrl+K` to cancel.
 
 When a film needs a missing tool, HashGentic checks for a supported package manager, shows the command and asks permission. It checks for the tool again before continuing. Administrator commands stay in your hands.
+
+### Music and sound design
+
+> Compose an original five-second cue. Let a three-note pluck answer the opening line, then land a low drum on the reveal. Keep the voice clear and give me the individual tracks.
+
+The agent can write an editable score, sync hits to named moments and mix a local narration WAV. Each take gets a new folder with separate stems, a mastered mix and chapter timings. Caption times derived from the script are estimates. The [music guide](src/motion/kit/guide/music.md) includes a playable example.
 
 ## Offline voice
 

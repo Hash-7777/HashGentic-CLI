@@ -22,6 +22,11 @@ chapters!(
     "product-film",
     "reel",
     "explainer",
+    "editing",
+    "shots",
+    "reference",
+    "music",
+    "sync",
     "engines"
 );
 
@@ -42,7 +47,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_chapter_is_bounded_and_individually_available() {
-        assert_eq!(names().len(), 16);
+        assert_eq!(names().len(), 21);
         for &(name, body) in CHAPTERS {
             assert!(!body.trim().is_empty() && body.chars().count() <= 3500);
             assert_eq!(read(name).unwrap(), body);
