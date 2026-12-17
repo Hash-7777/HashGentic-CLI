@@ -453,12 +453,16 @@ pub async fn plan(recipe: &str, a: &Args) -> Result<Plan, String> {
 
 /// Runs `steps` in order, stopping at the first that fails. What each said, and the last code.
 pub async fn run_steps(steps: &[Step]) -> (String, i32) {
+    run_timed_steps(steps, 60).await
+}
+
+pub(crate) async fn run_timed_steps(steps: &[Step], seconds: u64) -> (String, i32) {
     let mut out = String::new();
     let mut code = 0;
     for s in steps {
         let mut c = tokio::process::Command::new(&s.program);
         c.args(&s.args).stdin(std::process::Stdio::null()).kill_on_drop(true);
-        match tokio::time::timeout(Duration::from_secs(60), c.output()).await {
+        match tokio::time::timeout(Duration::from_secs(seconds), c.output()).await {
             Ok(Ok(o)) => {
                 code = o.status.code().unwrap_or(1);
                 out.push_str(&format!("$ {}\n", s.shown()));
@@ -471,7 +475,7 @@ pub async fn run_steps(steps: &[Step]) -> (String, i32) {
             }
             Err(_) => {
                 code = 124;
-                out.push_str(&format!("$ {}\nstopped after 60 s\n", s.shown()));
+                out.push_str(&format!("$ {}\nstopped after {seconds} s\n", s.shown()));
             }
         }
         if code != 0 {

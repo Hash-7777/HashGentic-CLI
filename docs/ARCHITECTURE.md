@@ -73,7 +73,7 @@ box.
 
 The film tools prepare the film directory and capture its local page using a dedicated
 browser profile. A preview can encode a frame range. The encoder reports completed
-frames and uses an installed FFmpeg for previews and final output. The run shows the
+frames and uses FFmpeg for movies. When FFmpeg is absent, silent GIF and PNG exports use the Rust image encoder. The run shows the
 current checklist item and completion count while the plan is active.
 
 Narration loads verified voice data and synthesizes speech in-process. The voice

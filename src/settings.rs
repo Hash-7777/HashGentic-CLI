@@ -55,7 +55,7 @@ pub const ROWS: &[Row] = &[
           help: "Reads the project's notes for agents when a conversation starts." },
 
     Row { section: "Permissions", key: "permissions.level", label: "Permission level", choices: &["manual", "auto", "god mode", "plan only"], default: 0,
-          help: "Manual asks before every change and command. Auto works on its own inside your folders and asks for anything new. God mode never asks. shift+tab cycles." },
+          help: "Manual asks before every change and command. Auto works on its own inside your folders and asks for anything new. God mode still asks for helper installs. shift+tab cycles." },
     Row { section: "Permissions", key: "permissions.sandbox", label: "Sandbox", choices: &["on", "off"], default: 0,
           help: "Fences the agent's commands: writes only in the project, private places closed, internet as set below. macOS sandbox, or bubblewrap on Linux; elsewhere each command is asked first." },
     Row { section: "Permissions", key: "permissions.network", label: "Network for commands", choices: &["off", "ask", "on"], default: 0,

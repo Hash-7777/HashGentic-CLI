@@ -12,8 +12,8 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   asking, or no with the arrows and enter (or `1` `2` `3`, `y` `a` `n`), and type what to
   do instead. Shift+Tab moves between four levels: manual asks before every change and
   command; auto works on its own inside your folders and asks for anything new, and every
-  time before deleting files for good or installing software on the computer; god mode never
-  asks; plan only changes nothing.
+  time before deleting files for good or installing software on the computer; god mode still asks for
+  helpers and recognized system package changes; plan only changes nothing.
 - **Thinking you can read.** Its thinking streams live in quiet italics with a timer, then
   folds to one line among the steps; a moment's thought takes no line at all. `ctrl+o`
   opens all of it, any time.
@@ -197,7 +197,7 @@ icon, never what you or the model wrote.
   inside your folders and asks before a new folder, an unknown web address or a change
   outside, and every time before a command deletes files for good or installs or removes
   software on the computer (installs inside the project, like npm install, do not ask). A
-  command that downloads a file and runs it is refused at every level. God mode never asks: it adds folders, runs commands with the internet open and
+  command that downloads a file and runs it is refused at every level. God mode still asks for helpers and recognized system package changes. It adds folders, runs commands with the internet open and
   fetches pages on its own; the sandbox still fences commands to your folders, and the
   blocklist still holds.
 - **A blocklist compiled into the binary** refuses keys, credentials, environment files

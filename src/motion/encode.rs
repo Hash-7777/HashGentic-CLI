@@ -265,6 +265,61 @@ impl Scratch {
     }
 }
 
+// Silent image exports also work on machines without a video encoder.
+// Decode one frame at a time and carry GIF rounding across frame boundaries.
+async fn images(
+    preset: Preset,
+    scratch: &Scratch,
+    frames: u32,
+    mut pictures: Receiver<Vec<u8>>,
+    mut progress: impl FnMut(u32),
+) -> Result<()> {
+    use image::codecs::gif::{GifEncoder, Repeat};
+    use image::{Delay, Frame, ImageFormat};
+    if frames == 0 {
+        return Err(Error::other("The film has no frames."));
+    }
+    let mut gif = if preset.codec == Codec::Gif {
+        let mut encoder = GifEncoder::new_with_speed(fs::File::create_new(scratch.0.join(preset.output()))?, 10);
+        encoder.set_repeat(Repeat::Infinite).map_err(Error::other)?;
+        Some(encoder)
+    } else {
+        None
+    };
+    for i in 0..frames {
+        let bytes = pictures
+            .recv()
+            .await
+            .ok_or_else(|| Error::other("The film stopped before the last frame."))?;
+        preset.check_frame(&bytes)?;
+        let path = scratch.0.join(format!("{:06}.png", i + 1));
+        gif = tokio::task::spawn_blocking(move || -> Result<_> {
+            let image = image::load_from_memory_with_format(&bytes, ImageFormat::Png).map_err(Error::other)?;
+            let resized = (image.width(), image.height()) != preset.size();
+            let image = if resized {
+                image.resize_exact(preset.width, preset.height, image::imageops::FilterType::Lanczos3)
+            } else {
+                image
+            };
+            if let Some(ref mut encoder) = gif {
+                let tick = |n: u32| (100 * u64::from(n) + u64::from(preset.fps / 2)) / u64::from(preset.fps);
+                let ms = 10 * (tick(i + 1) - tick(i)) as u32;
+                let frame = Frame::from_parts(image.into_rgba8(), 0, 0, Delay::from_numer_denom_ms(ms, 1));
+                encoder.encode_frame(frame).map_err(Error::other)?;
+            } else if resized {
+                image.save_with_format(path, ImageFormat::Png).map_err(Error::other)?;
+            } else {
+                fs::write(path, bytes)?;
+            }
+            Ok(gif)
+        })
+        .await
+        .map_err(Error::other)??;
+        progress(i + 1);
+    }
+    Ok(())
+}
+
 /// The caller supplies exactly one encoded picture per frame at the resolved rate.
 /// Drop this future to cancel. No reader or writer task outlives it.
 pub async fn encode(
@@ -283,8 +338,17 @@ pub async fn encode(
         ));
     }
     let frames = range.end.saturating_sub(range.start);
-    let program = crate::media::ffmpeg().ok_or_else(|| Error::new(ErrorKind::NotFound, "ffmpeg was not found."))?;
     let scratch = Scratch::new(folder)?;
+    let Some(program) = crate::media::ffmpeg() else {
+        if audio.is_none() && matches!(preset.codec, Codec::Gif | Codec::Png) {
+            images(preset, &scratch, frames, pictures, progress).await?;
+            return scratch.deliver(preset, folder, name);
+        }
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            "Movie encoding needs ffmpeg. GIF and PNG are available.",
+        ));
+    };
     let mut child = preset
         .command(&std::path::absolute(program)?, frames, audio, range.start)?
         .current_dir(&scratch.0)
@@ -350,6 +414,43 @@ pub async fn encode(
 mod tests {
     use super::*;
     use crate::motion::presets::NAMES;
+
+    #[tokio::test]
+    async fn silent_images_need_no_external_encoder() {
+        use image::AnimationDecoder;
+        for format in ["png", "gif"] {
+            let dir = Scratch::new(&std::env::temp_dir()).unwrap();
+            let preset = Preset::new(format, (16, 8), 30).unwrap();
+            let (tx, rx) = tokio::sync::mpsc::channel(3);
+            for n in 0..3 {
+                let mut data = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::from_pixel(8, 4, image::Rgba([n * 80, 0, 0, 255]))
+                    .write_to(&mut data, image::ImageFormat::Png)
+                    .unwrap();
+                tx.send(data.into_inner()).await.unwrap();
+            }
+            drop(tx);
+            let mut done = 0;
+            images(preset, &dir, 3, rx, |n| done = n).await.unwrap();
+            assert_eq!(done, 3);
+            if format == "png" {
+                assert_eq!(
+                    image::image_dimensions(dir.0.join("000003.png")).unwrap(),
+                    preset.size()
+                );
+            } else {
+                let file = fs::File::open(dir.0.join("film.gif")).unwrap();
+                let frames = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file))
+                    .unwrap()
+                    .into_frames()
+                    .collect_frames()
+                    .unwrap();
+                assert_eq!(frames.len(), 3);
+                assert_eq!(frames[0].buffer().dimensions(), preset.size());
+                assert_eq!(frames.iter().map(|f| f.delay().numer_denom_ms().0).sum::<u32>(), 100);
+            }
+        }
+    }
 
     fn args(name: &str, fps: u32, frames: u32, audio: bool) -> Vec<String> {
         let preset = Preset::new(name, (640, 360), fps).unwrap();
