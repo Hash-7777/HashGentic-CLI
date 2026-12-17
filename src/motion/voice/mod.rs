@@ -141,7 +141,7 @@ pub fn write_voice(
         if audio.data.is_empty() || audio.data.iter().any(|x| !x.is_finite()) {
             return Err(bad("The voice returned invalid audio."));
         }
-        let spoken = delivery.contour(master::trim_and_fade(&audio.data, rate));
+        let spoken = master::trim_and_fade(&audio.data, rate);
         if spoken.is_empty() {
             return Err(bad("A narration phrase returned silence."));
         }

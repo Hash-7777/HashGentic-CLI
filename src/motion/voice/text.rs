@@ -267,12 +267,26 @@ fn next_word(rest: &[char]) -> bool {
 // their full dictionary form. Untagged reads never pass through this path.
 fn connected(word: &str, phones: String, voice: Voice, linked: bool) -> String {
     let phones = if voice == Voice::American {
-        phones.replace("iːɹ", "ɪəɹ")
+        phones.replace("iːɹ", "ɪəɹ").replace("ɑː", "ɑ").replace("ɔː", "ɔ")
     } else {
         phones
     };
     if !linked {
         return phones;
+    }
+    if voice == Voice::American {
+        // Reduce stress without dropping the vowel in short linked syllables.
+        match word {
+            "a" => return "ɐ".into(),
+            "you" => return "juː".into(),
+            "there" => return "ðɛɹ".into(),
+            "we've" => return "wiːv".into(),
+            "we'd" => return "wiːd".into(),
+            "you're" => return "jʊɹ".into(),
+            "if" => return "ɪf".into(),
+            "what" => return "wʌt".into(),
+            _ => {}
+        }
     }
     match word {
         "a" => "ə".into(),
@@ -505,8 +519,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shorten_only_linked_function_words() {
-        assert_eq!(connected("you", "jˈuː".into(), Voice::American, true), "ju");
+    fn linked_us_vowels_preserve_contractions_and_accent_boundaries() {
+        assert_eq!(connected("we'd", "wˈiːd".into(), Voice::American, true), "wiːd");
+        assert_eq!(connected("a", "ə".into(), Voice::American, true), "ɐ");
+        assert_eq!(connected("a", "ə".into(), Voice::British, true), "ə");
+        assert_eq!(connected("we'd", "wˈiːd".into(), Voice::American, false), "wˈiːd");
+    }
+
+    #[test]
+    fn soften_only_linked_function_words() {
+        assert_eq!(connected("you", "jˈuː".into(), Voice::American, true), "juː");
         assert_eq!(connected("you", "jˈuː".into(), Voice::American, false), "jˈuː");
         assert_eq!(connected("new", "nˈuː".into(), Voice::American, true), "nˈuː");
         assert!(!next_word(&[' ', '\n', 'a']));
