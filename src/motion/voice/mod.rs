@@ -1,4 +1,5 @@
 //! Offline speech synthesis and mastering for HashGentic.
+mod delivery;
 mod graph;
 mod master;
 mod romance;
@@ -119,7 +120,7 @@ pub fn write_voice(
         .transpose()
         .map_err(|_| bad("The voice dictionary must be UTF-8."))?;
     let frontend = text::Pronunciation::new(options.voice, dictionary, &metadata["phonemes"])?;
-    let phrases = frontend.segments(script)?;
+    let phrases = delivery::phrases(&frontend, script)?;
     let weights = verified_file(pack, "weights.f32", 80 * 1024 * 1024, weights_hash)?;
     let graph = graph::Graph::load(&weights, &metadata)?;
     drop(weights);
@@ -127,19 +128,21 @@ pub fn write_voice(
         .as_u64()
         .ok_or_else(|| bad("Missing narrator sample rate."))? as u32;
     let setting = |field, default| metadata["inference"][field].as_f64().unwrap_or(default) as f32;
-    let scales = [
+    let mut scales = [
         setting("noise_scale", 0.58),
-        setting("length_scale", 1.02) / options.pace,
+        setting("length_scale", 1.02),
         setting("noise_w", 0.28),
     ];
     let mut pcm = Vec::new();
     let mut previous_pause = 0;
-    for phrase in phrases {
+    let length = scales[1];
+    for (delivery, phrase) in phrases {
+        scales[1] = length / delivery.pace(options.pace);
         let audio = graph.speak(phrase.tokens, scales, options.voice.speaker(), &cancelled)?;
         if audio.data.is_empty() || audio.data.iter().any(|x| !x.is_finite()) {
             return Err(bad("The voice returned invalid audio."));
         }
-        let spoken = master::trim_and_fade(&audio.data, rate);
+        let spoken = delivery.contour(master::trim_and_fade(&audio.data, rate));
         if spoken.is_empty() {
             return Err(bad("A narration phrase returned silence."));
         }
@@ -147,7 +150,7 @@ pub fn write_voice(
             pcm.resize(pcm.len() + (rate as usize * previous_pause) / 1000, 0.);
         }
         pcm.extend_from_slice(&spoken);
-        previous_pause = phrase.pause_ms;
+        previous_pause = delivery.pause(phrase.pause_ms);
     }
     let (track, levels) = master::speech(&pcm, rate)?;
     let scratch = super::encode::Scratch::new(folder)?;

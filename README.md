@@ -69,6 +69,19 @@ hashgentic --voice en-gb --voice-pace 0.95 --voice-sample script.txt --voice-out
 
 Set `--voice-pace` from `0.80` to `1.20`. The result is centered 48 kHz, 24-bit stereo WAV. The narrator leaves longer pauses for questions, ellipses and paragraph breaks. A de-esser softens strong high-frequency sounds before level matching. The mastering pass targets −14 LUFS with a −1 dBTP true-peak ceiling, and the CLI reports the measured levels. Use `--voice-pack /path/to/locale-folder` to choose a pack for one CLI run. Match the script language to the voice and audition unusual names before a final take.
 
+#### Direct the delivery
+
+Leave the script unmarked for the original voice. For a change of emotion, start a line with a cue followed by spoken words. It applies until the next cue. The agent and direct CLI share the same script format.
+
+```text
+[curious] Did you see that?
+[surprised] Oh! There it is.
+[relieved] We made it.
+[neutral] Here is what changed.
+```
+
+Other cues include `[warm]`, `[calm]`, `[excited]`, `[hesitant]`, `[sad]` and `[urgent]`. These adjust pace, pauses, pitch and level. Pitch bends also affect timbre and duration. Write reactions as spoken words in the chosen language. The narrator cannot produce recorded laughter or gasps. Reserve square brackets for cues and audition the result before timing the edit.
+
 [What changed in v1.2.1](docs/release-notes/v1.2.1.md) · [Motion 1.2 release notes](docs/release-notes/v1.2.0.md)
 
 ## Built in Rust
