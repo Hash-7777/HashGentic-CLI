@@ -133,8 +133,12 @@ macOS and Linux; `%LOCALAPPDATA%\HashGentic` on Windows), and `~/.hashgentic/` f
 cargo install --git https://github.com/Hash-7777/HashGentic-CLI
 ```
 
-**The builds are not signed.** The installers check each download's checksum against the
-`.sha256` file beside it. After a manual download on macOS, run
+New releases use one app archive per OS. The Linux and macOS archives contain both
+Intel and ARM builds. The Windows ZIP contains the x86-64 build. The voice packs are
+separate downloads linked above. The installers check the SHA-256 digest published by
+GitHub for each new archive, and use the companion checksum for older releases.
+
+**The builds are unsigned.** After a manual download on macOS, run
 `xattr -d com.apple.quarantine hashgentic` once; on Windows, choose **More info**, then
 **Run anyway** if SmartScreen asks.
 

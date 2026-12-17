@@ -1,14 +1,14 @@
 name: release
 
 # A signed tag like v0.1.0 builds HashGentic for every system and attaches the
-# downloads, with their checksums, to the release of that tag.
+# three OS archives to the release of that tag.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "An existing tag to build and publish again, like v0.1.0"
+        description: "An existing tag that uses this workflow"
         required: true
 
 env:
@@ -38,32 +38,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package (Linux, macOS)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          dir="hashgentic-${TAG}-${{ matrix.name }}"
-          mkdir "$dir"
-          cp "target/${{ matrix.target }}/release/hashgentic" LICENSE README.md "$dir/"
-          tar czf "$dir.tar.gz" "$dir"
-          shasum -a 256 "$dir.tar.gz" > "$dir.tar.gz.sha256"
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $dir = "hashgentic-$env:TAG-${{ matrix.name }}"
-          New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/hashgentic.exe", LICENSE, README.md $dir
-          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
-          (Get-FileHash "$dir.zip" -Algorithm SHA256).Hash.ToLower() + "  $dir.zip" | Out-File -Encoding ascii "$dir.zip.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          # Only the packed download and its checksum, never the folder it was packed from.
           path: |
-            hashgentic-*.tar.gz
-            hashgentic-*.zip
-            hashgentic-*.sha256
+            target/${{ matrix.target }}/release/hashgentic
+            target/${{ matrix.target }}/release/hashgentic.exe
+          if-no-files-found: error
 
   publish:
     needs: build
@@ -75,17 +56,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          merge-multiple: true
+      - name: Bundle the three OS archives
+        run: python3 scripts/bundle-release.py "$TAG" dist bundles
       - name: Create the release with its notes and downloads
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="docs/release-notes/${TAG}.md"
-          ls -l dist
+          ls -l bundles
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --clobber
+            gh release upload "$TAG" bundles/*.tar.gz bundles/*.zip --clobber
           else
             # A tag with a dash (v1.1.0-rc.1) is a pre-release; a plain one is the latest release.
             pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
-            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 --verify-tag --title "HashGentic ${TAG#v}" --notes-file "$notes" $pre
+            gh release create "$TAG" bundles/*.tar.gz bundles/*.zip --verify-tag --title "HashGentic ${TAG#v}" --notes-file "$notes" $pre
           fi
