@@ -3528,13 +3528,7 @@ impl Run {
                     StepKind::Run,
                     &format!("{} narration · {shown}", options.voice.locale()),
                 );
-                let output = crate::motion::voice::audition(
-                    options.voice.pack(),
-                    path,
-                    Self::arg(c, "script").to_string(),
-                    options,
-                )
-                .await;
+                let output = crate::motion::voice::audition(path, Self::arg(c, "script").to_string(), options).await;
                 self.step_end(
                     id,
                     if output.is_ok() {

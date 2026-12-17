@@ -72,7 +72,13 @@ struct Args {
     /// New PCM WAV to write.
     #[arg(long, value_name = "WAV", requires = "voice_sample")]
     voice_output: Option<PathBuf>,
-    /// Installed directory for the selected voice pack.
+    /// Show which local media features are ready without contacting a provider.
+    #[arg(long, exclusive = true)]
+    capabilities: bool,
+    /// Show narration attribution and license notices.
+    #[arg(long, exclusive = true)]
+    voice_credits: bool,
+    /// Optional narrator data override.
     #[arg(long, value_name = "FOLDER", requires = "voice_sample")]
     voice_pack: Option<PathBuf>,
     /// Narrator locale: en-us, en-gb, es-es or it-it.
@@ -106,6 +112,37 @@ fn restore(full: bool) {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
+    if args.capabilities {
+        let browser = hashgentic::motion::browser::executable().is_some();
+        let encoder = hashgentic::media::ffmpeg().is_some();
+        println!(
+            "Offline narration  {}",
+            if cfg!(bundled_voices) {
+                "en-us, en-gb, es-es, it-it"
+            } else {
+                "external data only"
+            }
+        );
+        println!(
+            "Stills, GIF, PNG   {}",
+            if browser { "ready" } else { "needs a Chromium browser" }
+        );
+        println!(
+            "Movie export       {}",
+            match (browser, encoder) {
+                (true, true) => "browser and FFmpeg found",
+                (false, true) => "needs a Chromium browser",
+                (true, false) => "needs FFmpeg",
+                _ => "needs a Chromium browser and FFmpeg",
+            }
+        );
+        println!("Chat and coding    use /model to choose a provider");
+        return;
+    }
+    if args.voice_credits {
+        println!("{}", hashgentic::motion::voice::credits());
+        return;
+    }
     let launch_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = match args.folder.as_ref().map(|p| p.canonicalize()) {
         Some(Ok(p)) => p,
@@ -129,13 +166,10 @@ async fn main() {
             }),
             pace: args.voice_pace.unwrap_or(1.),
         };
-        let pack = args
-            .voice_pack
-            .as_ref()
-            .map_or_else(|| options.voice.pack(), |p| cwd.join(p));
+        let pack = args.voice_pack.as_ref().map(|p| cwd.join(p));
         let output = cwd.join(output);
         let result = voice::read_script(&cwd.join(script))
-            .and_then(|script| voice::write_voice(&pack, &output, &script, options, || false));
+            .and_then(|script| voice::write_voice(pack.as_deref(), &output, &script, options, || false));
         match result {
             Ok(levels) => println!(
                 "{} · {:.1} LUFS · {:.1} dBTP",

@@ -1,5 +1,7 @@
 //! Offline speech synthesis and mastering for HashGentic.
 mod delivery;
+#[cfg(bundled_voices)]
+mod embedded;
 mod graph;
 mod master;
 mod romance;
@@ -10,9 +12,21 @@ mod voices;
 use super::audio::{self, Levels};
 pub use voices::{Options, Voice};
 
+use std::borrow::Cow;
 use std::io::{Read, Result, Write};
 use std::path::{Path, PathBuf};
 use tensor::bad;
+
+pub fn credits() -> String {
+    #[cfg(bundled_voices)]
+    {
+        embedded::credits()
+    }
+    #[cfg(not(bundled_voices))]
+    {
+        "No embedded narration data in this build.".to_string()
+    }
+}
 
 const MAX_SCRIPT: usize = 3_000;
 
@@ -28,17 +42,35 @@ pub fn read_script(path: &Path) -> Result<String> {
     Ok(script)
 }
 
-fn verified_file(folder: &Path, name: &str, limit: usize, sha256: &str) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(folder.join(name))
-        .map_err(|err| {
-            bad(format!(
-                "Cannot open narrator pack file {}: {err}",
-                folder.join(name).display()
-            ))
-        })?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
+fn verified_file(
+    folder: Option<&Path>,
+    voice: Voice,
+    name: &str,
+    limit: usize,
+    sha256: &str,
+) -> Result<Cow<'static, [u8]>> {
+    let bytes: Cow<'static, [u8]> = if let Some(folder) = folder {
+        let mut bytes = Vec::new();
+        std::fs::File::open(folder.join(name))
+            .map_err(|err| {
+                bad(format!(
+                    "Cannot open narrator pack file {}: {err}",
+                    folder.join(name).display()
+                ))
+            })?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Cow::Owned(bytes)
+    } else {
+        #[cfg(bundled_voices)]
+        {
+            Cow::Borrowed(embedded::file(voice, name).ok_or_else(|| bad("Missing embedded narration data."))?)
+        }
+        #[cfg(not(bundled_voices))]
+        {
+            return Err(bad(format!("This build has no embedded {} narrator.", voice.locale())));
+        }
+    };
     let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
     let actual = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>();
     if bytes.len() > limit || actual != sha256 {
@@ -48,7 +80,7 @@ fn verified_file(folder: &Path, name: &str, limit: usize, sha256: &str) -> Resul
 }
 
 /// Run on a dedicated CPU worker while the agent loop continues to handle input.
-pub async fn audition(pack: PathBuf, output: PathBuf, script: String, options: Options) -> Result<Levels> {
+pub async fn audition(output: PathBuf, script: String, options: Options) -> Result<Levels> {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
@@ -64,7 +96,7 @@ pub async fn audition(pack: PathBuf, output: PathBuf, script: String, options: O
     let stop = crate::shell::StopSignal::current();
     tokio::select! {
         result = tokio::task::spawn_blocking(move || {
-            write_voice(&pack, &output, &script, options, || worker.load(Ordering::Acquire))
+            write_voice(None, &output, &script, options, || worker.load(Ordering::Acquire))
         }) => result.map_err(|e| bad(format!("Voice worker failed: {e}")))?,
         _ = stop.wait() => Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "Narration stopped.")),
     }
@@ -72,11 +104,11 @@ pub async fn audition(pack: PathBuf, output: PathBuf, script: String, options: O
 
 /// Synthesize a new PCM WAV with the built-in CPU engine. Existing files are preserved.
 pub fn write_sample(pack: &Path, output: &Path, script: &str, cancelled: impl Fn() -> bool) -> Result<()> {
-    write_voice(pack, output, script, Options::default(), cancelled).map(|_| ())
+    write_voice(Some(pack), output, script, Options::default(), cancelled).map(|_| ())
 }
 
 pub fn write_voice(
-    pack: &Path,
+    override_dir: Option<&Path>,
     output: &Path,
     script: &str,
     options: Options,
@@ -101,12 +133,22 @@ pub fn write_voice(
     if !folder.is_dir() {
         return Err(bad("The parent folder for the WAV does not exist."));
     }
+    let fallback = if cfg!(bundled_voices)
+        && std::env::var_os("HASHGENTIC_VOICE_ROOT").is_none()
+        && std::env::var_os("HASHGENTIC_VOICE_PACK").is_none()
+    {
+        None
+    } else {
+        Some(options.voice.pack())
+    };
+    let pack = override_dir.or(fallback.as_deref());
     let (model_hash, weights_hash) = options.voice.signature();
-    let metadata = verified_file(pack, "model.json", 300_000, model_hash)?;
+    let metadata = verified_file(pack, options.voice, "model.json", 300_000, model_hash)?;
     let metadata: serde_json::Value = serde_json::from_slice(&metadata)?;
     let dictionary = if options.voice.is_english() {
         Some(verified_file(
             pack,
+            options.voice,
             "cmudict.dict",
             4_000_000,
             "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
@@ -121,7 +163,7 @@ pub fn write_voice(
         .map_err(|_| bad("The voice dictionary must be UTF-8."))?;
     let frontend = text::Pronunciation::new(options.voice, dictionary, &metadata["phonemes"])?;
     let phrases = delivery::phrases(&frontend, script)?;
-    let weights = verified_file(pack, "weights.f32", 80 * 1024 * 1024, weights_hash)?;
+    let weights = verified_file(pack, options.voice, "weights.f32", 80 * 1024 * 1024, weights_hash)?;
     let graph = graph::Graph::load(&weights, &metadata)?;
     drop(weights);
     let rate = metadata["rate"]

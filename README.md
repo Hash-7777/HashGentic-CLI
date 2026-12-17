@@ -24,7 +24,7 @@
 <a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
 <a href="#motion-graphics"><img alt="Motion graphics" src="https://img.shields.io/badge/Motion%20graphics-373e47?style=flat-square&amp;logo=ffmpeg&amp;logoColor=ffffff"></a>
 <a href="#offline-voice"><img alt="Offline voice" src="https://img.shields.io/badge/Offline%20voice-373e47?style=flat-square&amp;logo=audiomack&amp;logoColor=ffffff"></a>
-<a href="#build-from-source"><img alt="Build from source" src="https://img.shields.io/badge/Build%20from%20source-373e47?style=flat-square&amp;logo=rust&amp;logoColor=ffffff"></a>
+<a href="#built-in-rust"><img alt="Built in Rust" src="https://img.shields.io/badge/Built%20in%20Rust-373e47?style=flat-square&amp;logo=rust&amp;logoColor=ffffff"></a>
 
 </div>
 
@@ -84,12 +84,7 @@ When a film needs a missing tool, HashGentic checks for a supported package mana
 
 ## Offline voice
 
-Turn a text file into a mastered **48 kHz, 24-bit stereo WAV**. The Rust engine synthesizes speech locally. Download the pack for your narrator and extract its folders into `~/.hashgentic/voices/`.
-
-| Voice pack | Language and accent |
-| --- | --- |
-| [US English](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.0/hashgentic-english-voice-pack.zip) | `en-us` US English |
-| [Additional voices](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.0/hashgentic-additional-voice-packs.zip) | `en-gb` British English · `es-es` Spanish from Spain · `it-it` Italian |
+The standalone build includes **US English**, **British English**, **Spanish from Spain** and **Italian**. Narration works offline without a chat model or an account. It writes a **48 kHz, 24-bit stereo WAV**.
 
 Save a few lines as `script.txt` and choose a new filename for the audition.
 
@@ -97,16 +92,9 @@ Save a few lines as `script.txt` and choose a new filename for the audition.
 hashgentic --voice en-us --voice-sample script.txt --voice-output narration.wav
 ```
 
-The CLI reports loudness and true peak. Mastering targets −14 LUFS with a −1 dBTP ceiling. Match the script language to the chosen voice and check unusual names before the full take.
+Use `en-gb`, `es-es` or `it-it` to switch narrators. Try `--voice-pace 0.95` for a slower read. Mastering targets −14 LUFS with a −1 dBTP ceiling.
 
-<details>
-<summary>Adjust pace or use a different pack location</summary>
-
-- Pass `--voice-pace 0.95` for a slightly slower read. The range is 0.80 to 1.20.
-- Set `HASHGENTIC_VOICE_ROOT` to the parent folder of all voice packs.
-- Pass `--voice-pack /path/to/locale-folder` for a single run.
-
-</details>
+Run `hashgentic --capabilities` to check local media support and `hashgentic --voice-credits` for attribution.
 
 ### Direct the performance
 
@@ -144,14 +132,6 @@ One compiled executable runs the terminal interface, agent, scene tools and spee
 Work with documents, spreadsheets, slides and PDFs. Inspect images, sample video frames with `ffmpeg`, search the web or investigate disk usage. The [user guide](docs/GUIDE.md) covers commands, model setup, themes and connected devices.
 
 </details>
-
-## Build from source
-
-With a current Rust toolchain, install the latest code from `main`.
-
-```sh
-cargo install --locked --git https://github.com/Hash-7777/HashGentic-CLI
-```
 
 [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
 

@@ -37,7 +37,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Verify the four narrator data sets
+        shell: bash
+        run: python3 scripts/prepare-voices.py target/narrators
+      - name: Build the standalone executable
+        env:
+          HASHGENTIC_BUNDLE_VOICES: target/narrators
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Test speech with empty settings
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: python3 scripts/check-voices.py "target/${{ matrix.target }}/release/hashgentic${{ runner.os == 'Windows' && '.exe' || '' }}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
