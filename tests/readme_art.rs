@@ -251,82 +251,18 @@ fn finished() -> App {
     a
 }
 
-fn excel() -> App {
-    let mut a = app();
-    a.cwd = PathBuf::from("/home/you/reports");
-    let tr = &mut a.transcript;
-    tr.push(Kind::User {
-        text: "make a sales workbook with monthly totals and a chart, and check every formula".into(),
-        queued: false,
-    });
-    tr.push(Kind::Step {
-        id: 1,
-        kind: StepKind::Read,
-        target: "sales-2026.csv".into(),
-        state: StepState::Done("1,204 lines".into()),
-    });
-    tr.push(Kind::Step {
-        id: 2,
-        kind: StepKind::Create,
-        target: "sales-summary.xlsx".into(),
-        state: StepState::Done("3 sheets, 41 formulas".into()),
-    });
-    tr.push(Kind::Step {
-        id: 3,
-        kind: StepKind::Check,
-        target: "sales-summary.xlsx".into(),
-        state: StepState::Done("0 errors".into()),
-    });
-    a
+// The illustrated hero is maintained separately from screen captures.
+#[test]
+fn readme_hero_and_examples_stay_separate() {
+    let hero = include_str!("../docs/assets/hero.svg");
+    assert_eq!(hero.matches("<use href=\"#dots\"").count(), 2);
+    assert!(hero.contains("BUILT IN RUST") && hero.contains("motion graphics"));
+    assert!(include_str!("../README.md").contains("docs/assets/hero.svg"));
 }
 
 #[test]
 #[ignore]
 fn draw_readme_pictures() {
-    // The hero: four windows floating on nothing, each showing a side of it.
-    // Behind: the settings in the light Ivory theme. Centre: a run asking for a
-    // yes. Right: a finished run, proven. Front left: an Excel task.
-    // The shadow is its own blurred shape behind the window; the window and
-    // its text carry no filter, so they stay sharp vectors at any size in
-    // every browser (a filter on text gets flattened into a bitmap).
-    let lift = |g: &str, x: f64, y: f64, w: f64, h: f64, deg: f64| {
-        format!(
-            r##"<g transform="rotate({deg} {} {})"><rect x="{}" y="{}" width="{}" height="{}" rx="16" fill="#000" fill-opacity="0.42" filter="url(#soft)"/>{g}</g>"##,
-            x + w / 2.0,
-            y + h / 2.0,
-            x + 10.0,
-            y + 26.0,
-            w - 20.0,
-            h - 10.0
-        )
-    };
-    let mut s = app();
-    s.settings.set_index("look.theme", 1);
-    s.theme = hashgentic::theme::Theme::new("ivory", "thin lines");
-    let mut scr = Screen::open_at("Look");
-    scr.row = scr.rows().iter().position(|r| r.key == "look.theme").unwrap_or(0);
-    s.overlay = Overlay::Settings(scr);
-    let (sx, sy) = (60.0, 40.0);
-    let (g1, w1, h1) = window_in(&buffer(&mut s, 66, 24), "hashgentic  /settings", sx, sy, true);
-    let (mx, my) = (400.0, 300.0);
-    let (g2, w2, h2) = window(&buffer(&mut working(), 100, 32), "hashgentic  ~/projects/shop", mx, my);
-    let mut n = finished();
-    let (nx, ny) = (mx + w2 - 130.0, 190.0);
-    let (g3, w3, h3) = window(&buffer(&mut n, 48, 34), "hashgentic", nx, ny);
-    let mut x = excel();
-    let (ex, ey) = (90.0, my + h2 - 80.0);
-    let (g4, w4, h4) = window(&buffer(&mut x, 66, 19), "hashgentic  ~/reports", ex, ey);
-    let width = (nx + w3 + 90.0).max(ex + w4 + 90.0);
-    let height = (ey + h4 + 110.0).max(ny + h3 + 110.0).max(my + h2 + 110.0);
-    let body = format!(
-        "{}{}{}{}",
-        lift(&g1, sx, sy, w1, h1, -3.0),
-        lift(&g2, mx, my, w2, h2, 0.0),
-        lift(&g3, nx, ny, w3, h3, 3.0),
-        lift(&g4, ex, ey, w4, h4, -2.0),
-    );
-    save("hero.svg", svg(width, height, &body));
-
     // Single screens for the sections below.
     let one = |a: &mut App, w: u16, h: u16, title: &str, file: &str| {
         let (g, ww, wh) = window(&buffer(a, w, h), title, 28.0, 28.0);
