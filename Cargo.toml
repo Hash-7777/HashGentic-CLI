@@ -44,6 +44,12 @@ base64 = "0.23"
 [dev-dependencies]
 insta = "1"
 
+# Keep source locations in backtraces without retaining full debug data or
+# incremental caches for every development and test build.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

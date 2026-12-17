@@ -8,6 +8,8 @@
 - Start on the Desktop when no project is selected. Choose a project with `-C`.
 - Scope automatic project tests to relevant edits and explicit requests. Reuse valid test
   results and avoid immediately repeating a failure on an unchanged project.
+- Keep source locations in development backtraces while reducing debug data and
+  turning off the incremental cache for local development and test builds.
 - Publish one app archive each for Linux, macOS, and Windows. Keep all five architecture
   builds, check GitHub's published digest, and support installers for older releases.
 - Run the core CI suite on three operating systems and run the complete live Motion suite
