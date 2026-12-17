@@ -1,0 +1,7 @@
+Separate the speaker, performance and words. The offline narrator has fixed speakers. It cannot clone a voice, extract an identity or continue a recording. Say so before offering an alternative. Ask whether a directed read in an available voice would help. Never send a recording or a private transcript to a service for this.
+
+If the user describes a reference, identify the useful traits in their description. Keep a reference transcript separate from the new copy. With a timed example of the same sentence, compare phrase lengths and pauses. Different words need a fresh timing pass. Never put stage directions, names of performers or descriptions of a sound into the spoken words.
+
+Call film_voice with {} for language and accent. Wait for the selection. Use their code and write for that language. For one mood pass delivery with plain script. For changes omit delivery and use one bracketed cue at the beginning of each changed line. Cues persist until changed. They shape pacing and pauses. They cannot guarantee an acted emotion or make a laugh.
+
+Audition one sentence containing a name, a turn and a landing. Keep words, speaker and pace fixed. Compare a neutral take to one directed take on new paths. Check stress, breath, gaps and the last consonant. If rushed, remove a clause before raising pace. If stiff, try conversational wording and a single change at the turn. Ask which take works. Keep the clean words for captions and film_score. Recheck timing against the chosen WAV.

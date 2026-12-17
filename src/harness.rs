@@ -213,8 +213,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             schema: obj(json!({ "folder": { "type": "string" }, "mode": { "type": "string", "enum": ["setup", "stills", "preview", "final"] }, "brief": {"type":"string"}, "take":{"type":"integer","minimum":1,"maximum":u32::MAX}, "cut_page":{"type":"integer","minimum":1}, "times": { "type": "array", "items": { "type": "number" } }, "expected": {"type":"array","maxItems":12,"items":{"type":"object","minProperties":1}}, "frames": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }, "format": { "type": "string" }, "fps": { "type": "integer" }, "name": { "type": "string" }, "audio": { "type": "string" } }), &["folder", "mode"]) },
         ToolSpec { name: "film_score", description: "Read motion_guide music first. Compose an original cue sheet in score (seconds, bpm, notes, sections, marks, hits). Write mix.wav and stems to a new folder. Optional narration is a film_voice WAV paired with its spoken script without cues.".into(),
             schema: obj(json!({"folder":{"type":"string"},"score":{"type":"object","properties":{"seconds":{"type":"number","minimum":0.4,"maximum":120},"bpm":{"type":"number"},"notes":{"type":"array","items":{"type":"object"}},"sections":{"type":"array","items":{"type":"object"}},"marks":{"type":"object"},"hits":{"type":"array","items":{"type":"object"}},"duck_db":{"type":"number"}},"required":["seconds"]},"narration":{"type":"string"},"script":{"type":"string"}}), &["folder","score"]) },
-        ToolSpec { name: "film_voice", description: "First call with {} to ask the person for language and accent. Then pass their exact voice code, matching script, new WAV path and optional pace (0.80–1.20). Optional line prefixes [warm], [calm], [excited], [curious], [surprised], [hesitant], [relieved], [sad], [urgent] or [neutral] persist until changed. Write spoken reactions in the selected language. No sound effects. Audition before final delivery.".into(),
-            schema: obj(json!({ "path": { "type": "string" }, "script": { "type": "string" }, "voice": { "type": "string", "enum": ["en-us", "en-gb", "es-es", "it-it"] }, "pace": { "type": "number", "minimum": 0.8, "maximum": 1.2 } }), &[]) },
+        ToolSpec { name: "film_voice", description: "Fixed voices only. No cloning. Read motion_guide voice for direction. Call {} first for language and accent. Use the selected code, new WAV path and matching script. Set delivery for plain text or use its values as persistent line prefixes like [warm]. Pace 0.80–1.20. Write spoken reactions in the selected language. Audition first.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "script": { "type": "string" }, "voice": { "type": "string", "enum": ["en-us", "en-gb", "es-es", "it-it"] }, "delivery": { "type": "string", "enum": DELIVERY }, "pace": { "type": "number", "minimum": 0.8, "maximum": 1.2 } }), &[]) },
         ToolSpec { name: "install_tool", description: "Show the exact command and ask before installing a missing helper. Film tools check their own dependencies.".into(),
             schema: obj(json!({ "tool": { "type": "string","enum":["browser","ffmpeg","adb","pyatv"] } }), &["tool"]) },
         ToolSpec { name: "remember_fact", description: "Keep a fact for every future conversation: a preference, a name, how the person likes things done. Short key, short value. The person is asked first; keep only what they would want kept, never details they did not give for this.".into(),
@@ -271,6 +271,44 @@ const NARRATORS: [(&str, &str); 4] = [
     ("Spanish (Spain)", "es-es"),
     ("Italian (Italy)", "it-it"),
 ];
+
+const DELIVERY: [&str; 10] = [
+    "neutral",
+    "warm",
+    "calm",
+    "excited",
+    "curious",
+    "surprised",
+    "hesitant",
+    "relieved",
+    "sad",
+    "urgent",
+];
+
+fn directed_script(args: &serde_json::Value) -> Result<String, String> {
+    let fields = args.as_object().ok_or("Pass voice options as an object.")?;
+    if fields
+        .keys()
+        .any(|key| !matches!(key.as_str(), "voice" | "path" | "script" | "pace" | "delivery"))
+    {
+        return Err("Only voice, path, script, pace and delivery are supported. Fixed voices cannot clone a speaker or continue a recording.".into());
+    }
+    let script = args["script"].as_str().unwrap_or_default();
+    let Some(value) = fields.get("delivery") else {
+        return Ok(script.to_owned());
+    };
+    let tag = value
+        .as_str()
+        .filter(|tag| DELIVERY.contains(tag))
+        .ok_or("Choose a listed delivery.")?;
+    if script.lines().any(|line| line.trim_start().starts_with('[')) {
+        return Err("Choose either delivery or line cues.".into());
+    }
+    if tag == "neutral" || script.trim().is_empty() {
+        return Ok(script.to_owned());
+    }
+    Ok(format!("[{tag}] {script}"))
+}
 
 fn narrator(answer: &str) -> Result<crate::motion::voice::Voice, String> {
     NARRATORS.iter().find(|(label, code)| label.eq_ignore_ascii_case(answer.trim()) || code.eq_ignore_ascii_case(answer.trim()))
@@ -3545,6 +3583,7 @@ impl Run {
                 if self.cfg.permission == Permission::PlanOnly {
                     return Err("Plan only is on: no narration file was written.".into());
                 }
+                let script = directed_script(&c.args)?;
                 let voice = match self.narration {
                     Some(voice) => voice,
                     None => {
@@ -3587,7 +3626,7 @@ impl Run {
                     StepKind::Run,
                     &format!("{} narration · {shown}", options.voice.locale()),
                 );
-                let output = crate::motion::voice::audition(path, Self::arg(c, "script").to_string(), options).await;
+                let output = crate::motion::voice::audition(path, script, options).await;
                 self.step_end(
                     id,
                     if output.is_ok() {
@@ -3799,6 +3838,25 @@ mod tests {
         }
         assert!(run.declined_installs.contains("ffmpeg"));
         assert!(run.install_helper("unlisted").await.is_err());
+    }
+
+    #[test]
+    fn direction_is_separate_from_words_and_recordings_are_rejected() {
+        use super::directed_script;
+        use serde_json::json;
+        assert_eq!(
+            directed_script(&json!({"delivery":"warm","script":"Hi."})).unwrap(),
+            "[warm] Hi."
+        );
+        assert_eq!(
+            directed_script(&json!({"delivery":"neutral","script":"Hi."})).unwrap(),
+            "Hi."
+        );
+        assert_eq!(directed_script(&json!({"script":"[sad] Hi."})).unwrap(), "[sad] Hi.");
+        assert!(directed_script(&json!({"delivery":"warm","script":"Hi.\n [sad] Bye."})).is_err());
+        assert!(directed_script(&json!({"delivery":"warm] speak"})).is_err());
+        assert!(directed_script(&json!({"reference_wav_path":"clip.wav"})).is_err());
+        assert!(directed_script(&json!({"prompt_wav_path":"clip.wav"})).is_err());
     }
 
     #[tokio::test]

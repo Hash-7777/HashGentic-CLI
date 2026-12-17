@@ -72,7 +72,7 @@ The agent uses a JavaScript project's package manager declaration or lockfile to
 
 > Turn the release into a 15-second film. Start with the finished feature, follow one interaction and end on the release name. Show me the first cut before exporting a vertical version.
 
-The agent can consult 21 short filmmaking chapters as it works, from planning the opening shot to checking the final mix.
+The agent can consult 22 short filmmaking chapters as it works, from planning the opening shot to checking the final mix.
 
 **Compose.** HashGentic prepares a local canvas page. Use its drawing kit for timed text, layered artwork, easing and camera moves. Compose the vertical version separately so the subject stays legible.
 
@@ -104,7 +104,7 @@ Run `hashgentic --capabilities` to check local media support and `hashgentic --v
 
 ### Direct the performance
 
-The interactive agent asks for the language and accent before synthesis. The CLI requires `--voice`. The narrator adds pauses for questions, ellipses and paragraphs, and softens strong sibilants before mastering.
+The interactive agent asks for the language and accent before synthesis. The four fixed voices support delivery cues. The agent can direct a whole take separately from the spoken script. Voice cloning from a recording is unavailable. The CLI requires `--voice`. The narrator adds pauses for questions, ellipses and paragraphs, and softens strong sibilants before mastering.
 
 Keep the script plain for a neutral read. To change delivery, start a line with a cue. It stays active until the next cue.
 

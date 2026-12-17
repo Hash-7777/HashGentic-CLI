@@ -331,7 +331,7 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
             keep.extend(["film_score", "motion_guide"]);
         }
         if voice {
-            keep.push("film_voice");
+            keep.extend(["film_voice", "motion_guide"]);
         }
     }
     specs.into_iter().filter(|s| keep.contains(&s.name)).collect()
@@ -414,9 +414,10 @@ mod tests {
             for request in ["Read aloud", "Make a WAV", "adjust the voices", "Narrate this"] {
                 let tools = tools_for(size, request, crate::harness::tool_specs());
                 assert!(tools.iter().any(|t| t.name == "film_voice"));
+                assert!(tools.iter().any(|t| t.name == "motion_guide"));
                 assert!(!tools
                     .iter()
-                    .any(|t| matches!(t.name, "film_render" | "motion_guide" | "install_tool")));
+                    .any(|t| matches!(t.name, "film_render" | "film_score" | "install_tool")));
             }
             let music = tools_for(size, "compose music with foley", crate::harness::tool_specs());
             assert!(music.iter().any(|s| s.name == "film_score"));
