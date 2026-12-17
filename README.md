@@ -41,8 +41,35 @@ One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemet
 <tr><td width="28%" valign="top"><b>Any model</b></td><td valign="top">Free local models through Ollama or LM Studio, or ten cloud providers with your key. A backup takes over when one is down.</td></tr>
 <tr><td width="28%" valign="top"><b>You stay in charge</b></td><td valign="top">It asks before every change. Four levels on <code>shift+tab</code>; deleting files and installing software ask every time, even in auto. A blocklist it cannot cross, a sandbox on macOS and Linux, and <code>/undo</code>.</td></tr>
 <tr><td width="28%" valign="top"><b>Smooth to use</b></td><td valign="top">Answers in full colour, live thinking, a gliding scroll, text prediction, five themes. Nothing flickers.</td></tr>
+<tr><td width="28%" valign="top"><b>Makes motion graphics</b></td><td valign="top">Build animated scenes, review selected frames, export films with live progress and narrate them offline.</td></tr>
 <tr><td width="28%" valign="top"><b>Does more than code</b></td><td valign="top">Word, Excel, PowerPoint and PDF, the web, pictures, and video as frames when ffmpeg is installed. It also looks after your computer (what is taking space, app errors, the network) and uses your TV: Roku, Chromecast, LG, Samsung, Apple TV and Android TV.</td></tr>
 </table>
+
+## Motion graphics in your terminal
+
+[<img src="docs/assets/release/1.2.0/banner.svg" alt="HashGentic 1.2 Motion. Type it. Hear it. Roll it." width="100%">](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.2.0)
+
+Build an animated product teaser, a release reel, or a moving explainer directly in a project. HashGentic prepares a timed canvas page with a drawing kit for text reveals, keyframed camera moves, easing, and layered scenes. Pick frames to review, preview a short stretch, then approve a versioned export.
+
+> Make a 15-second motion graphics teaser using the assets in this project. Show stills at the opening, the first transition, and the title reveal. Preview the first five seconds, then ask before exporting the 4K landscape cut and a separate vertical reel.
+
+Motion includes **14 export presets** covering 4K and 1080p landscape, vertical reels, square and portrait layouts, a phone preview, H.264, HEVC, ProRes with optional alpha, WebM, GIF, and PNG frames. A supported browser renders the locally served film page in a temporary profile. An installed `ffmpeg` encodes the video. You can include a local WAV and follow the frame count as the export runs. Press `Ctrl+K` to stop an active export. The active run keeps its original permission label in view. A checklist shows the current item and how many have finished.
+
+### Add an offline narrator
+
+HashGentic synthesizes and masters speech in its Rust engine. Choose US English (`en-us`), British English (`en-gb`), Spanish from Spain (`es-es`), or Italian (`it-it`). Download the matching ZIP and extract its locale folders to `~/.hashgentic/voices/`, or set `HASHGENTIC_VOICE_ROOT` to the folder containing them. Each pack includes its model card and attribution. [US English pack](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.0/hashgentic-english-voice-pack.zip) · [British English, Spanish and Italian packs](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.0/hashgentic-additional-voice-packs.zip)
+
+> Use the offline film_voice tool to narrate this script in British English (en-gb) at pace 0.95. Save a mastered WAV as narration.wav. Script: [your text].
+
+Run the narrator directly from the terminal with a script file.
+
+```sh
+hashgentic --voice en-gb --voice-pace 0.95 --voice-sample script.txt --voice-output narration.wav
+```
+
+Set `--voice-pace` from `0.80` to `1.20`. The result is centered 48 kHz, 24-bit stereo WAV. The mastering pass targets −14 LUFS with a −1 dBTP true-peak ceiling, and the CLI reports the measured levels. Use `--voice-pack /path/to/locale-folder` to choose a pack for one CLI run. Match the script language to the voice and audition unusual names before a final take.
+
+[Release notes and full changes since 1.1.1](docs/release-notes/v1.2.0.md)
 
 ## Built in Rust
 
@@ -128,24 +155,6 @@ Every picture is drawn from the real screen by [`tests/readme_art.rs`](tests/rea
 **Offline?** Yes, with a local model. The web and cloud models need the internet.<br>
 **My code?** It goes only to the model you picked. There is no HashGentic server.<br>
 **My keys?** Saved in `~/.hashgentic/keys.toml`, readable by you only, not encrypted. Keys in the environment are never written down.<br>
-### Film export
-
-For a movie request, HashGentic can prepare a film folder, review timed stills and export a versioned video with frame progress. The film page runs in a private browser profile and uses assets in its film directory. Video encoding uses an installed `ffmpeg`. Use a supplied WAV or generate a narration WAV with the offline voice tool.
-
-An active run shows its original permission level in the header. Permission changes apply to the next run. The current item and completed count stay visible when the agent has posted a checklist.
-
-### Offline narration
-
-HashGentic synthesizes narration in-process with its Rust engine and checksum-verified voice packs. Choose US English (`en-us`), British English (`en-gb`), Spanish from Spain (`es-es`), or Italian (`it-it`). Speech generation runs offline. Use a release build for auditions.
-
-```sh
-hashgentic --voice es-es --voice-pack /path/to/es-es --voice-sample script.txt --voice-output audition.wav
-```
-
-Set `HASHGENTIC_VOICE_ROOT` to a folder containing the extracted locale folders for interactive film work. The default root is `~/.hashgentic/voices`. An existing US pack under `english` still works. The single-pack `HASHGENTIC_VOICE_PACK` setting is also supported when a root is absent. Match the script language to the voice.
-
-Narration exports are 48 kHz, 24-bit stereo WAVs with centered speech. The mastering pass targets −14 LUFS and a true-peak ceiling of −1 dBTP. The CLI reports the measured levels. Use `--voice-pace` to adjust speaking speed between `0.80` and `1.20`. In the film tool, the same setting is called `pace`. Pronunciation of names and unusual spellings can vary. Each pack carries its model card and attribution.
-
 **Windows?** Works on Windows 10 and 11, without the sandbox: every command is asked first there.
 
 Everything else, from every key and command to how the sandbox works, is in the
