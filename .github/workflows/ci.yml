@@ -61,6 +61,8 @@ jobs:
       - name: The one-line install works from the latest release (macOS, Linux)
         if: runner.os != 'Windows'
         shell: bash
+        env:
+          HASHGENTIC_CI_TOKEN: ${{ github.token }}
         run: |
           dir="$RUNNER_TEMP/hg-install"
           HASHGENTIC_INSTALL_DIR="$dir" PATH="$dir:$PATH" sh scripts/install.sh

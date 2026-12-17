@@ -28,13 +28,20 @@ case "$(uname -m)" in
   *) echo "No build for $(uname -m) yet. Build from source: cargo install --git https://github.com/$repo" >&2; exit 1 ;;
 esac
 
-# The latest full release: the release page's redirect names it, with no
-# request limit; GitHub's API, read whole, is the fallback.
+# Shared CI runners can exhaust the public metadata quota. Keep the
+# optional credential off the command line and away from asset redirects.
+release_metadata() {
+  if [ -n "${HASHGENTIC_CI_TOKEN:-}" ]; then
+    printf 'Authorization: Bearer %s\n' "$HASHGENTIC_CI_TOKEN" | curl -fsS -H @- "https://api.github.com/repos/$repo/releases/$1"
+  else
+    curl -fsSL "https://api.github.com/repos/$repo/releases/$1"
+  fi
+}
 meta=""
 tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" 2>/dev/null \
   | sed -n 's#.*/releases/tag/##p')
 if [ -z "$tag" ]; then
-  meta=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" || true)
+  meta=$(release_metadata latest || true)
   tag=$(printf '%s\n' "$meta" | grep -m1 '"tag_name"' | cut -d'"' -f4)
 fi
 [ -n "$tag" ] || { echo "No release found." >&2; exit 1; }
@@ -50,7 +57,7 @@ case "$status" in
   200)
     # The asset digest is part of the published release metadata.
     if [ -z "$meta" ]; then
-      meta=$(curl -fsSL "https://api.github.com/repos/$repo/releases/tags/$tag")
+      meta=$(release_metadata "tags/$tag")
     fi
     want=$(printf '%s\n' "$meta" | awk -F '"' -v asset="$archive" '
       /^[[:space:]]*"name"[[:space:]]*:/ {
