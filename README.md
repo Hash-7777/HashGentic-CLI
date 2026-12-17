@@ -4,13 +4,27 @@
 
 **A Rust coding agent for your terminal, with motion graphics and offline voice.**
 
+<a href="https://github.com/Hash-7777/HashGentic-CLI/stargazers"><img alt="Star on GitHub" src="https://img.shields.io/github/stars/Hash-7777/HashGentic-CLI?style=flat-square&amp;color=8b6d2c&amp;labelColor=373e47&amp;logo=github&amp;logoColor=ffffff&amp;label=Star"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/latest"><img alt="Download" src="https://img.shields.io/badge/Download-238636?style=flat-square&amp;logo=github&amp;logoColor=ffffff"></a>
+<a href="#quick-start"><img alt="Quick start" src="https://img.shields.io/badge/Quick%20start-373e47?style=flat-square&amp;logo=gnubash&amp;logoColor=ffffff"></a>
+<a href="docs/GUIDE.md"><img alt="Guide" src="https://img.shields.io/badge/Guide-373e47?style=flat-square&amp;logo=readthedocs&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/issues"><img alt="Issues" src="https://img.shields.io/badge/Issues-373e47?style=flat-square&amp;logo=github&amp;logoColor=ffffff"></a>
+<a href="CONTRIBUTING.md"><img alt="Contribute" src="https://img.shields.io/badge/Contribute-373e47?style=flat-square&amp;logo=git&amp;logoColor=ffffff"></a>
+
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hash-7777/HashGentic-CLI?style=flat-square&amp;color=2d333b&amp;labelColor=373e47&amp;label=release"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Hash-7777/HashGentic-CLI/ci.yml?style=flat-square&amp;labelColor=373e47&amp;logo=githubactions&amp;logoColor=ffffff&amp;branch=main&amp;label=CI"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/Hash-7777/HashGentic-CLI/total?style=flat-square&amp;color=2d333b&amp;labelColor=373e47&amp;logo=github&amp;logoColor=ffffff&amp;label=downloads"></a>
+<a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/MIT-2d333b?style=flat-square"></a>
+<a href="#built-in-rust"><img alt="Rust" src="https://img.shields.io/badge/Rust-2d333b?style=flat-square&amp;logo=rust&amp;logoColor=ffffff"></a>
+
 <img src="docs/assets/hero.svg" width="100%" alt="Two HashGentic terminal views showing a code change and the voice language and accent picker.">
 
-**[Download v1.2.1](https://github.com/Hash-7777/HashGentic-CLI/releases/latest)** &nbsp; · &nbsp; [Quick start](#quick-start) &nbsp; · &nbsp; [Motion graphics](#motion-graphics) &nbsp; · &nbsp; [Offline voice](#offline-voice) &nbsp; · &nbsp; [Guide](docs/GUIDE.md)
-
-[![Checks](https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml/badge.svg)](https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml)
-[![MIT license](https://img.shields.io/badge/license-MIT-393441?style=flat-square)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/Hash-7777/HashGentic-CLI?style=flat-square&color=e58452)](https://github.com/Hash-7777/HashGentic-CLI/stargazers)
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-macos.tar.gz"><img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&amp;logo=apple&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-linux.tar.gz"><img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&amp;logo=linux&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
+<a href="#motion-graphics"><img alt="Motion graphics" src="https://img.shields.io/badge/Motion%20graphics-373e47?style=flat-square&amp;logo=ffmpeg&amp;logoColor=ffffff"></a>
+<a href="#offline-voice"><img alt="Offline voice" src="https://img.shields.io/badge/Offline%20voice-373e47?style=flat-square&amp;logo=audiomack&amp;logoColor=ffffff"></a>
+<a href="#build-from-source"><img alt="Build from source" src="https://img.shields.io/badge/Build%20from%20source-373e47?style=flat-square&amp;logo=rust&amp;logoColor=ffffff"></a>
 
 </div>
 
