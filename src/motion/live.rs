@@ -221,20 +221,14 @@ fn test_film() -> super::encode::Scratch {
 async fn renders_a_two_second_film() {
     let dir = test_film();
     let ff = crate::media::ffmpeg().unwrap();
-    let wav = dir.0.join("tone.wav");
-    run(
-        &ff,
-        &[
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "aevalsrc=0.2*sin(2*PI*1000*t)|0.2*sin(2*PI*1000*t):s=48000:d=2",
-        ],
-        &wav,
-        &[],
-    );
+    let folder = dir.0.join("score");
+    let doc = serde_json::json!({"seconds":2,"bpm":120,"chords":[[50,57,62,66]],
+        "notes":[{"midi":74},{"beat":1,"midi":78},{"beat":2,"midi":81}]});
+    super::audio::deliver(&folder, &doc, None).unwrap();
+    let wav = folder.join("mix.wav");
+    let decoded = super::audio::recording(&wav).await.unwrap();
+    assert_eq!(decoded.len(), 2 * super::audio::RATE);
+    assert!((super::audio::integrated(&decoded) + 14.).abs() < 0.5);
     let preset = Preset::new("landscape-1080", (1920, 1080), 30).unwrap();
     let export = super::render::Export {
         folder: &dir.0,
@@ -282,6 +276,16 @@ async fn renders_a_two_second_film() {
         .parse::<f64>()
         .unwrap();
     assert!((loudness + 14.).abs() <= 1., "{loudness} LUFS");
+    let peak = report
+        .rsplit_once("Peak:")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!(peak <= -1., "{peak} dBTP");
     if let Some(path) = std::env::var_os("FILM_STILLS") {
         fs::create_dir_all(&path).unwrap();
         fs::copy(&movie, Path::new(&path).join("motion.mp4")).unwrap();

@@ -12,12 +12,26 @@ use tokio::process::Command;
 
 const MOST_OUTPUT: usize = 256 * 1024;
 
-/// Set by the person (ctrl+k) to end the command running now; the run goes on.
-static STOP_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A stop changes the generation so only operations already running observe it.
+static STOP_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Ends the command that is running now, if one is.
+/// Ends an active command or film export while keeping the conversation running.
 pub fn stop_command() {
-    STOP_NOW.store(true, std::sync::atomic::Ordering::Relaxed);
+    STOP_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) struct StopSignal(u64);
+
+impl StopSignal {
+    pub(crate) fn current() -> Self {
+        Self(STOP_GENERATION.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub(crate) async fn wait(self) {
+        while STOP_GENERATION.load(std::sync::atomic::Ordering::Relaxed) == self.0 {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
 }
 
 pub fn command_for(line: &str) -> Command {
@@ -56,8 +70,7 @@ pub async fn run_watched(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // A stop asked for before this command started is not for it.
-    STOP_NOW.store(false, std::sync::atomic::Ordering::Relaxed);
+    let stop = StopSignal::current();
     let started = std::time::Instant::now();
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -80,11 +93,6 @@ pub async fn run_watched(
         }
         (text, status.ok().and_then(|s| s.code()).unwrap_or(-1))
     };
-    let stop = async {
-        while !STOP_NOW.load(std::sync::atomic::Ordering::Relaxed) {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        }
-    };
     let last_line = || {
         last.as_ref()
             .and_then(|l| l.lock().ok().map(|g| g.clone()))
@@ -96,8 +104,7 @@ pub async fn run_watched(
             Err(_) => (format!("ended after {} seconds; the last line it printed: {}", limit.as_secs(), last_line()), -1),
         },
         // The command is ended when its work is dropped (kill on drop).
-        _ = stop => {
-            STOP_NOW.store(false, std::sync::atomic::Ordering::Relaxed);
+        _ = stop.wait() => {
             (format!("stopped by the person after {} seconds; the last line it printed: {}", started.elapsed().as_secs(), last_line()), -1)
         }
     }

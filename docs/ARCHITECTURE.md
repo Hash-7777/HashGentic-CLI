@@ -29,6 +29,7 @@ keys.rs        cloud keys from the environment or ~/.hashgentic/keys.toml
 tools.rs       reading, finding, searching and changing files; read-before-change; undo
 diff.rs        line diffs of a change
 office.rs      Word, Excel and PowerPoint: read, write, edit cells, check formulas
+motion/        timed film frames, video encoding, audio mastering and local narration
 denylist.rs    the blocklist of private places and destructive commands
 sandbox.rs     the fence around the agent's commands: macOS sandbox, Linux bubblewrap
 shell.rs       your own ! commands
@@ -67,6 +68,17 @@ many lines are below.
 In terminal scroll mode, a finished cell is printed once into the terminal's own history
 above a small live area, and the live area keeps only what still changes and the message
 box.
+
+## Film and narration
+
+The film tools prepare the film directory and capture its local page using a dedicated
+browser profile. A preview can encode a frame range. The encoder reports completed
+frames and uses an installed FFmpeg for previews and final output. The run shows the
+current checklist item and completion count while the plan is active.
+
+Narration loads verified voice data and synthesizes speech in-process. The voice
+engine normalizes text for the requested locale. Its audio pass resamples to 48 kHz,
+sets loudness and limits true peaks before writing a 24-bit stereo WAV.
 
 ## The agent boundary
 

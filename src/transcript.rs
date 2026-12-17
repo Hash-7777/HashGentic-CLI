@@ -289,16 +289,21 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
         Kind::Plan(items) => {
             let mut out = vec![Line::from(vec![pad(), Span::styled("plan", t.dim())])];
             for it in items {
-                let (mark, text_style) = match it.state {
-                    PlanState::Done => (t.ok(), t.text()),
-                    PlanState::Working => (t.gold_bright(), t.strong()),
-                    PlanState::Waiting => (t.faint(), t.faint()),
+                let (mark, mark_style, text_style) = match it.state {
+                    PlanState::Done => ("[x]", t.ok(), t.text()),
+                    PlanState::Working => ("[>]", t.gold_bright(), t.strong()),
+                    PlanState::Waiting => ("[ ]", t.faint(), t.faint()),
                 };
                 let mut row = wrap::wrap_spans(
                     &[Span::styled(it.text.clone(), text_style)],
                     width.saturating_sub(2),
-                    Some(vec![pad(), Span::raw("  "), Span::styled("#", mark), Span::raw("  ")]),
-                    ind + 5,
+                    Some(vec![
+                        pad(),
+                        Span::raw("  "),
+                        Span::styled(mark, mark_style),
+                        Span::raw("  "),
+                    ]),
+                    ind + 7,
                 );
                 out.append(&mut row);
             }

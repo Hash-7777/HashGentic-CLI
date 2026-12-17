@@ -128,6 +128,24 @@ Every picture is drawn from the real screen by [`tests/readme_art.rs`](tests/rea
 **Offline?** Yes, with a local model. The web and cloud models need the internet.<br>
 **My code?** It goes only to the model you picked. There is no HashGentic server.<br>
 **My keys?** Saved in `~/.hashgentic/keys.toml`, readable by you only, not encrypted. Keys in the environment are never written down.<br>
+### Film export
+
+For a movie request, HashGentic can prepare a film folder, review timed stills and export a versioned video with frame progress. The film page runs in a private browser profile and uses assets in its film directory. Video encoding uses an installed `ffmpeg`. Use a supplied WAV or generate a narration WAV with the offline voice tool.
+
+An active run shows its original permission level in the header. Permission changes apply to the next run. The current item and completed count stay visible when the agent has posted a checklist.
+
+### Offline narration
+
+HashGentic synthesizes narration in-process with its Rust engine and checksum-verified voice packs. Choose US English (`en-us`), British English (`en-gb`), Spanish from Spain (`es-es`), or Italian (`it-it`). Speech generation runs offline. Use a release build for auditions.
+
+```sh
+hashgentic --voice es-es --voice-pack /path/to/es-es --voice-sample script.txt --voice-output audition.wav
+```
+
+Set `HASHGENTIC_VOICE_ROOT` to a folder containing the extracted locale folders for interactive film work. The default root is `~/.hashgentic/voices`. An existing US pack under `english` still works. The single-pack `HASHGENTIC_VOICE_PACK` setting is also supported when a root is absent. Match the script language to the voice.
+
+Narration exports are 48 kHz, 24-bit stereo WAVs with centered speech. The mastering pass targets −14 LUFS and a true-peak ceiling of −1 dBTP. The CLI reports the measured levels. Use `--voice-pace` to adjust speaking speed between `0.80` and `1.20`. In the film tool, the same setting is called `pace`. Pronunciation of names and unusual spellings can vary. Each pack carries its model card and attribution.
+
 **Windows?** Works on Windows 10 and 11, without the sandbox: every command is asked first there.
 
 Everything else, from every key and command to how the sandbox works, is in the

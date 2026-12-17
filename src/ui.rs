@@ -130,7 +130,7 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     } else {
         folder
     };
-    let perm = app.settings.permission();
+    let perm = app.active_permission();
     let perm_style = if perm == settings::Permission::God {
         t.bad()
     } else if perm == settings::Permission::Manual {
@@ -273,9 +273,32 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usiz
     let (rows, caret) = app.composer.layout(text_w);
     let box_h = rows.len().clamp(1, 8) as u16;
     let bottom_h = box_h + 4;
+    let available = area.height.saturating_sub(header_h + bottom_h);
+    let plan = app.active_plan().filter(|_| available >= 3);
+    if let Some(items) = plan {
+        use crate::agent::PlanState;
+        let complete = items.iter().filter(|item| item.state == PlanState::Done).count();
+        let current = items.iter().find(|item| item.state == PlanState::Working);
+        let count = format!("  Plan {complete}/{}  ", items.len());
+        let detail = current.map_or_else(String::new, |item| {
+            wrap::truncate(&item.text, (area.width as usize).saturating_sub(w(&count) + 2))
+        });
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(count, t.gold()),
+                Span::styled(detail, t.text()),
+            ])),
+            Rect {
+                y: area.y + header_h,
+                height: 1,
+                ..area
+            },
+        );
+    }
+    let plan_h = u16::from(plan.is_some());
     let mid = Rect {
-        y: area.y + header_h,
-        height: area.height.saturating_sub(header_h + bottom_h),
+        y: area.y + header_h + plan_h,
+        height: available.saturating_sub(plan_h),
         ..area
     };
     let bottom = Rect {

@@ -124,6 +124,7 @@ pub struct Run {
     proof_tries: u32,
     /// The folder the next command runs in, when not the start folder.
     cwd: Option<PathBuf>,
+    declined_unfenced: HashSet<(PathBuf, String)>,
     /// Pictures opened in this turn, sent to the model after the tool results.
     pictures: Vec<crate::media::Picture>,
     /// Web addresses the person wrote or a search returned: fetched without asking.
@@ -205,7 +206,11 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             schema: obj(json!({}), &[]) },
         ToolSpec { name: "device_control", description: "Use a TV or streamer on the home network. kind: roku, cast, lg (webOS), samsung, apple (Apple TV through pyatv), or android (Android TV / Google TV through adb). LG and Samsung TVs ask on their screen the first time (pair). host: its address from discover_devices (android: address:port). action and value: roku: info, apps, playing, key (Home, Back, Select, Up, Down, Left, Right, Play, VolumeUp, VolumeDown, VolumeMute, PowerOff, PowerOn, InputHDMI1-4), launch (app id). cast: info. android: pair (value: the pairing port and the code the TV shows), connect, info, apps, key (home, back, select, up, down, left, right, play, volumeup, volumedown, volumemute, power), launch (package), reboot. lg: pair, info, software, apps, playing, launch (app id), notify (message), key (volumeup, volumedown, mute, unmute, play, pause, stop, poweroff). samsung: pair, info, apps, launch (app id), key (home, back, select, up, down, left, right, play, pause, volumeup, volumedown, volumemute, source, power). apple: pair then pair_pin (value: the PIN the TV shows), info, playing, power, apps, launch (app id), key (up, down, left, right, select, menu, home, play, pause, play_pause, next, previous, volume_up, volume_down, poweroff, poweron). Reading needs no question; keys and apps are asked about once a session per device; power and reboot every time.".into(),
             schema: obj(json!({ "kind": { "type": "string" }, "host": { "type": "string" }, "action": { "type": "string" }, "value": { "type": "string" } }), &["kind", "host", "action"]) },
-        ToolSpec { name: "install_tool", description: "Install a helper program a device needs, after the person's yes: tool is adb (Android's tool, for Android TV and Google TV) or pyatv (for Apple TV).".into(),
+        ToolSpec { name: "film_render", description: "Prepare a dedicated film folder (mode setup), review selected seconds (stills), or encode it with live progress (preview or final). Edit index.html to define window.__film using the starter page. For preview or final, pass optional WAV audio and frames [first, end) to encode just one span. Final also accepts a format. Use a dedicated folder with film assets only.".into(),
+            schema: obj(json!({ "folder": { "type": "string" }, "mode": { "type": "string", "enum": ["setup", "stills", "preview", "final"] }, "times": { "type": "array", "items": { "type": "number" } }, "frames": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }, "format": { "type": "string" }, "fps": { "type": "integer" }, "name": { "type": "string" }, "audio": { "type": "string" } }), &["folder", "mode"]) },
+        ToolSpec { name: "film_voice", description: "Write a mastered offline narration WAV. Pass the script and output path, choose voice (en-us, en-gb, es-es or it-it), and optionally pace (0.80–1.20). Match the script language to the voice. Audition before final delivery.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "script": { "type": "string" }, "voice": { "type": "string", "enum": ["en-us", "en-gb", "es-es", "it-it"] }, "pace": { "type": "number", "minimum": 0.8, "maximum": 1.2 } }), &["path", "script"]) },
+        ToolSpec { name: "install_tool", description: "Offer to install a helper program: adb for Android TV, pyatv for Apple TV, or ffmpeg for film encoding.".into(),
             schema: obj(json!({ "tool": { "type": "string" } }), &["tool"]) },
         ToolSpec { name: "remember_fact", description: "Keep a fact for every future conversation: a preference, a name, how the person likes things done. Short key, short value. The person is asked first; keep only what they would want kept, never details they did not give for this.".into(),
             schema: obj(json!({ "key": { "type": "string" }, "value": { "type": "string" } }), &["key", "value"]) },
@@ -266,7 +271,7 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
          - You can work in any folder the person names, not only the project: use its full path (~ works). The first time a new folder is used, the person is asked once.\n\
          - Look before you change: find and read the files that matter first. A file can only be edited after you read it.\n\
          - Make small, exact edits with edit_file. Keep the file's style, indentation and line endings.\n\
-         - For a request with several parts, keep a plan with update_plan and mark each part as it is done.\n\
+         - Before starting a request with several parts, show a short checklist with update_plan. Mark a part working before doing it and done after checking its result. Before long work and at meaningful milestones, tell the person in one sentence what happened or what you are checking. Keep going until the requested deliverable is verified or blocked.\n\
          - When a choice is the person's (a name, a place, a trade-off), ask with ask_user and ready answers instead of guessing.\n\
          - After changing code, run the project's tests or build to prove it works, and fix what fails.\n\
          - Never invent results: say what ran and what it showed. If something could not be checked, say so.\n\
@@ -791,6 +796,27 @@ fn cut(s: &str, most: usize) -> String {
     format!("... ({} bytes left out)\n{}", start, &s[start..])
 }
 
+fn film_frame_range(value: &Value) -> Result<std::ops::Range<u32>, String> {
+    let error = "Supply frames as [first, end], with first included and end excluded.";
+    let [first, end] = value.as_array().map(Vec::as_slice).ok_or(error)? else {
+        return Err(error.into());
+    };
+    let frame = |value: &Value| value.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(error);
+    let range = frame(first)?..frame(end)?;
+    if range.is_empty() {
+        return Err(error.into());
+    }
+    Ok(range)
+}
+
+fn tool_succeeded(name: &str, output: &str) -> bool {
+    if name == "run_command" {
+        output.lines().next() == Some("exit code 0")
+    } else {
+        !output.starts_with("Error:")
+    }
+}
+
 impl Run {
     pub fn new(
         tx: UnboundedSender<AgentEvent>,
@@ -818,6 +844,7 @@ impl Run {
             passed_by: None,
             proof_tries: 0,
             cwd: None,
+            declined_unfenced: HashSet::new(),
             pictures: Vec::new(),
             seen_urls: HashSet::new(),
             helper: false,
@@ -917,6 +944,11 @@ impl Run {
         if used_devices {
             s.push_str("\ndevices");
         }
+        if self.history.iter().any(|m| {
+            matches!(m, Msg::Assistant { calls, .. } if calls.iter().any(|c| crate::fit::MOTION_TOOLS.contains(&c.name.as_str())))
+        }) {
+            s.push_str("\nfilm");
+        }
         s
     }
 
@@ -1011,6 +1043,7 @@ impl Run {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .start_group();
+        self.audit(&format!("started run ({})", self.cfg.permission.label()));
         // Addresses the person wrote may be fetched without asking.
         for w in prompt.split_whitespace() {
             let w = w.trim_matches(|c: char| matches!(c, '(' | ')' | '<' | '>' | ',' | '"' | '\''));
@@ -1087,6 +1120,9 @@ impl Run {
         if specs.iter().any(|t| t.name == "system_facts") {
             system.push_str(DEVICE_RULES);
         }
+        if specs.iter().any(|t| t.name == "film_render") {
+            system.push_str("\n\nFilm: Show a checklist for preparation, stills, sound, export and verification. Use film_render for a dedicated folder, stills, previews and final encoding. Use install_tool for a missing ffmpeg. Never retry a blocked shell command outside the sandbox as a film workaround. Use film_voice for a short local narration audition in the requested locale, or use a supplied recording. Keep all assets local and deliver a playable media file, with duration and audio checked.");
+        }
         // A small model is given the files the request names with the request,
         // so it starts from what it needs instead of looking for it.
         if self.small && !specs.is_empty() {
@@ -1161,11 +1197,9 @@ impl Run {
         if let (Some(why), Ok(())) = (self.stop_reason.take(), &result) {
             self.audit(&format!("run stopped: {why}"));
             self.send(AgentEvent::Note(format!("Stopping: {why}.")));
-            if let Some(Msg::Tool { content, .. }) = self.history.last_mut() {
-                content.push_str(
-                    "\n\n[Note from HashGentic: the run stops here. Do not call tools. Say in plain words what is done, what is not, and what should happen next.]",
-                );
-            }
+            self.history.push(Msg::User(
+                "[Note from HashGentic: this run has stopped. In plain words, report which plan items finished, the last verified deliverable, and the next unfinished item.]".into(),
+            ));
             if let Err(e) = self.turn(&system, &[]).await {
                 result = Err(e);
             }
@@ -1645,7 +1679,7 @@ impl Run {
     /// One call as the watch sees it.
     fn seen(&mut self, c: &ToolCall, out: &str) -> crate::policy::Seen {
         let signature = format!("{}{}", c.name, c.args);
-        let ok = !out.starts_with("Error:");
+        let ok = tool_succeeded(&c.name, out);
         let changed = (ok && crate::context::CHANGES.iter().any(|(n, _)| *n == c.name))
             .then(|| Self::arg(c, "path").to_string())
             .filter(|p| !p.is_empty())
@@ -2147,36 +2181,15 @@ impl Run {
             }
             _ => crate::sandbox::Net::Off,
         };
-        let id = self.step_start(StepKind::Run, cmd);
-        // While it runs, its time and last line are shown each second.
-        let last = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-        let ticker = {
-            let (tx, last) = (self.tx.clone(), last.clone());
-            let started = Instant::now();
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    let line = last.lock().map(|l| l.clone()).unwrap_or_default();
-                    let secs = started.elapsed().as_secs();
-                    let detail = if line.is_empty() {
-                        format!("{secs}s")
-                    } else {
-                        format!("{secs}s   {line}")
-                    };
-                    if tx.send(AgentEvent::StepProgress { id, detail }).is_err() {
-                        break;
-                    }
-                }
-            })
+        let mut prepared = if fenced {
+            crate::sandbox::command(cmd, &roots, &root, net)
+                .ok_or_else(|| "The sandbox could not be prepared. The command was not started.".to_string())?
+        } else {
+            crate::shell::command_for(cmd)
         };
-        let prepared = match crate::sandbox::command(cmd, &roots, &root, net).filter(|_| fenced) {
-            Some(c) => c,
-            None => crate::shell::command_for(cmd),
-        };
-        let mut prepared = prepared;
         prepared.current_dir(&root);
-        let (mut out, mut code) = crate::shell::run_watched(prepared, COMMAND_TIME, Some(last.clone())).await;
-        ticker.abort();
+        let id = self.step_start(StepKind::Run, cmd);
+        let (mut out, mut code) = self.run_with_progress(prepared, id).await;
         self.audit(&format!(
             "ran {cmd} -> exit {code} ({}, network {})",
             if fenced { "sandboxed" } else { "not sandboxed" },
@@ -2184,9 +2197,17 @@ impl Run {
         ));
         // The sandbox refused part of the command: say so, and offer to run it
         // outside, with the person's yes. God mode keeps its fence.
-        if fenced && sandbox_blocked(&out) {
+        if fenced && code == 0 && sandbox_blocked(&out) {
+            out.push_str("\n[The command exited successfully but printed a possible sandbox refusal. Check the expected output before relying on it.]");
+        }
+        if fenced && code != 0 && sandbox_blocked(&out) {
             let program = command_program(cmd);
-            let decision = if self.cfg.permission == Permission::God || self.cfg.permission == Permission::PlanOnly {
+            let retry = (root.clone(), cmd.to_string());
+            let decision = if self.declined_unfenced.contains(&retry) {
+                Some(Decision::No(
+                    "outside-sandbox execution was already declined for this command".into(),
+                ))
+            } else if self.cfg.permission == Permission::God || self.cfg.permission == Permission::PlanOnly {
                 None
             } else if self
                 .grants
@@ -2209,13 +2230,16 @@ impl Run {
                     }
                     let mut c = crate::shell::command_for(cmd);
                     c.current_dir(&root);
-                    (out, code) = crate::shell::run_watched(c, COMMAND_TIME, Some(last)).await;
+                    (out, code) = self.run_with_progress(c, id).await;
                     self.audit(&format!("ran {cmd} -> exit {code} (outside the sandbox, with a yes)"));
                 }
-                Some(Decision::No(why)) => out.push_str(&format!(
-                    "\n[The sandbox blocked this command and it was not run outside{}. Do not retry it another way; say what it needed.]",
-                    reason(&why)
-                )),
+                Some(Decision::No(why)) => {
+                    self.declined_unfenced.insert(retry);
+                    out.push_str(&format!(
+                        "\n[The sandbox blocked this command and it was not run outside{}. Do not retry it another way; say what it needed.]",
+                        reason(&why)
+                    ));
+                }
                 None => out.push_str(
                     "\n[The sandbox blocked this command; it cannot run here. Do not retry it another way; say what it needed.]",
                 ),
@@ -2241,11 +2265,190 @@ impl Run {
         Ok((out, code))
     }
 
+    async fn run_with_progress(&self, command: tokio::process::Command, id: u64) -> (String, i32) {
+        let last = Arc::new(Mutex::new(String::new()));
+        let started = Instant::now();
+        let run = crate::shell::run_watched(command, COMMAND_TIME, Some(last.clone()));
+        tokio::pin!(run);
+        let mut tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_secs(1),
+            Duration::from_secs(1),
+        );
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                output = &mut run => return output,
+                _ = tick.tick() => {
+                    let line = last.lock().map(|line| line.clone()).unwrap_or_default();
+                    let secs = started.elapsed().as_secs();
+                    let detail = if line.is_empty() { format!("{secs}s") } else { format!("{secs}s   {line}") };
+                    self.send(AgentEvent::StepProgress { id, detail });
+                }
+            }
+        }
+    }
+
     async fn tool(&mut self, c: &ToolCall) -> String {
         match self.tool_inner(c).await {
             Ok(s) => s,
             Err(e) => format!("Error: {e}"),
         }
+    }
+
+    async fn render_film(&mut self, call: &ToolCall) -> Result<String, String> {
+        use crate::motion::{presets::Preset, render};
+        let mode = Self::arg(call, "mode");
+        if !matches!(mode, "setup" | "stills" | "preview" | "final") {
+            return Err("Choose setup, stills, preview or final.".into());
+        }
+        if self.cfg.permission == Permission::PlanOnly && mode != "stills" {
+            return Err("Plan only is on: no film files were written.".into());
+        }
+        let requested = Self::arg(call, "folder");
+        let workspace_root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
+        let folder = self.reachable(requested).await?;
+        if folder == workspace_root {
+            return Err("Choose a dedicated film folder containing only its assets.".into());
+        }
+        let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&folder);
+        if mode == "setup" {
+            if self.cfg.permission == Permission::Manual {
+                if let Decision::No(why) = self.ask("Prepare this film folder?", &shown).await {
+                    return Err(format!("The person declined film setup{}.", reason(&why)));
+                }
+            }
+            render::prepare(&folder).map_err(|e| e.to_string())?;
+            self.audit(&format!("prepared film folder {shown}"));
+            return Ok(format!(
+                "Edit {shown}/index.html. The drawing kit is at {shown}/.kit/film.js."
+            ));
+        }
+        if !folder.join("index.html").is_file() {
+            return Err(format!("No index.html in {shown}. Prepare a film folder first."));
+        }
+        let format = match (mode, call.args["format"].as_str()) {
+            ("preview", _) => "phone-preview",
+            (_, Some(format)) => format,
+            _ => "landscape-1080",
+        };
+        let fps = match call.args.get("fps") {
+            None => 30,
+            Some(fps) => match fps.as_u64() {
+                Some(fps @ (24 | 30 | 60)) => fps as u32,
+                _ => return Err("Choose 24, 30 or 60 frames per second.".into()),
+            },
+        };
+        let preset = Preset::new(format, (1920, 1080), fps).map_err(|e| e.to_string())?;
+        if mode == "stills" {
+            let mut times = Vec::new();
+            if let Some(values) = call.args.get("times") {
+                let values = values.as_array().ok_or("Supply an array of times in seconds.")?;
+                if values.len() > 12 {
+                    return Err("Choose at most twelve times for one review.".into());
+                }
+                for time in values {
+                    times.push(time.as_f64().ok_or("Supply numeric times in seconds.")?);
+                }
+            }
+            if times.is_empty() {
+                return Err(
+                    "Supply up to twelve seconds to review, including the first frame and key transitions.".into(),
+                );
+            }
+            let id = self.step_start(StepKind::Check, &format!("{shown} stills"));
+            let result = async {
+                let stills = render::stills(&folder, preset, &times)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let pictures = stills
+                    .iter()
+                    .map(|still| crate::media::picture(&still.png, &format!("{:.3}s", still.time)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok::<_, String>(pictures)
+            }
+            .await;
+            self.step_end(
+                id,
+                if result.is_ok() {
+                    "stills captured"
+                } else {
+                    "stills failed"
+                },
+                result.is_ok(),
+            );
+            self.pictures.extend(result?);
+            return Ok("Film stills are attached at the requested times.".into());
+        }
+
+        if crate::media::ffmpeg().is_none() {
+            return Err("ffmpeg is required for encoding. Use install_tool to show the installation option.".into());
+        }
+        let audio = match call.args["audio"].as_str() {
+            None => None,
+            Some(p) => {
+                let path = self.readable(p).await?;
+                if !path.is_file() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav")) {
+                    return Err("Choose an existing local WAV for the audio track.".into());
+                }
+                if matches!(format, "gif" | "png") {
+                    return Err("Choose a movie format to include a WAV audio track.".into());
+                }
+                Some(path)
+            }
+        };
+        let name = call.args["name"]
+            .as_str()
+            .unwrap_or(if mode == "preview" { "preview" } else { "film" });
+        let range = call.args.get("frames").map(film_frame_range).transpose()?;
+        let label = format!("{shown} {format} at {} fps", preset.fps());
+        let label = match &range {
+            Some(range) => format!("{label}, frames {} to {}", range.start, range.end - 1),
+            None => label,
+        };
+        if mode == "final" || self.cfg.permission == Permission::Manual {
+            if let Decision::No(why) = self.ask("Render this film?", &label).await {
+                return Err(format!("The person declined this render{}.", reason(&why)));
+            }
+        }
+        let stop = crate::shell::StopSignal::current();
+        let id = self.step_start(StepKind::Run, &format!("film {mode} · {label}"));
+        let mut encoded = 0;
+        let export = render::Export {
+            preset,
+            folder: &folder,
+            delivery: &folder,
+            name,
+            audio: audio.as_deref(),
+            range,
+            samples: 1,
+        };
+        let result = tokio::select! {
+            output = export.run(|done, total| {
+                encoded = done;
+                let percent = (100 * u64::from(done)) / u64::from(total);
+                self.send(AgentEvent::StepProgress { id, detail: format!("{percent}% · {done}/{total} frames") });
+            }) => output,
+            _ = stop.wait() => Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "The person stopped the film export.")),
+        };
+        self.step_end(
+            id,
+            if result.is_ok() { "exported" } else { "export failed" },
+            result.is_ok(),
+        );
+        let path = result.map_err(|e| e.to_string())?;
+        self.audit(&format!("exported film {}", path.display()));
+        let (width, height) = preset.size();
+        let fps = preset.fps();
+        let duration = f64::from(encoded) / f64::from(fps);
+        let sound = if audio.is_some() {
+            "with WAV audio input"
+        } else {
+            "silent"
+        };
+        Ok(format!(
+            "Film exported to {}. {encoded} frames, {width}x{height}, {fps} fps, {duration:.2} seconds, {sound}.",
+            path.display()
+        ))
     }
 
     async fn tool_inner(&mut self, c: &ToolCall) -> Result<String, String> {
@@ -2982,6 +3185,51 @@ impl Run {
                 }
                 r.map(|t| crate::guard::as_data(&format!("the {kind} at {ip}"), &crate::device::private(&t)))
             }
+            "film_render" => self.render_film(c).await,
+            "film_voice" => {
+                if self.cfg.permission == Permission::PlanOnly {
+                    return Err("Plan only is on: no narration file was written.".into());
+                }
+                let path = self.reachable(Self::arg(c, "path")).await?;
+                let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&path);
+                if self.cfg.permission == Permission::Manual {
+                    if let Decision::No(why) = self.ask("Write this local voice audition?", &shown).await {
+                        return Err(format!("The person declined the voice audition{}.", reason(&why)));
+                    }
+                }
+                let options = crate::motion::voice::Options {
+                    voice: c.args["voice"].as_str().unwrap_or("en-us").parse()?,
+                    pace: c.args["pace"].as_f64().unwrap_or(1.) as f32,
+                };
+                let id = self.step_start(
+                    StepKind::Run,
+                    &format!("{} narration · {shown}", options.voice.locale()),
+                );
+                let output = crate::motion::voice::audition(
+                    options.voice.pack(),
+                    path,
+                    Self::arg(c, "script").to_string(),
+                    options,
+                )
+                .await;
+                self.step_end(
+                    id,
+                    if output.is_ok() {
+                        "WAV written"
+                    } else {
+                        "voice audition failed"
+                    },
+                    output.is_ok(),
+                );
+                let levels = output.map_err(|e| e.to_string())?;
+                self.acted = true;
+                self.audit(&format!("wrote local voice audition {shown}"));
+                Ok(format!(
+                    "Local narration audition saved to {shown}. {:.1} LUFS, {:.1} dBTP.",
+                    levels.lufs, levels.peak
+                ))
+            }
+
             "install_tool" => {
                 let tool = Self::arg(c, "tool").trim().to_lowercase();
                 if tool == "adb" && crate::connect::has_adb().await {
@@ -2990,10 +3238,16 @@ impl Run {
                 if tool == "pyatv" && crate::connect::atvremote().is_some() {
                     return Ok("pyatv is already installed.".into());
                 }
+                if tool == "ffmpeg" && crate::media::ffmpeg().is_some() {
+                    return Ok("ffmpeg is already installed.".into());
+                }
                 let Some((plan, admin)) = crate::connect::install_plan(&tool) else {
-                    return Err(format!("{tool} is not a helper HashGentic installs; adb and pyatv are"));
+                    return Err(format!("No install plan is available for {tool} on this system. Supported helpers are adb, pyatv and ffmpeg."));
                 };
                 let cmd = crate::connect::shown_plan(&plan);
+                if self.cfg.permission == Permission::PlanOnly {
+                    return Ok(format!("Plan only is on: nothing was installed. It would run: {cmd}"));
+                }
                 if admin {
                     self.send(AgentEvent::Note(format!(
                         "Run this yourself, in another terminal window (it asks for your password):\n{cmd}"
@@ -3002,10 +3256,7 @@ impl Run {
                         "Installing {tool} needs an administrator: shown to the person to run: {cmd}"
                     ));
                 }
-                if self.cfg.permission == Permission::PlanOnly {
-                    return Ok(format!("Plan only is on: nothing was installed. It would run: {cmd}"));
-                }
-                if self.cfg.permission != Permission::God {
+                if tool == "ffmpeg" || self.cfg.permission != Permission::God {
                     match self.ask(&format!("Install {tool}?"), &cmd).await {
                         Decision::Yes | Decision::Always => {}
                         Decision::No(why) => {
@@ -3025,10 +3276,11 @@ impl Run {
                 let (out, code) = crate::fix::run_steps(&steps).await;
                 self.step_end(id, if code == 0 { "installed" } else { "failed" }, code == 0);
                 self.audit(&format!("installed {tool} -> exit {code}"));
-                Ok(format!(
-                    "{}\nExit code {code}.",
-                    crate::device::private(&crate::harness::tail_lines(&out, 20))
-                ))
+                let detail = crate::device::private(&crate::harness::tail_lines(&out, 20));
+                if code != 0 {
+                    return Err(format!("Installing {tool} failed with exit code {code}.\n{detail}"));
+                }
+                Ok(format!("{detail}\nExit code 0."))
             }
             "remember_fact" => {
                 let (key, value) = (
@@ -3176,6 +3428,33 @@ fn reason(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn film_ranges_require_two_ordered_frame_indices() {
+        use super::film_frame_range;
+        use serde_json::json;
+
+        assert_eq!(film_frame_range(&json!([0, 30])).unwrap(), 0..30);
+        for frames in [
+            json!([4, 4]),
+            json!([5, 4]),
+            json!([0, 4.5]),
+            json!([0, 4294967296u64]),
+            json!([0]),
+        ] {
+            assert!(film_frame_range(&frames).is_err());
+        }
+    }
+
+    #[test]
+    fn shell_failures_do_not_count_as_progress() {
+        use super::tool_succeeded;
+        assert!(tool_succeeded("run_command", "exit code 0\nDone"));
+        assert!(!tool_succeeded("run_command", "exit code 1\nNo frames"));
+        assert!(!tool_succeeded("run_command", "exit code -1\nStopped"));
+        assert!(!tool_succeeded("film_render", "Error: encoder missing"));
+        assert!(tool_succeeded("film_render", "Film exported"));
+    }
+
     #[test]
     fn a_project_environment_python_is_used_for_its_tests() {
         let root = std::env::temp_dir().join(format!("hg-venv-{}", std::process::id()));

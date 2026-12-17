@@ -65,6 +65,7 @@ pub enum Overlay {
 
 struct RunHandle {
     id: u64,
+    permission: Permission,
     reply: UnboundedSender<Reply>,
     abort: Vec<AbortHandle>,
 }
@@ -752,6 +753,25 @@ impl App {
         }
     }
 
+    pub fn active_permission(&self) -> Permission {
+        self.run
+            .as_ref()
+            .map_or_else(|| self.settings.permission(), |run| run.permission)
+    }
+
+    pub fn active_plan(&self) -> Option<&[crate::agent::PlanItem]> {
+        self.run.as_ref()?;
+        match &self.transcript.cells.get(self.plan_cell?)?.kind {
+            Kind::Plan(items) if !items.is_empty() => Some(items),
+            _ => None,
+        }
+    }
+
+    fn permission_notice(&mut self, next: Permission) {
+        let when = if self.is_running() { "next run" } else { "now" };
+        self.say(format!("{when}: {}", next.label()));
+    }
+
     fn cycle_permission(&mut self) {
         let next = match self.settings.permission() {
             Permission::Manual => Permission::Auto,
@@ -761,7 +781,7 @@ impl App {
         };
         self.settings.set_permission(next);
         let _ = self.settings.save();
-        self.say(format!("now: {}", next.label()));
+        self.permission_notice(next);
     }
 
     fn show_keys(&mut self) {
@@ -884,7 +904,7 @@ impl App {
                 };
                 self.settings.set_permission(p);
                 let _ = self.settings.save();
-                self.say(format!("now: {}", p.label()));
+                self.permission_notice(p);
             }
             "context" => {
                 let pct = self.used as f64 * 100.0 / self.window() as f64;
@@ -1141,6 +1161,7 @@ impl App {
         let (ev_tx, mut ev_rx) = unbounded_channel::<AgentEvent>();
         let (reply_tx, reply_rx) = unbounded_channel::<Reply>();
         let cfg = self.run_config();
+        let permission = cfg.permission;
         let player = match harness::Run::new(
             ev_tx,
             reply_rx,
@@ -1180,6 +1201,7 @@ impl App {
         self.start_meter();
         self.run = Some(RunHandle {
             id,
+            permission,
             reply: reply_tx,
             abort: vec![player.abort_handle(), forward.abort_handle()],
         });
@@ -1833,11 +1855,11 @@ impl App {
                 }
             }
             AgentEvent::Plan(items) => match self.plan_cell {
-                Some(i) => {
+                Some(i) if i >= self.flushed => {
                     self.transcript.cells[i].kind = Kind::Plan(items);
                     self.transcript.cells[i].touch();
                 }
-                None => self.plan_cell = Some(self.transcript.push(Kind::Plan(items))),
+                _ => self.plan_cell = Some(self.transcript.push(Kind::Plan(items))),
             },
             AgentEvent::StepStart { id, kind, target } => {
                 self.text_cell = None;

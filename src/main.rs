@@ -63,9 +63,24 @@ struct Args {
     /// Headless: let it change files and run commands in the project without asking.
     #[arg(long, requires = "print")]
     auto: bool,
-    /// Headless: god mode, it never asks (the blocklist still holds).
+    /// Headless: run in god mode. The blocklist and required approvals still apply.
     #[arg(long, requires = "print")]
     god: bool,
+    /// Read a script and generate an offline narration audition.
+    #[arg(long, value_name = "SCRIPT", requires = "voice_output", conflicts_with_all = ["prompt", "print"])]
+    voice_sample: Option<PathBuf>,
+    /// New PCM WAV to write.
+    #[arg(long, value_name = "WAV", requires = "voice_sample")]
+    voice_output: Option<PathBuf>,
+    /// Installed directory for the selected voice pack.
+    #[arg(long, value_name = "FOLDER", requires = "voice_sample")]
+    voice_pack: Option<PathBuf>,
+    /// Narrator locale: en-us, en-gb, es-es or it-it.
+    #[arg(long, requires = "voice_sample")]
+    voice: Option<hashgentic::motion::voice::Voice>,
+    /// Speaking speed relative to the voice's natural pace (0.80–1.20).
+    #[arg(long, requires = "voice_sample")]
+    voice_pace: Option<f32>,
     /// Headless: also print the thinking and every step.
     #[arg(short = 'v', long, requires = "print")]
     verbose: bool,
@@ -99,6 +114,33 @@ async fn main() {
         }
         None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
     };
+    if let (Some(script), Some(output)) = (&args.voice_sample, &args.voice_output) {
+        use hashgentic::motion::voice;
+        let options = voice::Options {
+            voice: args.voice.unwrap_or_default(),
+            pace: args.voice_pace.unwrap_or(1.),
+        };
+        let pack = args
+            .voice_pack
+            .as_ref()
+            .map_or_else(|| options.voice.pack(), |p| cwd.join(p));
+        let output = cwd.join(output);
+        let result = voice::read_script(&cwd.join(script))
+            .and_then(|script| voice::write_voice(&pack, &output, &script, options, || false));
+        match result {
+            Ok(levels) => println!(
+                "{} · {:.1} LUFS · {:.1} dBTP",
+                output.display(),
+                levels.lufs,
+                levels.peak
+            ),
+            Err(error) => {
+                eprintln!("hashgentic: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log_crash(info);

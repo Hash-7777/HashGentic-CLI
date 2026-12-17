@@ -366,6 +366,19 @@ pub fn install_plan(tool: &str) -> Option<(Vec<Vec<String>>, bool)> {
     let line = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
     let mac = cfg!(target_os = "macos");
     match tool {
+        "ffmpeg" if mac && crate::host::on_path("brew") => Some((vec![line("brew install ffmpeg")], false)),
+        "ffmpeg" if cfg!(windows) && crate::host::on_path("winget") => {
+            Some((vec![line("winget install --id Gyan.FFmpeg -e")], false))
+        }
+        "ffmpeg" if cfg!(target_os = "linux") && crate::host::on_path("apt") => {
+            Some((vec![line("sudo apt install ffmpeg")], true))
+        }
+        "ffmpeg" if cfg!(target_os = "linux") && crate::host::on_path("dnf") => {
+            Some((vec![line("sudo dnf install ffmpeg")], true))
+        }
+        "ffmpeg" if cfg!(target_os = "linux") && crate::host::on_path("pacman") => {
+            Some((vec![line("sudo pacman -S ffmpeg")], true))
+        }
         "adb" if mac => Some((vec![line("brew install --cask android-platform-tools")], false)),
         "adb" if cfg!(windows) => Some((vec![line("winget install --id Google.PlatformTools -e")], false)),
         "adb" => Some((vec![line("sudo apt install -y adb")], true)),

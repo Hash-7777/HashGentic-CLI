@@ -247,8 +247,31 @@ pub const DEVICE_TOOLS: &[&str] = &[
     "install_tool",
 ];
 
+pub const MOTION_TOOLS: &[&str] = &["film_render", "film_voice"];
+
+fn about_motion(request: &str) -> bool {
+    request.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        [
+            "film",
+            "films",
+            "movie",
+            "video",
+            "animation",
+            "mp4",
+            "ffmpeg",
+            "narration",
+            "voiceover",
+            "tts",
+            "3d",
+        ]
+        .iter()
+        .any(|keyword| word.eq_ignore_ascii_case(keyword))
+    }) || request.to_ascii_lowercase().contains("voice sample")
+}
+
 /// The tools a model of this size is given for this request.
 pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
+    let motion = about_motion(request);
     if size == Size::Large {
         // Every tool but those for the computer and its devices, which come
         // only when the conversation is about them: a coding request does not
@@ -256,7 +279,8 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
         let devices = about_devices(request);
         return specs
             .into_iter()
-            .filter(|s| devices || !DEVICE_TOOLS.contains(&s.name))
+            .filter(|s| motion || !MOTION_TOOLS.contains(&s.name))
+            .filter(|s| devices || (motion && s.name == "install_tool") || !DEVICE_TOOLS.contains(&s.name))
             .collect();
     }
     let r = request.to_lowercase();
@@ -273,6 +297,10 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
         if hit {
             keep.extend_from_slice(tools);
         }
+    }
+    if motion {
+        keep.extend_from_slice(MOTION_TOOLS);
+        keep.push("install_tool");
     }
     specs.into_iter().filter(|s| keep.contains(&s.name)).collect()
 }
@@ -351,7 +379,7 @@ mod tests {
     #[test]
     fn small_models_get_the_tools_the_request_needs() {
         let all = crate::harness::tool_specs();
-        let n = all.len();
+        let n = all.len() - MOTION_TOOLS.len();
         let names = |v: &[ToolSpec]| v.iter().map(|s| s.name).collect::<Vec<_>>();
         // A large model gets every tool but the device ones on a coding request,
         // and all of them when the talk is about the computer or a TV.
@@ -379,6 +407,23 @@ mod tests {
             crate::harness::tool_specs(),
         );
         assert!(names(&office).contains(&"write_excel") && !names(&office).contains(&"web_search"));
+        assert_eq!(coding.len(), 26);
+        for size in [Size::Large, Size::Small, Size::Tiny] {
+            let film = tools_for(
+                size,
+                "Make a short movie with a voice sample",
+                crate::harness::tool_specs(),
+            );
+            assert!(MOTION_TOOLS.iter().all(|name| names(&film).contains(name)));
+            assert!(names(&film).contains(&"install_tool"));
+            assert!(
+                film.iter()
+                    .filter(|spec| MOTION_TOOLS.contains(&spec.name))
+                    .map(|spec| spec.description.len())
+                    .sum::<usize>()
+                    <= 2_400
+            );
+        }
         let tiny = tools_for(Size::Tiny, "fix it", crate::harness::tool_specs());
         assert!(tiny.len() < small.len());
     }

@@ -144,6 +144,9 @@ async fn asset(root: &Path, target: &str, prefix: &str) -> Option<(tokio::fs::Fi
             return None;
         }
     }
+    if crate::denylist::is_path_denied(&path.strip_prefix(root).ok()?.to_string_lossy()) {
+        return None;
+    }
     let kind = mime(&path)?;
     let path = tokio::fs::canonicalize(path).await.ok()?;
     if !path.starts_with(root) || !tokio::fs::metadata(&path).await.ok()?.is_file() {
