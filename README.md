@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/hero.svg" width="100%" alt="HashGentic, built in Rust. Two illustrated windows show a terminal directing a sunset film and the Afterglow title sequence with a narration waveform.">
+# HashGentic
+
+**A Rust coding agent for your terminal, with motion graphics and offline voice.**
+
+<img src="docs/assets/hero.svg" width="100%" alt="Two HashGentic terminal views showing a code change and the voice language and accent picker.">
 
 **[Download v1.2.1](https://github.com/Hash-7777/HashGentic-CLI/releases/latest)** &nbsp; · &nbsp; [Quick start](#quick-start) &nbsp; · &nbsp; [Motion graphics](#motion-graphics) &nbsp; · &nbsp; [Offline voice](#offline-voice) &nbsp; · &nbsp; [Guide](docs/GUIDE.md)
 
@@ -10,9 +14,7 @@
 
 </div>
 
-# HashGentic
-
-HashGentic is a terminal coding agent written in **Rust**. Ask it to fix a bug, turn a release into a motion graphic, or record a voiceover from a script. You can review the code, the frames and the narration in the same project.
+Ask HashGentic to fix a bug, turn a release into a motion graphic, or record a voiceover from a script. You can review the code, the frames and the narration in the same project.
 
 Bring a local model or connect a cloud provider with your own key. The agent asks before making changes by default. The standalone narrator works offline with a voice pack, even without a chat model.
 
@@ -71,7 +73,7 @@ HashGentic reads the relevant files and shows the proposed edits. With **Prove w
 
 <img src="docs/assets/screen-proven.svg" width="100%" alt="The finished run shows the test command and its result.">
 
-These terminal examples come from [the screen renderer](tests/readme_art.rs).
+The two windows at the top and these examples use sample project data drawn by [the screen renderer](tests/readme_art.rs).
 
 </details>
 

@@ -251,13 +251,79 @@ fn finished() -> App {
     a
 }
 
-// The illustrated hero is maintained separately from screen captures.
+// Both terminal bodies come from the production UI with example project data.
 #[test]
-fn readme_hero_and_examples_stay_separate() {
+#[ignore]
+fn draw_readme_hero() {
+    std::env::remove_var("NO_COLOR");
+    let mut code = app();
+    code.model = "ollama/qwen3:8b".into();
+    code.transcript.push(Kind::User {
+        text: "Keep the total from going below zero.".into(),
+        queued: false,
+    });
+    code.transcript.push(Kind::Diff {
+        path: "src/cart.rs".into(),
+        added: 1,
+        removed: 1,
+        lines: vec![
+            DiffLine::Context(18, "fn total(price: u32, discount: u32) -> u32 {".into()),
+            DiffLine::Removed(19, "    price - discount".into()),
+            DiffLine::Added(19, "    price.saturating_sub(discount)".into()),
+            DiffLine::Context(20, "}".into()),
+        ],
+    });
+    code.transcript.push(Kind::Permission {
+        id: 1,
+        action: "Change this file?".into(),
+        target: "src/cart.rs".into(),
+        answer: None,
+        selected: 0,
+    });
+    let mut film = app();
+    film.model = code.model.clone();
+    film.cwd = PathBuf::from("/home/you/projects/film");
+    film.settings.set_index("look.theme", 1);
+    film.theme = hashgentic::theme::Theme::new("ivory", "thin lines");
+    film.transcript.push(Kind::User {
+        text: "Make a 15-second motion graphic with a warm voiceover.".into(),
+        queued: false,
+    });
+    film.transcript.push(Kind::Question {
+        id: 1,
+        question: "Which language and accent should I use for this narration?".into(),
+        choices: [
+            ("US English", "en-us"),
+            ("British English", "en-gb"),
+            ("Spanish (Spain)", "es-es"),
+            ("Italian (Italy)", "it-it"),
+        ]
+        .into_iter()
+        .map(|(label, hint)| Choice {
+            label: label.into(),
+            hint: hint.into(),
+        })
+        .collect(),
+        selected: 0,
+        answer: None,
+    });
+    let (cols, rows) = (72, 22);
+    let (left, w, h) = window(&buffer(&mut code, cols, rows), "hashgentic  ~/projects/shop", 1., 1.);
+    let (right, _, _) = window_in(
+        &buffer(&mut film, cols, rows),
+        "hashgentic  ~/projects/film",
+        w + 19.,
+        1.,
+        true,
+    );
+    save("hero.svg", svg(2. * w + 20., h + 2., &format!("{left}{right}")));
+}
+
+#[test]
+fn readme_hero_shows_two_terminal_buffers() {
     let hero = include_str!("../docs/assets/hero.svg");
-    assert_eq!(hero.matches("<use href=\"#dots\"").count(), 2);
-    assert!(hero.contains("BUILT IN RUST") && hero.contains("motion graphics"));
-    assert!(include_str!("../README.md").contains("docs/assets/hero.svg"));
+    assert_eq!(hero.matches("<g transform=").count(), 2);
+    assert!(hero.contains("language and accent") && hero.contains("src/cart.rs"));
 }
 
 #[test]
