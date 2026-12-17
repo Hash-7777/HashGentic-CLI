@@ -488,6 +488,16 @@ mod tests {
             state: json!({}),
         }
     }
+    #[test]
+    fn sampled_review_flags_declared_issues_without_inventing_holds() {
+        let mut still = frame(4., 0);
+        still.state = json!({"effects":["shake"]});
+        let preset = crate::motion::presets::Preset::new("landscape-1080", (1920, 1080), 30).unwrap();
+        let summary = crate::motion::render::review_samples(&[frame(0., 0), still], preset).unwrap();
+        assert!(summary.contains("4.000s") && summary.contains("shake") && summary.contains("0/2"));
+        assert!(!summary.contains("hold"));
+    }
+
     fn text(id: &str, x: u32) -> Value {
         json!({"id":id,"kind":"text","x":x,"y":400,"w":240,"h":50,"color":"#ffffff","size":40,"at":0,"until":3,"text":"A line"})
     }

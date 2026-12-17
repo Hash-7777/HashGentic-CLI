@@ -49,7 +49,7 @@ One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemet
 
 [<img src="docs/assets/release/1.2.0/banner.svg" alt="HashGentic 1.2 Motion. Type it. Hear it. Roll it." width="100%">](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.2.0)
 
-Build an animated product teaser, a release reel, or a moving explainer directly in a project. HashGentic prepares a timed canvas page with a drawing kit for text reveals, keyframed camera moves, easing, and layered scenes. Pick frames to review, preview a short stretch, then approve a versioned export.
+Build an animated product teaser, a release reel, or a moving explainer directly in a project. HashGentic prepares a timed canvas page with a drawing kit for text reveals, keyframed camera moves, easing, and layered scenes. Pass a brief and take number during setup for a suggested palette, type pair, camera moves and tempo. Still reviews flag sampled issues using the image and any declared text boxes and effects. Pick frames to review, preview a short stretch, then approve a versioned export.
 
 > Make a 15-second motion graphics teaser using the assets in this project. Show stills at the opening, the first transition, and the title reveal. Preview the first five seconds, then ask before exporting the 4K landscape cut and a separate vertical reel.
 
@@ -61,13 +61,13 @@ HashGentic synthesizes and masters speech in its Rust engine. Choose US English 
 
 > Use the offline film_voice tool to narrate this script in British English (en-gb) at pace 0.95. Save a mastered WAV as narration.wav. Script: [your text].
 
-Run the narrator directly from the terminal with a script file.
+The interactive narrator asks for language and accent before synthesis. Choose a listed voice or enter its code. For direct terminal use, pass an explicit `--voice` with the script file.
 
 ```sh
 hashgentic --voice en-gb --voice-pace 0.95 --voice-sample script.txt --voice-output narration.wav
 ```
 
-Set `--voice-pace` from `0.80` to `1.20`. The result is centered 48 kHz, 24-bit stereo WAV. The mastering pass targets −14 LUFS with a −1 dBTP true-peak ceiling, and the CLI reports the measured levels. Use `--voice-pack /path/to/locale-folder` to choose a pack for one CLI run. Match the script language to the voice and audition unusual names before a final take.
+Set `--voice-pace` from `0.80` to `1.20`. The result is centered 48 kHz, 24-bit stereo WAV. The narrator leaves longer pauses for questions, ellipses and paragraph breaks. A de-esser softens strong high-frequency sounds before level matching. The mastering pass targets −14 LUFS with a −1 dBTP true-peak ceiling, and the CLI reports the measured levels. Use `--voice-pack /path/to/locale-folder` to choose a pack for one CLI run. Match the script language to the voice and audition unusual names before a final take.
 
 [What changed in v1.2.1](docs/release-notes/v1.2.1.md) · [Motion 1.2 release notes](docs/release-notes/v1.2.0.md)
 

@@ -261,12 +261,15 @@ fn about_motion(request: &str) -> bool {
             "ffmpeg",
             "narration",
             "voiceover",
+            "voice",
+            "narrate",
+            "voiceovers",
             "tts",
             "3d",
         ]
         .iter()
         .any(|keyword| word.eq_ignore_ascii_case(keyword))
-    }) || request.to_ascii_lowercase().contains("voice sample")
+    }) || request.to_ascii_lowercase().contains("motion graphics")
 }
 
 /// The tools a model of this size is given for this request.

@@ -99,6 +99,23 @@ pub struct Still {
     pub state: Value,
 }
 
+/// Arbitrarily spaced stills cannot prove a hold, a cut or motion between them.
+pub fn review_samples(stills: &[Still], preset: Preset) -> Result<String> {
+    let l = layout(preset.size());
+    let mut report = super::check::Report::default();
+    let mut annotated = 0;
+    for still in stills {
+        if still.boxes.as_array().is_some_and(|v| !v.is_empty()) {
+            annotated += 1;
+        }
+        let one = super::check::inspect(&json!({}), std::slice::from_ref(still), (l.width, l.height))?;
+        report.findings.extend(one.findings);
+    }
+    let summary = report.summary(&Default::default());
+    Ok(format!("Sampled frame checks only. Boxes declared on {annotated}/{} frames. Review unmarked text and motion separately.\n{}",
+        stills.len(), if summary.is_empty() { "No sampled issues flagged." } else { &summary }))
+}
+
 async fn draw(page: &mut Page, t: f64, inspect: bool) -> Result<Value> {
     page.evaluate(&format!(
         r#"(async () => {{

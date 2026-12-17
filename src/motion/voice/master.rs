@@ -84,11 +84,30 @@ fn resample(pcm: &[f32], source: usize) -> Vec<Frame> {
         .collect()
 }
 
+// Attenuate only the treble when it dominates a voiced passage. The
+// short detector and slower release preserve consonant onsets and quiet tails.
+fn de_ess(track: &mut [Frame]) {
+    let alpha = (-2. * PI * 4800. / RATE as f64).exp() as f32;
+    let (mut low, mut high_power, mut power, mut reduction) = (0., 0., 0., 0.);
+    for frame in track {
+        let x = frame[0];
+        low += (1. - alpha) * (x - low);
+        let high = x - low;
+        high_power += 0.006 * (high * high - high_power);
+        power += 0.006 * (x * x - power);
+        let target = ((high_power / (power + 0.0001) - 0.18) * 2.).clamp(0., 0.40);
+        let speed = if target > reduction { 0.01 } else { 0.0004 };
+        reduction += speed * (target - reduction);
+        *frame = [x - high * reduction; 2];
+    }
+}
+
 pub(super) fn speech(pcm: &[f32], source: u32) -> Result<(Vec<Frame>, Levels)> {
     if !matches!(source, 16000 | 22050 | 24000 | 44100 | 48000) {
         return Err(std::io::Error::other("Unsupported voice model sample rate."));
     }
     let mut track = resample(pcm, source as usize);
+    de_ess(&mut track);
     // The high-pass filter and interpolation can leave a tail after the input fade.
     let length = track.len();
     let fade = (RATE / 250).min(length / 2);
@@ -111,6 +130,24 @@ pub(super) fn speech(pcm: &[f32], source: u32) -> Result<(Vec<Frame>, Levels)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn softens_strong_sibilance_but_preserves_vowels_and_silence() {
+        for hz in [0., 300., 8500.] {
+            let mut signal = (0..RATE / 4)
+                .map(|i| [(2. * PI * hz * i as f64 / RATE as f64).sin() as f32 * 0.25; 2])
+                .collect::<Vec<_>>();
+            let energy = |frames: &[Frame]| frames.iter().map(|f| f[0] * f[0]).sum::<f32>();
+            let before = energy(&signal);
+            de_ess(&mut signal);
+            let after = energy(&signal);
+            if hz < 1000. {
+                assert_eq!(before, after);
+            } else {
+                assert!(after < before * 0.85 && after > before * 0.4);
+            }
+        }
+    }
 
     #[test]
     fn mastering_keeps_duration_and_controls_loudness() {

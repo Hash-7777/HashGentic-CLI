@@ -123,7 +123,10 @@ async fn main() {
     if let (Some(script), Some(output)) = (&args.voice_sample, &args.voice_output) {
         use hashgentic::motion::voice;
         let options = voice::Options {
-            voice: args.voice.unwrap_or_default(),
+            voice: args.voice.unwrap_or_else(|| {
+                eprintln!("Choose a language and accent with --voice en-us, en-gb, es-es or it-it.");
+                std::process::exit(2)
+            }),
             pace: args.voice_pace.unwrap_or(1.),
         };
         let pack = args

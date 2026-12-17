@@ -194,11 +194,32 @@ impl Pronunciation {
                 continue;
             }
             match c {
-                '.' | '!' | '?' => {
-                    phrase.push(c);
+                '.' | '!' | '?' | '…' | '\n' => {
+                    let rest = &chars[i..];
+                    let paragraph = c == '\n' && rest.iter().take_while(|ch| ch.is_whitespace()).any(|&ch| ch == '\n');
+                    if c == '\n' && !paragraph {
+                        continue;
+                    }
+                    let ellipsis = c == '…' || (c == '.' && rest.starts_with(&['.', '.']));
+                    phrase.push(if matches!(c, '…' | '\n') { '.' } else { c });
                     segments.push(Phrase {
                         tokens: self.encode(&phrase),
-                        pause_ms: 220,
+                        pause_ms: if paragraph
+                            || rest
+                                .iter()
+                                .take_while(|ch| ch.is_whitespace())
+                                .filter(|&&ch| ch == '\n')
+                                .count()
+                                >= 2
+                        {
+                            460
+                        } else if ellipsis {
+                            380
+                        } else if c == '?' {
+                            300
+                        } else {
+                            220
+                        },
                     });
                     phrase.clear();
                     words = 0;
@@ -260,7 +281,23 @@ fn british(word: &str, phones: &str) -> String {
         word,
         "after"
             | "ask"
+            | "answer"
+            | "asked"
+            | "asking"
             | "bath"
+            | "basket"
+            | "branch"
+            | "cast"
+            | "chance"
+            | "classes"
+            | "draft"
+            | "example"
+            | "faster"
+            | "half"
+            | "past"
+            | "paths"
+            | "plants"
+            | "tasks"
             | "can't"
             | "class"
             | "dance"
@@ -278,6 +315,12 @@ fn british(word: &str, phones: &str) -> String {
         phones.to_string()
     };
     let phones = phones.replace("oʊ", "əʊ").replace('ɚ', "ə");
+    let phones = match word {
+        "box" | "clock" | "copy" | "dot" | "from" | "got" | "hot" | "job" | "jobs" | "lock" | "log" | "model"
+        | "models" | "not" | "off" | "on" | "option" | "options" | "product" | "products" | "project" | "projects"
+        | "stop" | "top" | "watch" => phones.replace("ɑː", "ɒ"),
+        _ => phones,
+    };
     let sounds: Vec<_> = phones.chars().collect();
     let vowel = |c| "aeiouæɑɒɔəɛɜɪʊʌ".contains(c);
     let mut result = String::new();
@@ -415,6 +458,25 @@ fn number(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn separates_paragraphs_questions_and_hesitation() {
+        let table = serde_json::json!({"^":[1], "_":[2], "$":[3], " ":[4], "a":[5]});
+        let p = Pronunciation::new(Voice::Italian, None, &table).unwrap();
+        let phrases = p.segments("a? a… a... a.\n\na\n\na\na").unwrap();
+        assert_eq!(
+            phrases.iter().map(|p| p.pause_ms).collect::<Vec<_>>(),
+            [300, 380, 380, 460, 460, 0]
+        );
+    }
+
+    #[test]
+    fn british_vowels_depend_on_the_word() {
+        assert_eq!(british("branch", "bɹˈæntʃ"), "bɹˈɑːntʃ");
+        assert_eq!(british("model", "mˈɑːdəl"), "mˈɒdəl");
+        assert_eq!(british("car", "kˈɑːɹ"), "kˈɑː");
+        assert_eq!(british("cat", "kˈæt"), "kˈæt");
+    }
 
     #[test]
     fn accepts_pasted_accented_text() {
