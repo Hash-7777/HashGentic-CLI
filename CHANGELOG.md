@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0 — 18 December 2026
+
+- **Choose a model.** Start with a single eligible local model or choose a provider. Small models receive a narrower set of tools for the task.
+- **Direct a narrator.** All four offline voices ship in the downloads. Choose a language and accent, then direct the whole take or change delivery line by line.
+- **Score the edit.** Write an original cue, place effects at named moments and mix narration with the music. Keep the stems for revisions.
+- **Check the cut.** Inspect local video at selected times and review frames around scene changes. The renderer checks for missing helpers and requests approval before installation.
+
 ## 1.2.5 — 17 December 2026
 
 - **Direct a voice.** Choose the language and accent before the first take. Use a cue like `[curious]` or `[relieved]` at the start of a line to guide timing. Reset with `[neutral]`. The CLI now requires `--voice` for auditions.

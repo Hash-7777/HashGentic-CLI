@@ -19,9 +19,9 @@
 
 <img src="docs/assets/hero.svg" width="100%" alt="Two HashGentic terminal views showing a code change and the voice language and accent picker.">
 
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-macos.tar.gz"><img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&amp;logo=apple&amp;logoColor=ffffff"></a>
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-linux.tar.gz"><img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&amp;logo=linux&amp;logoColor=ffffff"></a>
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-macos.tar.gz"><img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&amp;logo=apple&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-linux.tar.gz"><img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&amp;logo=linux&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
 <a href="#motion-graphics"><img alt="Motion graphics" src="https://img.shields.io/badge/Motion%20graphics-373e47?style=flat-square&amp;logo=ffmpeg&amp;logoColor=ffffff"></a>
 <a href="#offline-voice"><img alt="Offline voice" src="https://img.shields.io/badge/Offline%20voice-373e47?style=flat-square&amp;logo=audiomack&amp;logoColor=ffffff"></a>
 <a href="#built-in-rust"><img alt="Built in Rust" src="https://img.shields.io/badge/Built%20in%20Rust-373e47?style=flat-square&amp;logo=rust&amp;logoColor=ffffff"></a>
@@ -38,10 +38,10 @@ Choose one archive for your system. On macOS and Linux, use the folder for your 
 
 | macOS | Linux | Windows |
 | :---: | :---: | :---: |
-| [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-macos.tar.gz) | [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-linux.tar.gz) | [Download .zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-windows.zip) |
+| [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-macos.tar.gz) | [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-linux.tar.gz) | [Download .zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-windows.zip) |
 | Apple silicon or Intel | ARM64 or x86-64 | x86-64 |
 
-The [v1.2.5 binaries](docs/release-notes/v1.2.5.md) are unsigned and macOS builds are unnotarized. The new first-run, narration and export features described below are on `main` and will ship in the next release.
+The [v1.5.0 binaries](docs/release-notes/v1.5.0.md) are unsigned and macOS builds are unnotarized.
 
 ### First run
 
