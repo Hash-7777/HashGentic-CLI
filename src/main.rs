@@ -255,8 +255,8 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         let header = ui::header_lines(&app, term.size()?.width);
         insert_lines(&mut term, header)?;
     }
-    if app.model.is_empty() {
-        app.open_models();
+    if app.model.is_empty() && args.prompt.is_none() {
+        app.startup_models();
     }
     if let Some(p) = args.prompt {
         app.submit_text(p);
@@ -348,7 +348,7 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         let _ = writeln!(stdout());
     }
     // The local model is freed when HashGentic closes, unless the person keeps it.
-    if app.settings.on("model.free") {
+    if app.free_model_on_exit() {
         if let Some((p, m)) = hashgentic::model::split(&app.model).filter(|(p, _)| p.local) {
             if p.wire == hashgentic::model::Wire::Ollama {
                 let _ = tokio::time::timeout(Duration::from_secs(3), hashgentic::model::drop_model(&p, &m)).await;

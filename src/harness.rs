@@ -1130,10 +1130,20 @@ impl Run {
         if used_devices {
             s.push_str("\ndevices");
         }
-        if self.history.iter().any(|m| {
-            matches!(m, Msg::Assistant { calls, .. } if calls.iter().any(|c| crate::fit::MOTION_TOOLS.contains(&c.name.as_str())))
-        }) {
-            s.push_str("\nfilm");
+        for msg in self.history.iter().rev() {
+            if let Msg::Assistant { calls, .. } = msg {
+                if calls
+                    .iter()
+                    .any(|c| matches!(c.name.as_str(), "film_render" | "motion_guide"))
+                {
+                    s.push_str("\nfilm");
+                    break;
+                }
+                if calls.iter().any(|c| c.name == "film_voice") {
+                    s.push_str("\nvoice");
+                    break;
+                }
+            }
         }
         s
     }
@@ -1271,6 +1281,7 @@ impl Run {
         }
         let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
         let mut system = system_prompt(&self.cfg, &root);
+        let mut attachment_limit = 0;
         let specs: Vec<ToolSpec> = if self.helper {
             system = format!("{HELPER_RULES}\n\n{system}");
             tool_specs()
@@ -1291,6 +1302,7 @@ impl Run {
             .or_else(|| crate::fit::billions_from_name(&self.model_id));
             let size = crate::fit::size_of(self.provider.local, billions);
             self.small = size != crate::fit::Size::Large;
+            attachment_limit = crate::fit::attachment_limit(size);
             system.push_str(crate::fit::rules(size));
             if crate::fit::small_talk(&prompt_text) {
                 Vec::new()
@@ -1313,7 +1325,7 @@ impl Run {
         // A small model is given the files the request names with the request,
         // so it starts from what it needs instead of looking for it.
         if self.small && !specs.is_empty() {
-            let attached = self.attach_named(&prompt_text);
+            let attached = self.attach_named(&prompt_text, attachment_limit);
             if !attached.is_empty() {
                 if let Some(Msg::User(t)) = self.history.get_mut(prompt_at) {
                     t.push_str(&attached);
@@ -1744,7 +1756,7 @@ impl Run {
 
     /// The files a request names (up to three small ones), as text to add to
     /// it; each is marked as read, so it may be changed.
-    fn attach_named(&mut self, request: &str) -> String {
+    fn attach_named(&mut self, request: &str, limit: usize) -> String {
         let mut out = String::new();
         let mut total = 0usize;
         for w in request.split_whitespace() {
@@ -1760,10 +1772,17 @@ impl Run {
             let Ok((path, _)) = self.ws.lock().unwrap_or_else(|e| e.into_inner()).resolve(w) else {
                 continue;
             };
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let available = limit.saturating_sub(total).min(8000);
+            if available == 0 {
+                break;
+            }
+            if !path.is_file() {
                 continue;
-            };
-            if text.len() > 8000 || total + text.len() > 16000 {
+            }
+            let Ok(file) = std::fs::File::open(&path) else { continue };
+            use std::io::Read;
+            let mut text = String::new();
+            if file.take(available as u64 + 1).read_to_string(&mut text).is_err() || text.len() > available {
                 continue;
             }
             total += text.len();

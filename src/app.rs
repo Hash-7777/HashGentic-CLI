@@ -32,6 +32,7 @@ pub enum Msg {
     },
     /// Models found by /model: `provider/model` and whether it runs on this computer.
     Models(Vec<(String, bool)>),
+    StartupModels(Vec<(String, bool)>),
     /// A reading of what the local model costs this computer.
     Monitor(crate::monitor::Sample),
     /// Something to say in the conversation, from work done in the background.
@@ -1226,6 +1227,19 @@ impl App {
 
     /// The model list, for the main model or for the backup.
     pub fn open_models_for(&mut self, for_backup: bool) {
+        self.discover_models(for_backup, false);
+    }
+
+    /// Opening the UI alone must not unload an auto-detected server's model.
+    pub fn free_model_on_exit(&self) -> bool {
+        self.settings.on("model.free") && (self.run_seq > 0 || self.settings.model == self.model)
+    }
+
+    pub fn startup_models(&mut self) {
+        self.discover_models(false, true);
+    }
+
+    fn discover_models(&mut self, for_backup: bool, startup: bool) {
         self.overlay = Overlay::Models {
             list: None,
             query: String::new(),
@@ -1236,7 +1250,11 @@ impl App {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let found = crate::model::discover(&keys).await;
-            let _ = tx.send(Msg::Models(found));
+            let _ = tx.send(if startup {
+                Msg::StartupModels(found)
+            } else {
+                Msg::Models(found)
+            });
         });
     }
 
@@ -1764,6 +1782,24 @@ impl App {
                 self.graph.push_back((Instant::now(), s));
                 while self.graph.len() > 120 {
                     self.graph.pop_front();
+                }
+            }
+            Msg::StartupModels(found) => {
+                // Do not forward a pending prompt or persist an automatic choice.
+                if self.model.is_empty()
+                    && self.pending.is_none()
+                    && self.recent_models.is_empty()
+                    && matches!(&self.overlay, Overlay::Models {list:None, query,selected:0,for_backup:false} if query.is_empty())
+                {
+                    if let Some(name) = crate::model::startup_model(&found) {
+                        self.model = name.to_owned();
+                        self.overlay = Overlay::None;
+                        self.say(format!("Local model: {name}. Change it with /model."));
+                        return;
+                    }
+                }
+                if let Overlay::Models { list, .. } = &mut self.overlay {
+                    *list = Some(found);
                 }
             }
             Msg::Models(found) => {

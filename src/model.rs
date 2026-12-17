@@ -1092,9 +1092,46 @@ pub async fn discover(keys: &Keys) -> Vec<(String, bool)> {
     out
 }
 
+/// Only an unambiguous chat model on a standard loopback server is a startup default.
+/// Never select a remote provider, a generic port or a cloud-backed catalogue entry.
+pub fn startup_model(found: &[(String, bool)]) -> Option<&str> {
+    let mut choices = found.iter().filter_map(|(name, local)| {
+        if !local {
+            return None;
+        }
+        let (provider, id) = split(name)?;
+        let base = reqwest::Url::parse(&provider.base).ok()?;
+        loopback_chat(&provider.id, base.host_str()?, &id).then_some(name.as_str())
+    });
+    let only = choices.next()?;
+    choices.next().is_none().then_some(only)
+}
+
+fn loopback_chat(provider: &str, host: &str, id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    matches!(provider, "ollama" | "lmstudio")
+        && matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+        && !id.is_empty()
+        && !id.chars().any(char::is_control)
+        && !["cloud", "embed", "rerank", "whisper"]
+            .iter()
+            .any(|word| lower.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_never_spends_a_key_or_guesses_between_models() {
+        assert!(loopback_chat("ollama", "127.0.0.1", "coder:3b"));
+        assert!(!loopback_chat("ollama", "server.example", "coder:3b"));
+        assert!(!loopback_chat("local-8000", "localhost", "coder"));
+        assert!(!loopback_chat("ollama", "localhost", "coder:cloud"));
+        assert!(!loopback_chat("lmstudio", "localhost", "text-embedding"));
+        assert!(startup_model(&[("ollama/a".into(), true), ("ollama/b".into(), true)]).is_none());
+        assert!(startup_model(&[("ollama/a".into(), false)]).is_none());
+    }
 
     #[test]
     fn reads_a_models_window_under_each_providers_name_for_it() {

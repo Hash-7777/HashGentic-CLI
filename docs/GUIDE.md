@@ -74,8 +74,9 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   models write in their text, in any of the usual styles, are understood, and arguments
   spelt another usual way are put right before the tool runs. A small local model is given
   the tools a coding task needs (office, web, picture and memory tools only when the request
-  speaks of them) and a few plain rules; a greeting gets no tools at all. The files its request
-  names come with the request, a change it writes in its answer instead of making it is made
+  speaks of them) and a few plain rules; a greeting gets no tools at all. Named files are included whole within the preload budget
+  (4,096 bytes for tiny models and 8,000 for small ones). Larger files remain accessible
+  through `read_file`. A change it writes in its answer instead of making it is made
   for it as an ordinary edit, a reply that keeps repeating itself is stopped, and when the
   request is about tests they are run before the run ends: a claim that they pass is checked,
   and a run that could not make them pass says "Not proven".
@@ -93,7 +94,7 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   computer or anywhere; its models appear in `/model` as `<name>/<model>`.
 - **Any model id:** type it in the `/model` list, like `openrouter/some-lab/new-model`, and
   it is used as typed.
-- **Cloud:** open `/model` (it opens by itself the first time), pick a provider's
+- **Cloud:** open `/model`, pick a provider's
   **add your key** row and paste the key; its models appear in the same list. Keys from the
   environment (`OPENAI_API_KEY` and the like) work too. Also
   Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot, Cerebras and xAI.

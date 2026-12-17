@@ -30,7 +30,7 @@ pub fn billions_from_name(name: &str) -> Option<f64> {
     let n = name.to_lowercase();
     let b = n.as_bytes();
     let mut best: Option<f64> = None;
-    for (i, _) in n.match_indices('b') {
+    for (i, unit) in n.match_indices(['b', 'm']) {
         // The number just before the b, and an expert count like 8x7b.
         let mut j = i;
         while j > 0 && (b[j - 1].is_ascii_digit() || b[j - 1] == b'.') {
@@ -62,7 +62,7 @@ pub fn billions_from_name(name: &str) -> Option<f64> {
             continue;
         }
         if let Ok(v) = n[j..i].parse::<f64>() {
-            let v = v * experts;
+            let v = v * experts / if unit == "m" { 1000.0 } else { 1.0 };
             best = Some(best.map_or(v, |b: f64| b.max(v)));
         }
     }
@@ -249,32 +249,36 @@ pub const DEVICE_TOOLS: &[&str] = &[
 
 pub const MOTION_TOOLS: &[&str] = &["film_render", "film_voice", "motion_guide"];
 
-fn about_motion(request: &str) -> bool {
-    request.split(|c: char| !c.is_alphanumeric()).any(|word| {
-        [
-            "film",
-            "films",
-            "movie",
-            "video",
-            "animation",
-            "mp4",
-            "ffmpeg",
-            "narration",
-            "voiceover",
-            "voice",
-            "narrate",
-            "voiceovers",
-            "tts",
-            "3d",
-        ]
-        .iter()
-        .any(|keyword| word.eq_ignore_ascii_case(keyword))
-    }) || request.to_ascii_lowercase().contains("motion graphics")
+// A WAV audition needs the narrator, without scene schemas or a movie encoder.
+fn media_needs(request: &str) -> (bool, bool) {
+    let text = request.to_ascii_lowercase();
+    let mut film = text.contains("motion graphic") || text.contains("motion design");
+    let mut voice = text.contains("read aloud") || text.contains("text to speech");
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        match word {
+            "film" | "films" | "movie" | "video" | "animation" | "animate" | "mp4" | "ffmpeg" | "3d" | "webm"
+            | "storyboard" | "reel" | "gif" => film = true,
+            "narration" | "voiceover" | "voice" | "narrate" | "voiceovers" | "tts" | "voices" | "narrator" | "wav"
+            | "dubbing" => voice = true,
+            _ => {}
+        }
+    }
+    (film, voice)
+}
+
+/// Maximum bytes of named file content to preload. Larger files remain readable on demand.
+pub fn attachment_limit(size: Size) -> usize {
+    match size {
+        Size::Tiny => 4096,
+        Size::Small => 8000,
+        Size::Large => 16000,
+    }
 }
 
 /// The tools a model of this size is given for this request.
 pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
-    let motion = about_motion(request);
+    let (film, voice) = media_needs(request);
+    let motion = film || voice;
     if size == Size::Large {
         // Every tool but those for the computer and its devices, which come
         // only when the conversation is about them: a coding request does not
@@ -301,9 +305,11 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
             keep.extend_from_slice(tools);
         }
     }
-    if motion {
+    if film {
         keep.extend_from_slice(MOTION_TOOLS);
         keep.push("install_tool");
+    } else if voice {
+        keep.push("film_voice");
     }
     specs.into_iter().filter(|s| keep.contains(&s.name)).collect()
 }
@@ -377,6 +383,23 @@ mod tests {
         assert_eq!(billions_from_name("codellama"), None);
         assert_eq!(billions_from_label("7.6B"), Some(7.6));
         assert!((billions_from_label("494.03M").unwrap() - 0.494).abs() < 0.001);
+    }
+
+    #[test]
+    fn small_narration_skips_rendering_but_mixed_tasks_keep_it() {
+        for size in [Size::Tiny, Size::Small] {
+            for request in ["Read aloud", "Make a WAV", "adjust the voices", "Narrate this"] {
+                let tools = tools_for(size, request, crate::harness::tool_specs());
+                assert!(tools.iter().any(|t| t.name == "film_voice"));
+                assert!(!tools
+                    .iter()
+                    .any(|t| matches!(t.name, "film_render" | "motion_guide" | "install_tool")));
+            }
+            let tools = tools_for(size, "animate a logo with a narrator", crate::harness::tool_specs());
+            assert!(MOTION_TOOLS.iter().all(|name| tools.iter().any(|t| t.name == *name)));
+        }
+        assert_eq!(billions_from_name("local-360M-instruct"), Some(0.36));
+        assert!(attachment_limit(Size::Tiny) < attachment_limit(Size::Small));
     }
 
     #[test]

@@ -30,7 +30,7 @@
 
 Ask HashGentic to fix a bug, turn a release into a motion graphic, or record a voiceover from a script. You can review the code, the frames and the narration in the same project.
 
-Bring a local model or connect a cloud provider with your own key. The agent asks before making changes by default. The standalone narrator works offline with a voice pack, even without a chat model.
+Run `hashgentic -C .` to open the current project. Review changes before they land. Use `/model` to switch between local and cloud models.
 
 ## Quick start
 
@@ -41,36 +41,13 @@ Choose one archive for your system. On macOS and Linux, use the folder for your 
 | [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-macos.tar.gz) | [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-linux.tar.gz) | [Download .zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-windows.zip) |
 | Apple silicon or Intel | ARM64 or x86-64 | x86-64 |
 
-The builds are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.2.5.md) for manual installation and verification.
+The [v1.2.5 binaries](docs/release-notes/v1.2.5.md) are unsigned and macOS builds are unnotarized. The new first-run, narration and export features described below are on `main` and will ship in the next release.
 
-<details>
-<summary><b>Install or update from the terminal</b></summary>
+### First run
 
-The installers download the latest release, check its SHA-256 digest and print the install path. You may need to reopen your terminal.
+The agent needs a local language model or a cloud API key. On first launch with one eligible local model in Ollama or LM Studio, HashGentic selects it for the session. With multiple choices, pick one from the list.
 
-**macOS and Linux**
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
-```
-
-**Windows PowerShell**
-
-```powershell
-irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
-```
-
-To uninstall, remove the executable at the printed path. Keep `~/.hashgentic/` to retain your settings and history.
-
-</details>
-
-Open a terminal in your project and run the following command.
-
-```sh
-hashgentic -C .
-```
-
-Choose a model on first launch. For local work, start [Ollama](https://ollama.com) or LM Studio and select an available model. For cloud work, choose **add your key** under your provider.
+On small local models, HashGentic limits how much file content it loads up front and selects tools for the task. A voice request gets the narrator without the film editor. Ask for a narrated film and it brings in both.
 
 ## Code you can review
 
