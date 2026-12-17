@@ -4,6 +4,7 @@ pub mod browser;
 pub mod check;
 pub mod direction;
 pub mod encode;
+pub mod guide;
 pub mod presets;
 pub mod render;
 pub mod serve;

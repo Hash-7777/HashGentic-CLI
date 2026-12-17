@@ -1,0 +1,2 @@
+Define what the viewer should be able to explain back. Sketch the final diagram first. Assign stable positions and names, then reveal only what each sentence needs. Draw the path in the direction of flow before highlighting the destination. Move the existing object when its state changes.
+Use one concrete example from start to finish. Keep units and axes visible. Check the halfway frame with the voice muted and the narration with the picture hidden. End with the initial question answered by a visible change.

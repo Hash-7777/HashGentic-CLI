@@ -247,7 +247,7 @@ pub const DEVICE_TOOLS: &[&str] = &[
     "install_tool",
 ];
 
-pub const MOTION_TOOLS: &[&str] = &["film_render", "film_voice"];
+pub const MOTION_TOOLS: &[&str] = &["film_render", "film_voice", "motion_guide"];
 
 fn about_motion(request: &str) -> bool {
     request.split(|c: char| !c.is_alphanumeric()).any(|word| {
