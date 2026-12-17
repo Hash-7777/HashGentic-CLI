@@ -208,8 +208,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             schema: obj(json!({ "kind": { "type": "string" }, "host": { "type": "string" }, "action": { "type": "string" }, "value": { "type": "string" } }), &["kind", "host", "action"]) },
         ToolSpec { name: "motion_guide", description: "Read one local filmmaking chapter when planning, composing, narrating or reviewing a film. Start with brief for a new film.".into(),
             schema: obj(json!({"chapter":{"type":"string","enum":crate::motion::guide::names()}}), &["chapter"]) },
-        ToolSpec { name: "film_render", description: "Prepare a dedicated film folder (mode setup, include brief and take for art direction), review selected seconds with frame checks (stills), or encode it with live progress (preview or final). Edit index.html to define window.__film using the starter page. For preview or final, pass optional WAV audio and frames [first, end) to encode just one span. Final also accepts a format. Use a dedicated folder with film assets only.".into(),
-            schema: obj(json!({ "folder": { "type": "string" }, "mode": { "type": "string", "enum": ["setup", "stills", "preview", "final"] }, "brief": {"type":"string"}, "take":{"type":"integer","minimum":1,"maximum":u32::MAX}, "times": { "type": "array", "items": { "type": "number" } }, "frames": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }, "format": { "type": "string" }, "fps": { "type": "integer" }, "name": { "type": "string" }, "audio": { "type": "string" } }), &["folder", "mode"]) },
+        ToolSpec { name: "film_render", description: "Prepare a dedicated film folder (mode setup, include brief and take for art direction), review selected seconds with frame checks (stills), or encode it with live progress (preview or final). For stills, optional expected lists one object per time with fields to match in state(t). Edit index.html to define window.__film using the starter page. For preview or final, pass optional WAV audio and frames [first, end) to encode just one span. Final also accepts a format. Use a dedicated folder with film assets only.".into(),
+            schema: obj(json!({ "folder": { "type": "string" }, "mode": { "type": "string", "enum": ["setup", "stills", "preview", "final"] }, "brief": {"type":"string"}, "take":{"type":"integer","minimum":1,"maximum":u32::MAX}, "times": { "type": "array", "items": { "type": "number" } }, "expected": {"type":"array","maxItems":12,"items":{"type":"object","minProperties":1}}, "frames": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 }, "format": { "type": "string" }, "fps": { "type": "integer" }, "name": { "type": "string" }, "audio": { "type": "string" } }), &["folder", "mode"]) },
         ToolSpec { name: "film_voice", description: "First call with {} to ask the person for language and accent. Then pass their exact voice code, matching script, new WAV path and optional pace (0.80–1.20). Optional line prefixes [warm], [calm], [excited], [curious], [surprised], [hesitant], [relieved], [sad], [urgent] or [neutral] persist until changed. Write spoken reactions in the selected language. No sound effects. Audition before final delivery.".into(),
             schema: obj(json!({ "path": { "type": "string" }, "script": { "type": "string" }, "voice": { "type": "string", "enum": ["en-us", "en-gb", "es-es", "it-it"] }, "pace": { "type": "number", "minimum": 0.8, "maximum": 1.2 } }), &[]) },
         ToolSpec { name: "install_tool", description: "Offer to install a helper program: adb for Android TV, pyatv for Apple TV, or ffmpeg for film encoding.".into(),
@@ -2555,6 +2555,10 @@ impl Run {
                     "Supply up to twelve seconds to review, including the first frame and key transitions.".into(),
                 );
             }
+            let expected = call.args.get("expected");
+            if let Some(value) = expected {
+                crate::motion::check::validate_expected(value, times.len())?;
+            }
             let id = self.step_start(StepKind::Check, &format!("{shown} stills"));
             let result = async {
                 let stills = render::stills(&folder, preset, &times)
@@ -2564,7 +2568,10 @@ impl Run {
                     .iter()
                     .map(|still| crate::media::picture(&still.png, &format!("{:.3}s", still.time)))
                     .collect::<Result<Vec<_>, _>>()?;
-                let review = render::review_samples(&stills, preset).map_err(|e| e.to_string())?;
+                let mut review = render::review_samples(&stills, preset).map_err(|e| e.to_string())?;
+                if let Some(value) = expected {
+                    review.push_str(&crate::motion::check::compare_states(&stills, value, preset.fps())?);
+                }
                 Ok::<_, String>((pictures, review))
             }
             .await;

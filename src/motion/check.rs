@@ -327,6 +327,40 @@ fn transitions(report: &mut Report, doc: &Value) {
     }
 }
 
+pub(crate) fn validate_expected(value: &Value, count: usize) -> std::result::Result<(), String> {
+    if !value.as_array().is_some_and(|items| {
+        items.len() == count
+            && (1..=12).contains(&count)
+            && items
+                .iter()
+                .all(|item| item.as_object().is_some_and(|obj| !obj.is_empty()))
+    }) {
+        return Err("Give one nonempty expected state object per sample time.".into());
+    }
+    Ok(())
+}
+
+/// Compare selected fields independently of render order. No inference between samples.
+pub(crate) fn compare_states(stills: &[Still], expected: &Value, fps: u32) -> std::result::Result<String, String> {
+    validate_expected(expected, stills.len())?;
+    let mut samples: Vec<_> = stills.iter().zip(array(expected)).enumerate().collect();
+    samples.sort_by(|(_, (a, _)), (_, (b, _))| a.time.total_cmp(&b.time));
+    for (index, (still, want)) in samples {
+        let Some(fields) = want.as_object() else { unreachable!() };
+        for (key, value) in fields {
+            if still.state.get(key) != Some(value) {
+                let label = key.chars().filter(|c| !c.is_control()).take(48).collect::<String>();
+                let frame = (still.time * f64::from(fps)).round() as u64;
+                return Ok(format!("\nFirst sampled state mismatch at {:.4}s (nearest frame {frame}, sample {}, field {label:?}). Compare the picture with the brief and inspect adjacent frames.",still.time,index+1));
+            }
+        }
+    }
+    Ok(format!(
+        "\nDeclared state matched at {} sample times. Check the pixels separately.",
+        stills.len()
+    ))
+}
+
 fn statements(report: &mut Report, doc: &Value, stills: &[Still]) {
     for (i, rule) in array(&doc["statements"]).iter().enumerate() {
         let mut at = 0.;
@@ -488,6 +522,34 @@ mod tests {
             state: json!({}),
         }
     }
+    #[test]
+    fn reorder_preserves_checks_and_reports_earliest_bad_sample() {
+        let expected = json!([
+            {"order":"ABC","checked":[]},
+            {"order":"ABC","checked":["A"]},
+            {"order":"BAC","checked":["A"]},
+            {"order":"BAC","checked":["A"]}
+        ]);
+        let mut frames: Vec<_> = (0..4)
+            .map(|i| {
+                let mut f = frame(i as f64 * 2., 0);
+                f.state = expected[i].clone();
+                f.state["extra"] = json!(true);
+                f
+            })
+            .collect();
+        assert!(compare_states(&frames, &expected, 60).unwrap().contains("matched at 4"));
+        frames[2].state["checked"] = json!(["A", "B"]);
+        frames[3].state["order"] = json!("ABC");
+        frames.reverse();
+        let reversed = Value::Array(array(&expected).iter().rev().cloned().collect());
+        let report = compare_states(&frames, &reversed, 60).unwrap();
+        assert!(report.contains("frame 240") && report.contains("checked"));
+        assert!(validate_expected(&json!([{}]), 1).is_err());
+        assert!(validate_expected(&expected, 3).is_err());
+        assert!(validate_expected(&json!(null), 4).is_err());
+    }
+
     #[test]
     fn sampled_review_flags_declared_issues_without_inventing_holds() {
         let mut still = frame(4., 0);

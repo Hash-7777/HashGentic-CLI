@@ -307,6 +307,10 @@ async fn renders_4k_by_supersampling() {
     let p = Preset::new("landscape-4k", (1920, 1080), 30).unwrap();
     let stills = super::render::stills(&dir.0, p, &[0.75, 0.0, 0.75]).await.unwrap();
     assert_eq!(stills[0].state["ms"], 750);
+    let expected = serde_json::json!([{"ms":750},{"ms":0},{"ms":750}]);
+    assert!(super::check::compare_states(&stills, &expected, p.fps())
+        .unwrap()
+        .contains("matched at 3"));
     assert_eq!(stills[0].png, stills[2].png);
     assert_ne!(stills[0].png, stills[1].png);
     let img = image::load_from_memory(&stills[0].png).unwrap();

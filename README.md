@@ -85,7 +85,7 @@ These terminal examples come from [the screen renderer](tests/readme_art.rs).
 
 **Compose.** HashGentic prepares a local canvas page. Use its drawing kit for timed text, layered artwork, easing and camera moves. Compose the vertical version separately so the subject stays legible.
 
-**Review.** Pick stills around the reveal or preview a short frame range. **On main**, a brief and take number can suggest a palette, typography, tempo and camera moves. Sampled frame checks use the image and declared text boxes and effects.
+**Review.** Pick stills around the reveal or preview a short frame range. **On main**, a brief and take number can suggest a palette, typography, tempo and camera moves. Sampled frame checks use the image and declared text boxes and effects. Supply expected states for the chosen times to flag the first sampled mismatch, such as a checked item losing its check when a list moves.
 
 **Export.** Choose from 14 presets, including 1080p, 4K, vertical, square, transparent ProRes, WebM and GIF. A supported browser renders frames locally. `ffmpeg` encodes the movie. Add a local WAV for sound, follow progress in the terminal and press `Ctrl+K` to cancel.
 
