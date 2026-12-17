@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 — 17 December 2026
+
+- Motion prepares timed film pages, reviews stills, previews frame ranges and exports
+  versioned video with 14 presets, optional WAV audio and frame progress.
+- Offline narration runs inside HashGentic with verified voice packs for US and British
+  English, Spanish from Spain and Italian. Pace is adjustable and the WAV is mastered
+  at 48 kHz, 24-bit stereo.
+- The active checklist and permission level stay visible during long runs, and a
+  declined outside-sandbox retry stays declined for that command and folder in the run.
+
 ## 1.1.1 — 17 December 2026
 
 - The installers fetch the latest full release (never a test version), find it even when
