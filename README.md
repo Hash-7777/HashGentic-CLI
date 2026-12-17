@@ -19,9 +19,9 @@
 
 <img src="docs/assets/hero.svg" width="100%" alt="Two HashGentic terminal views showing a code change and the voice language and accent picker.">
 
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-macos.tar.gz"><img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&amp;logo=apple&amp;logoColor=ffffff"></a>
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-linux.tar.gz"><img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&amp;logo=linux&amp;logoColor=ffffff"></a>
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-macos.tar.gz"><img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&amp;logo=apple&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-linux.tar.gz"><img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&amp;logo=linux&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
 <a href="#motion-graphics"><img alt="Motion graphics" src="https://img.shields.io/badge/Motion%20graphics-373e47?style=flat-square&amp;logo=ffmpeg&amp;logoColor=ffffff"></a>
 <a href="#offline-voice"><img alt="Offline voice" src="https://img.shields.io/badge/Offline%20voice-373e47?style=flat-square&amp;logo=audiomack&amp;logoColor=ffffff"></a>
 <a href="#build-from-source"><img alt="Build from source" src="https://img.shields.io/badge/Build%20from%20source-373e47?style=flat-square&amp;logo=rust&amp;logoColor=ffffff"></a>
@@ -38,10 +38,10 @@ Choose one archive for your system. On macOS and Linux, use the folder for your 
 
 | macOS | Linux | Windows |
 | :---: | :---: | :---: |
-| [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-macos.tar.gz) | [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-linux.tar.gz) | [Download .zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.1/hashgentic-v1.2.1-windows.zip) |
+| [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-macos.tar.gz) | [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-linux.tar.gz) | [Download .zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.5/hashgentic-v1.2.5-windows.zip) |
 | Apple silicon or Intel | ARM64 or x86-64 | x86-64 |
 
-The builds are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.2.1.md) for manual installation and verification.
+The builds are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.2.5.md) for manual installation and verification.
 
 <details>
 <summary><b>Install or update from the terminal</b></summary>
@@ -72,8 +72,6 @@ hashgentic -C .
 
 Choose a model on first launch. For local work, start [Ollama](https://ollama.com) or LM Studio and select an available model. For cloud work, choose **add your key** under your provider.
 
-> **Release or source?** The v1.2.1 downloads include coding, film export and offline narration. Features marked **main** below require a [source build](#build-from-source).
-
 ## Code you can review
 
 > Find out why the cart total changes after a refresh. Reproduce it with a test, show me the patch and run the checkout tests.
@@ -91,17 +89,17 @@ The two windows at the top and these examples use sample project data drawn by [
 
 </details>
 
-**On main**, the agent uses a JavaScript project's package manager declaration or lockfile to select its test command. For repository work it gets guidance on inspecting staged changes, preserving unrelated edits and checking CI against the exact commit.
+The agent uses a JavaScript project's package manager declaration or lockfile to select its test command. For repository work it gets guidance on inspecting staged changes, preserving unrelated edits and checking CI against the exact commit.
 
 ## Motion graphics
 
 > Turn the release into a 15-second film. Start with the finished feature, follow one interaction and end on the release name. Show me the first cut before exporting a vertical version.
 
-**On main**, the agent can consult 16 short filmmaking chapters as it works, from planning the opening shot to checking the final mix.
+The agent can consult 16 short filmmaking chapters as it works, from planning the opening shot to checking the final mix.
 
 **Compose.** HashGentic prepares a local canvas page. Use its drawing kit for timed text, layered artwork, easing and camera moves. Compose the vertical version separately so the subject stays legible.
 
-**Review.** Pick stills around the reveal or preview a short frame range. **On main**, a brief and take number can suggest a palette, typography, tempo and camera moves. Sampled frame checks use the image and declared text boxes and effects. Supply expected states for the chosen times to flag the first sampled mismatch, such as a checked item losing its check when a list moves.
+**Review.** Pick stills around the reveal or preview a short frame range. A brief and take number can suggest a palette, typography, tempo and camera moves. Sampled frame checks use the image and declared text boxes and effects. Supply expected states for the chosen times to flag the first sampled mismatch, such as a checked item losing its check when a list moves.
 
 **Export.** Choose from 14 presets, including 1080p, 4K, vertical, square, transparent ProRes, WebM and GIF. A supported browser renders frames locally. `ffmpeg` encodes the movie. Add a local WAV for sound, follow progress in the terminal and press `Ctrl+K` to cancel.
 
@@ -131,7 +129,7 @@ The CLI reports loudness and true peak. Mastering targets −14 LUFS with a −1
 
 </details>
 
-### Direct the performance on main
+### Direct the performance
 
 The interactive agent asks for the language and accent before synthesis. The CLI requires `--voice`. The narrator adds pauses for questions, ellipses and paragraphs, and softens strong sibilants before mastering.
 

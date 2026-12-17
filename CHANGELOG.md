@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.5 — 17 December 2026
+
+- **Direct a voice.** Choose the language and accent before the first take. Use a cue like `[curious]` or `[relieved]` at the start of a line to guide timing. Reset with `[neutral]`. The CLI now requires `--voice` for auditions.
+- **Keep reactions together.** Short interjections can flow into the rest of a line. Directed US English softens stress on linked words. The Rust narrator keeps the original playback rate throughout each take.
+- **Review a cut.** Ask for a palette and camera moves, consult the filmmaking guide or check expected scene states at selected frames. Frame checks cover the times you specify.
+- **Work with the repository.** The agent checks package manager declarations and lockfiles when choosing JavaScript test commands. Git guidance covers reviewing staged changes and matching CI results to a commit.
+
 ## 1.2.1 — 17 December 2026
 
 - Display the running version beside HashGentic in the live terminal header.
