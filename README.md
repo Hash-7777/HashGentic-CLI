@@ -18,7 +18,7 @@ One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemet
 <img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&logo=apple&logoColor=c9d1d9">
 <img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square&logo=windows&logoColor=c9d1d9">
 <img alt="Written in Rust" src="https://img.shields.io/badge/Rust-2d333b?style=flat-square&logo=rust&logoColor=c9d1d9">
-<img alt="Version 1.2.0" src="https://img.shields.io/badge/v1.2.0-2d333b?style=flat-square">
+<img alt="Version 1.2.1" src="https://img.shields.io/badge/v1.2.1-2d333b?style=flat-square">
 <a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Total downloads" src="https://img.shields.io/github/downloads/Hash-7777/HashGentic-CLI/total?style=flat-square&label=downloads&color=2d333b&labelColor=2d333b&logo=github&logoColor=c9d1d9"></a>
 
 </div>
@@ -69,7 +69,7 @@ hashgentic --voice en-gb --voice-pace 0.95 --voice-sample script.txt --voice-out
 
 Set `--voice-pace` from `0.80` to `1.20`. The result is centered 48 kHz, 24-bit stereo WAV. The mastering pass targets −14 LUFS with a −1 dBTP true-peak ceiling, and the CLI reports the measured levels. Use `--voice-pack /path/to/locale-folder` to choose a pack for one CLI run. Match the script language to the voice and audition unusual names before a final take.
 
-[Release notes and full changes since 1.1.1](docs/release-notes/v1.2.0.md)
+[What changed in v1.2.1](docs/release-notes/v1.2.1.md) · [Motion 1.2 release notes](docs/release-notes/v1.2.0.md)
 
 ## Built in Rust
 

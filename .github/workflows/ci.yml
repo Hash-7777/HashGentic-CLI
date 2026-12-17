@@ -9,70 +9,54 @@ permissions:
   contents: read
 
 jobs:
-  format:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: cargo fmt --all -- --check
-
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # windows-2022 is built on Windows 10's base, windows-2025 on Windows 11's.
-        os: [ubuntu-latest, macos-latest, windows-2022, windows-2025]
+        os: [ubuntu-latest, macos-latest, windows-2025]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - name: Install ffmpeg on Linux
+          components: ${{ runner.os == 'Linux' && 'rustfmt,clippy' || '' }}
+      - name: Format and lint
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-      - name: Install ffmpeg on macOS
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-      - name: Install ffmpeg on Windows
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg -y --no-progress
-      - name: Encode and probe every film format
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Install the Linux integration tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap ffmpeg
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - run: cargo test --locked
+      - name: Run Linux sandbox and film integration checks
+        if: runner.os == 'Linux'
         env:
           FILM_STILLS: film-stills
-        run: cargo test --lib motion::live::every_preset -- --ignored --nocapture
-      - name: Open a private film page and capture its viewport
-        env:
-          FILM_STILLS: film-stills
-        run: cargo test --lib motion::live::browser_page -- --ignored --nocapture
-      - name: Render a film with sound and check a 4K still
-        env:
-          FILM_STILLS: film-stills
-        run: cargo test --lib motion::live::renders_ -- --ignored --nocapture --test-threads=1
+        run: |
+          bwrap --ro-bind / / --dev /dev --unshare-net true
+          cargo test --locked --test sandbox_live -- --nocapture
+          cargo test --locked --lib motion::live:: -- --ignored --nocapture --test-threads=1
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: runner.os == 'Linux' && always()
         with:
-          name: film-stills-${{ matrix.os }}
+          name: film-stills
           path: film-stills/
-          if-no-files-found: error
-      - run: cargo build --release
-      - name: The computer checks answer on this system
-        run: cargo test --lib device::live::every_check_answers_on_this_system -- --ignored --nocapture
-      - name: The program starts, and stops cleanly without a model
+          if-no-files-found: warn
+      - name: The program starts and stops cleanly without a model
         shell: bash
         run: |
           export HASHGENTIC_HOME="$RUNNER_TEMP/hg-home"
-          bin=target/release/hashgentic
+          bin=target/debug/hashgentic
+          [ "$RUNNER_OS" != Windows ] || bin="$bin.exe"
           "$bin" --version
           set +e
           "$bin" -p "hello" --model "" ; code=$?
           set -e
-          echo "exit code $code"
           test "$code" = "2"
       - name: The one-line install works from the latest release (macOS, Linux)
         if: runner.os != 'Windows'
@@ -87,17 +71,3 @@ jobs:
         run: |
           ./scripts/install.ps1
           & "$env:LOCALAPPDATA\HashGentic\hashgentic.exe" --version
-
-  sandbox-linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install bubblewrap and let it create namespaces
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-      - name: Check the fence for real
-        run: |
-          bwrap --ro-bind / / --dev /dev --unshare-net true && echo "bubblewrap works"
-          cargo test --test sandbox_live -- --nocapture

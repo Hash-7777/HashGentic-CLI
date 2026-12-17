@@ -36,6 +36,17 @@ fn shot(app: &mut App, w: u16, h: u16) -> String {
     format!("{}", t.backend())
 }
 
+#[test]
+fn the_version_is_visible_in_the_live_inline_header() {
+    let mut app = app();
+    let mut terminal = Terminal::new(TestBackend::new(38, 10)).unwrap();
+    terminal.draw(|frame| ui::draw_inline(frame, &mut app)).unwrap();
+    assert!(terminal
+        .backend()
+        .to_string()
+        .contains(concat!("HashGentic v", env!("CARGO_PKG_VERSION"))));
+}
+
 fn plan() -> Vec<PlanItem> {
     vec![
         PlanItem {

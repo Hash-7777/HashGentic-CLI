@@ -66,14 +66,19 @@ fn meter(t: &Theme, used: u64, window: u64, cells: usize) -> Vec<Span<'static>> 
 }
 
 /// The two header rows and the rule under them.
-pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
-    let t = &app.theme;
-    let left = vec![
+fn brand(t: &crate::theme::Theme) -> Vec<Span<'static>> {
+    vec![
         Span::raw("  "),
         Span::styled("#", t.gold_bright()),
         Span::raw("  "),
         Span::styled("HashGentic", t.strong()),
-    ];
+        Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), t.dim()),
+    ]
+}
+
+pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let left = brand(t);
     // The right side gives way piece by piece rather than all at once: the
     // place word first, then a shorter context bar, then the model's name is
     // cut from its start (its end tells models apart).
@@ -119,9 +124,12 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
         }
         right = build(place, cells, None);
     }
-    if !fits(&right) {
+    if !fits(&right) && width >= 64 {
         let others: usize = build(false, 8, Some(0)).iter().skip(1).map(|s| w(&s.content)).sum();
         right = build(false, 8, Some(room.saturating_sub(others)));
+    }
+    if !fits(&right) {
+        right.clear();
     }
     let folder = app.cwd.display().to_string();
     let home = home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
@@ -229,7 +237,13 @@ fn graphs(app: &App, width: u16) -> Vec<Span<'static>> {
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     if area.width < 20 || area.height < 8 {
-        f.render_widget(Paragraph::new("HashGentic needs a larger window."), area);
+        f.render_widget(
+            Paragraph::new(vec![
+                Line::from(brand(&app.theme)),
+                Line::from("Enlarge the terminal to use the agent."),
+            ]),
+            area,
+        );
         return;
     }
     let header = header_lines(app, area.width);
@@ -251,8 +265,11 @@ pub fn draw_inline(f: &mut Frame, app: &mut App) {
     if area.width < 20 || area.height < 6 {
         return;
     }
-    let from = app.flushed;
-    draw_body(f, app, area, 0, from);
+    f.render_widget(
+        Paragraph::new(Line::from(brand(&app.theme))),
+        Rect { height: 1, ..area },
+    );
+    draw_body(f, app, area, 1, app.flushed);
 }
 
 fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usize) {
@@ -373,7 +390,7 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usiz
                 &title,
                 &shown,
                 (*selected).min(items.len().saturating_sub(1)),
-                "type to narrow    enter use it, or add a key    esc close",
+                "type to narrow    enter select    ctrl+r refresh    esc close",
             );
         }
         Overlay::KeyEntry { provider, input, .. } => {

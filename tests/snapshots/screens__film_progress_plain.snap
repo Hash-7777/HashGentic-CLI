@@ -1,9 +1,8 @@
 ---
 source: tests/screens.rs
-assertion_line: 527
 expression: "shot(&mut a, 38, 18)"
 ---
-"  #  HashGentic       #-------   14%  "
+"  #  HashGentic v1.2.1                "
 "     /work/shop               manual  "
 "  ----------------------------------  "
 "                                      "

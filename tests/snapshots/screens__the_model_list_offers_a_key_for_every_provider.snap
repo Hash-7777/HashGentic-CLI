@@ -2,7 +2,7 @@
 source: tests/screens.rs
 expression: s
 ---
-"  #  HashGentic                          no model yet: /model      context  ━━──────────────   14%  "
+"  #  HashGentic v1.2.1                   no model yet: /model      context  ━━──────────────   14%  "
 "     /work/shop                                                                             manual  "
 "  ────────────────────────────────────────────────────────────────────────────────────────────────  "
 "                                                                                                    "
@@ -21,7 +21,7 @@ expression: s
 "                                                                                                    "
 "     models (0 found):                                                                              "
 "                                                                                                    "
-"   ›                         no local models: start Ollama or LM Studio and open this list again    "
+"   ›  Local discovery        start Ollama or LM Studio; Ctrl+R                                      "
 "      OpenAI                 add your key                                                           "
 "      Anthropic              add your key                                                           "
 "      Google Gemini          add your key                                                           "
@@ -35,7 +35,7 @@ expression: s
 "      Tavily (web search)    add a key (optional)                                                   "
 "      Brave (web search)     add a key (optional)                                                   "
 "                             any other server: type /endpoint <name> <url> [key]                    "
-"     type to narrow    enter use it, or add a key    esc close                                      "
+"     type to narrow    enter select    ctrl+r refresh    esc close                                  "
 "                                                                                                    "
 "  ────────────────────────────────────────────────────────────────────────────────────────────────  "
 "                                                                                                    "

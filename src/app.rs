@@ -1263,10 +1263,7 @@ impl App {
         // When the lookups are done and nothing runs on this computer, say how to get local models.
         let looked = !matches!(self.overlay, Overlay::Models { list: None, .. });
         if looked && !list.iter().any(|(_, local)| *local) {
-            out.push((
-                "info:local".into(),
-                "no local models: start Ollama or LM Studio and open this list again".into(),
-            ));
+            out.push(("info:local".into(), "start Ollama or LM Studio; Ctrl+R".into()));
         }
         // Every provider, with its key: add one here and its models appear.
         for (id, ..) in crate::model::CLOUD {
@@ -1317,6 +1314,8 @@ impl App {
                     .map(|c| c.1.to_string())
                     .unwrap_or_else(|| p.to_string()),
             }
+        } else if id == "info:local" {
+            "Local discovery".into()
         } else if id.starts_with("info:") {
             "  ".into()
         } else {
@@ -1369,6 +1368,12 @@ impl App {
             return;
         };
         let for_backup = *for_backup;
+        if k.code == KeyCode::Char('r') && k.modifiers.contains(KeyModifiers::CONTROL) {
+            if list.is_some() {
+                self.open_models_for(for_backup);
+            }
+            return;
+        }
         match k.code {
             KeyCode::Esc => self.overlay = Overlay::None,
             KeyCode::Up => *selected = selected.saturating_sub(1),

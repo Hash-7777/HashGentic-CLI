@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.1 — 17 December 2026
+
+- Display the running version beside HashGentic in the live terminal header.
+- Refresh the model picker with Ctrl+R after starting a local model server. Closing the
+  terminal uses the selected Ollama model's normal quit cleanup.
+- Start on the Desktop when no project is selected. Choose a project with `-C`.
+- Scope automatic project tests to relevant edits and explicit requests. Reuse valid test
+  results and avoid immediately repeating a failure on an unchanged project.
+- Publish one app archive each for Linux, macOS, and Windows. Keep all five architecture
+  builds, check GitHub's published digest, and support installers for older releases.
+- Run the core CI suite on three operating systems and run the complete live Motion suite
+  and sandbox checks once on Linux.
+
 ## 1.2.0 — 17 December 2026
 
 - Motion prepares timed film pages, reviews stills, previews frame ranges and exports

@@ -1,6 +1,6 @@
 [package]
 name = "hashgentic"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 rust-version = "1.85"
 description = "A local-first coding agent for your terminal: it plans, edits your files under your permission, and proves the change with your own tests."

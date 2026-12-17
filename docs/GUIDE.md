@@ -99,6 +99,7 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, Moonshot, Cerebras and xAI.
   The model list comes from each provider, so it is never out of date. `/model` asks
   only the providers you gave a key to; your conversation goes only to the one you picked.
+  Press `Ctrl+R` in the picker after starting a local server to refresh the model list.
 
 
 ## Headless, for scripts
