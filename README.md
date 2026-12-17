@@ -129,7 +129,7 @@ One compiled executable runs the terminal interface, agent, scene tools and spee
 <details>
 <summary><b>More tools in the terminal</b></summary>
 
-Work with documents, spreadsheets, slides and PDFs. Inspect images, sample video frames with `ffmpeg`, search the web or investigate disk usage. The [user guide](docs/GUIDE.md) covers commands, model setup, themes and connected devices.
+Work with documents, spreadsheets, slides and PDFs. Inspect images, request up to twelve video timestamps per read with FFmpeg, search the web or investigate disk usage. The [user guide](docs/GUIDE.md) covers commands, model setup, themes and connected devices.
 
 </details>
 

@@ -85,57 +85,116 @@ pub fn ffmpeg() -> Option<PathBuf> {
     c.into_iter().find(|p| p.is_file())
 }
 
-/// A few frames spread over a video, as pictures.
+/// A few frames spread over the video, or requested instants in caller order.
 pub async fn frames(path: &Path, count: usize) -> Result<Vec<Picture>, String> {
-    let Some(ff) = ffmpeg() else {
-        return Err("ffmpeg is not installed, so video cannot be opened here. With ffmpeg installed, videos are read as frames.".into());
-    };
-    let dir = std::env::temp_dir().join(format!("hashgentic-frames-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    // Probe the length, then take frames evenly spaced through it.
-    let probe = tokio::process::Command::new(&ff)
-        .arg("-i")
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
-    let info = String::from_utf8_lossy(&probe.stderr).to_string();
-    let seconds = info
-        .split("Duration: ")
-        .nth(1)
-        .and_then(|d| d.split(',').next())
-        .and_then(|d| {
-            let p: Vec<f64> = d.trim().split(':').filter_map(|x| x.parse().ok()).collect();
-            (p.len() == 3).then(|| p[0] * 3600.0 + p[1] * 60.0 + p[2])
+    sample(path, count, None).await
+}
+
+pub fn video_times(value: &serde_json::Value) -> Result<Vec<f64>, String> {
+    let times = value
+        .as_array()
+        .filter(|v| (1..=12).contains(&v.len()))
+        .ok_or("Use one to twelve video times in seconds.")?;
+    times
+        .iter()
+        .map(|t| {
+            t.as_f64()
+                .filter(|t| *t >= 0. && t.is_finite())
+                .ok_or_else(|| "Video times must be nonnegative seconds.".to_string())
         })
-        .unwrap_or(10.0)
-        .max(0.5);
-    let count = count.clamp(1, 12);
-    let mut out = Vec::new();
-    for i in 0..count {
-        let at = seconds * (i as f64 + 0.5) / count as f64;
-        let file = dir.join(format!("f{i}.png"));
-        let ok = tokio::process::Command::new(&ff)
-            .args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{at:.2}"), "-i"])
-            .arg(path)
-            .args(["-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-y"])
-            .arg(&file)
-            .stdin(std::process::Stdio::null())
-            .status()
-            .await
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if ok {
-            if let Ok(b) = std::fs::read(&file) {
-                out.push(picture(&b, &format!("frame at {at:.1}s of {seconds:.1}s"))?);
-            }
-        }
+        .collect()
+}
+
+fn duration(info: &str) -> Option<f64> {
+    let parts = info.split_once("Duration: ")?.1.split(',').next()?.trim();
+    let mut fields = parts.split(':');
+    let h = fields.next()?.parse::<f64>().ok()?;
+    let m = fields.next()?.parse::<f64>().ok()?;
+    let s = fields.next()?.parse::<f64>().ok()?;
+    let seconds = h * 3600. + m * 60. + s;
+    (seconds.is_finite() && seconds > 0. && fields.next().is_none()).then_some(seconds)
+}
+
+pub(crate) async fn sample(path: &Path, count: usize, requested: Option<&[f64]>) -> Result<Vec<Picture>, String> {
+    let ff = ffmpeg().ok_or("Video sampling needs ffmpeg.")?;
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    if !path.is_file() {
+        return Err("Choose a local movie.".into());
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    let decoder = || {
+        let mut cmd = tokio::process::Command::new(&ff);
+        cmd.args([
+            "-hide_banner",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi",
+        ])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+        cmd
+    };
+    let wait = std::time::Duration::from_secs(30);
+    let probe = tokio::time::timeout(wait, decoder().arg("-i").arg(&path).output())
+        .await
+        .map_err(|_| "Video probe timed out.")?
+        .map_err(|e| e.to_string())?;
+    let seconds = duration(&String::from_utf8_lossy(&probe.stderr));
+    let count = count.clamp(1, 12);
+    let times: Vec<f64> = if let Some(samples) = requested {
+        if !(1..=12).contains(&samples.len())
+            || samples
+                .iter()
+                .any(|t| !t.is_finite() || *t < 0. || seconds.is_some_and(|end| *t >= end))
+        {
+            return Err("Supply up to twelve times inside the source video.".into());
+        }
+        samples.to_vec()
+    } else {
+        let length = seconds.ok_or("Could not measure video duration. Supply explicit times in seconds.")?;
+        (0..count).map(|i| length * (i as f64 + 0.5) / count as f64).collect()
+    };
+    let mut out = Vec::new();
+    for at in times {
+        // Pipe a single scaled picture. A seek is a request, not a measured presentation timestamp.
+        let frame = tokio::time::timeout(
+            wait,
+            decoder()
+                .args(["-v", "error", "-ss", &format!("{at:.6}"), "-i"])
+                .arg(&path)
+                .args([
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                    "-c:v",
+                    "png",
+                    "-f",
+                    "image2pipe",
+                    "pipe:1",
+                ])
+                .output(),
+        )
+        .await
+        .map_err(|_| "Frame sampling timed out.")?
+        .map_err(|e| e.to_string())?;
+        if !frame.status.success() || frame.stdout.is_empty() {
+            if requested.is_some() {
+                return Err(format!("No frame decoded for the requested seek at {at:.6}s."));
+            }
+            continue;
+        }
+        let length = seconds.map(|n| format!(" of {n:.3}s")).unwrap_or_default();
+        out.push(picture(
+            &frame.stdout,
+            &format!("requested video time {at:.6}s{length}"),
+        )?);
+    }
     if out.is_empty() {
-        return Err("no frame could be taken from this video".into());
+        return Err("No frame could be taken from this video.".into());
     }
     Ok(out)
 }
@@ -197,6 +256,17 @@ mod tests {
         );
         assert!(p.media_type == "image/png" || p.media_type == "image/jpeg");
         assert!(!p.data.is_empty());
+    }
+
+    #[test]
+    fn timestamp_requests_keep_order_and_avoid_invented_durations() {
+        use serde_json::json;
+        assert_eq!(duration("Duration: 01:02:03.25, start: 0"), Some(3723.25));
+        assert!(duration("Duration: N/A, start: 0").is_none());
+        assert_eq!(video_times(&json!([1.25, 0, 1.25])).unwrap(), [1.25, 0., 1.25]);
+        for bad in [json!([]), json!([-1]), json!(["1s"]), json!(vec![0; 13])] {
+            assert!(video_times(&bad).is_err());
+        }
     }
 
     #[test]

@@ -242,6 +242,11 @@ async fn renders_a_two_second_film() {
     let mut count = (0, 0);
     let movie = export.run(|n, total| count = (n, total)).await.unwrap();
     assert_eq!(count, (60, 60));
+    let pics = crate::media::sample(&movie, 3, Some(&[1., 0., 1.])).await.unwrap();
+    assert_eq!(pics.len(), 3);
+    assert_eq!(pics[0].data, pics[2].data);
+    assert_ne!(pics[0].data, pics[1].data);
+    assert!(crate::media::sample(&movie, 1, Some(&[3.])).await.is_err());
     let bytes = run(
         Path::new("ffprobe"),
         &["-v", "error", "-show_streams", "-show_format", "-of", "json"],

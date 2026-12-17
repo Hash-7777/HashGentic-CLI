@@ -155,8 +155,8 @@ pub struct Run {
 pub fn tool_specs() -> Vec<ToolSpec> {
     let obj = |props: Value, req: &[&str]| json!({ "type": "object", "properties": props, "required": req });
     vec![
-        ToolSpec { name: "read_file", description: "Read any file. Text and code come with line numbers (offset and limit for long files). Word, Excel, PowerPoint, PDF and CSV are read as text: sheets with values and formulas, documents with headings and tables, slides in order. Pictures (png, jpg, gif, webp) are shown to you to look at. Videos are shown as a few frames when ffmpeg is installed.".into(),
-            schema: obj(json!({ "path": { "type": "string" }, "offset": { "type": "integer", "description": "first line, from 1" }, "limit": { "type": "integer" } }), &["path"]) },
+        ToolSpec { name: "read_file", description: "Read any file. Text and code come with line numbers (offset and limit for long files). Word, Excel, PowerPoint, PDF and CSV are read as text: sheets with values and formulas, documents with headings and tables, slides in order. Pictures (png, jpg, gif, webp) are shown to you to look at. Videos show a frame overview or up to twelve requested times in seconds.".into(),
+            schema: obj(json!({ "path": { "type": "string" }, "offset": { "type": "integer", "description": "first line, from 1" }, "limit": { "type": "integer" }, "times":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"number","minimum":0}} }), &["path"]) },
         ToolSpec { name: "list_dir", description: "List a folder: names, sizes, folders end with /.".into(),
             schema: obj(json!({ "path": { "type": "string", "description": "folder, . for the project" } }), &["path"]) },
         ToolSpec { name: "find_files", description: "Find files by path pattern (* within a name, ** across folders, like src/**/*.ts), or by an approximate name without wildcards (typos are fine).".into(),
@@ -2761,6 +2761,12 @@ impl Run {
                 let p = Self::arg(c, "path");
                 let path = self.readable(p).await?;
                 let shown = self.ws.lock().unwrap_or_else(|e| e.into_inner()).shown(&path);
+                let times = c.args.get("times").map(crate::media::video_times).transpose()?;
+                if crate::media::is_video(&path) && path.is_file() {
+                    self.install_helper("ffmpeg").await?;
+                } else if times.is_some() {
+                    return Err("Use times only with an existing local video.".into());
+                }
                 let id = self.step_start(StepKind::Read, &shown);
                 if crate::media::is_image(&path) || crate::media::is_video(&path) {
                     let r = if crate::media::is_image(&path) {
@@ -2768,7 +2774,7 @@ impl Run {
                             .map_err(|e| e.to_string())
                             .and_then(|b| crate::media::picture(&b, &shown).map(|p| vec![p]))
                     } else {
-                        crate::media::frames(&path, crate::media::FRAMES).await
+                        crate::media::sample(&path, crate::media::FRAMES, times.as_deref()).await
                     };
                     return match r {
                         Ok(pics) => {
