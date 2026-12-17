@@ -128,16 +128,15 @@ pub fn write_voice(
         .as_u64()
         .ok_or_else(|| bad("Missing narrator sample rate."))? as u32;
     let setting = |field, default| metadata["inference"][field].as_f64().unwrap_or(default) as f32;
-    let mut scales = [
+    let defaults = [
         setting("noise_scale", 0.58),
         setting("length_scale", 1.02),
         setting("noise_w", 0.28),
     ];
     let mut pcm = Vec::new();
     let mut previous_pause = 0;
-    let length = scales[1];
     for (delivery, phrase) in phrases {
-        scales[1] = length / delivery.pace(options.pace);
+        let scales = delivery.scales(defaults, options.pace, options.voice);
         let audio = graph.speak(phrase.tokens, scales, options.voice.speaker(), &cancelled)?;
         if audio.data.is_empty() || audio.data.iter().any(|x| !x.is_finite()) {
             return Err(bad("The voice returned invalid audio."));

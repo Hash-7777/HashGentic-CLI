@@ -25,19 +25,29 @@ impl Delivery {
     fn shape(self) -> (f32, f32, f32, f32, f32) {
         match self {
             Self::Neutral => (1., 0., 0., 1., 1.),
-            Self::Warm => (0.96, 0.35, -0.25, 0.95, 1.08),
+            Self::Warm => (0.96, 0.3, -0.28, 0.95, 0.96),
             Self::Calm => (0.91, -0.25, -0.55, 0.96, 1.25),
             Self::Excited => (1.06, 0.65, 1.0, 1.10, 0.78),
-            Self::Curious => (0.97, -0.15, 1.25, 1.05, 1.18),
-            Self::Surprised => (1.02, 1.55, 0.35, 0.91, 1.36),
+            Self::Curious => (1.0, -0.2, 1.1, 1.08, 0.63),
+            Self::Surprised => (0.91, 0.6, 0.0, 1.08, 0.94),
             Self::Hesitant => (0.86, -0.55, 0.45, 0.86, 1.65),
-            Self::Relieved => (0.94, 0.7, -0.95, 0.82, 1.32),
+            Self::Relieved => (0.95, 0.45, -0.6, 0.91, 1.0),
             Self::Sad => (0.89, -0.5, -1.15, 0.81, 1.38),
             Self::Urgent => (1.10, 0.55, -0.2, 1.13, 0.66),
         }
     }
 
-    pub(super) fn pace(self, base: f32) -> f32 {
+    pub(super) fn scales(self, mut base: [f32; 3], pace: f32, voice: super::Voice) -> [f32; 3] {
+        // The US pack exposes sample and duration variation, not emotion labels.
+        if self != Self::Neutral && voice == super::Voice::American {
+            base[0] = 0.67;
+            base[2] = 0.41;
+        }
+        base[1] /= self.pace(pace);
+        base
+    }
+
+    fn pace(self, base: f32) -> f32 {
         (base * self.shape().0).clamp(0.8, 1.2)
     }
 
@@ -58,9 +68,16 @@ impl Delivery {
             let i = pos as usize;
             let t = (pos / (pcm.len() - 1) as f64) as f32;
             let u = t * t * (3. - 2. * t);
+            let accent = match self {
+                Self::Surprised => 1.8 * (1. - ((t - 0.20) / 0.24).abs()).max(0.),
+                Self::Excited => 1.15 * (1. - ((t - 0.62) / 0.32).abs()).max(0.),
+                Self::Curious => -0.65 * (1. - ((t - 0.55) / 0.45).abs()).max(0.),
+                Self::Relieved => 0.55 * (1. - ((t - 0.22) / 0.30).abs()).max(0.),
+                _ => 0.,
+            };
             let value = pcm[i] + (pcm[i + 1] - pcm[i]) * pos.fract() as f32;
             result.push(value * (1. + (gain - 1.) * u));
-            pos += 2.0_f64.powf((from + (to - from) * u) as f64 / 12.);
+            pos += 2.0_f64.powf((from + (to - from) * u + accent) as f64 / 12.);
         }
         result.push(pcm[pcm.len() - 1]);
         result
@@ -115,7 +132,12 @@ fn append(out: &mut Vec<(Delivery, Phrase)>, frontend: &Pronunciation, text: &st
             previous.pause_ms = 220;
         }
     }
-    out.extend(frontend.segments(text)?.into_iter().map(|p| (delivery, p)));
+    out.extend(
+        frontend
+            .segments(text, delivery != Delivery::Neutral)?
+            .into_iter()
+            .map(|p| (delivery, p)),
+    );
     Ok(())
 }
 
@@ -137,11 +159,19 @@ mod tests {
                 Delivery::Neutral
             ]
         );
-        assert_eq!(lines[0].1.tokens, p.segments("a?").unwrap()[0].tokens);
+        assert_eq!(lines[0].1.tokens, p.segments("a?", false).unwrap()[0].tokens);
         for bad in ["[laugh] a", "[sad]", "[warm] [sad] a", "a [warm] a", "[sad a"] {
             assert!(phrases(&p, bad).is_err());
         }
     }
+    #[test]
+    fn directed_variation_is_specific_to_the_auditioned_pack() {
+        let base = [0.58, 1.02, 0.28];
+        assert_eq!(Delivery::Neutral.scales(base, 1., Voice::American), base);
+        assert_eq!(Delivery::Curious.scales(base, 1., Voice::Italian), base);
+        assert_ne!(Delivery::Curious.scales(base, 1., Voice::American), base);
+    }
+
     #[test]
     fn preserves_default_and_bounds_expressive_delivery() {
         let signal = (0..24000).map(|i| (i as f32 * 0.05).sin()).collect::<Vec<_>>();

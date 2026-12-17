@@ -144,7 +144,9 @@ Keep the script plain for a neutral read. To change delivery, start a line with 
 [neutral] Here is what changed.
 ```
 
-You can also use `[warm]`, `[calm]`, `[excited]`, `[hesitant]`, `[sad]` and `[urgent]`. The cues shape pace, pitch, pauses and level. Pitch changes also affect timbre and duration. Write reactions as spoken words. For laughter or gasps, supply a recording. Reserve square brackets for cues.
+You can also use `[warm]`, `[calm]`, `[excited]`, `[hesitant]`, `[sad]` and `[urgent]`. For a quick reaction, write `[surprised] Oh! It works!` on one line. Put the next sentence on a separate line to keep the pause after “Oh!”. Directed English reads soften common unstressed words.
+
+The cues shape pace, pitch, pauses and level. Pitch changes also affect timbre and duration. Write reactions as spoken words. For laughter or gasps, supply a recording. Reserve square brackets for cues.
 
 ## Built in Rust
 

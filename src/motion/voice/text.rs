@@ -113,7 +113,7 @@ impl Pronunciation {
         out
     }
 
-    pub(super) fn segments(&self, script: &str) -> Result<Vec<Phrase>> {
+    pub(super) fn segments(&self, script: &str, directed: bool) -> Result<Vec<Phrase>> {
         let chars = normalize(script);
         if chars
             .iter()
@@ -127,6 +127,7 @@ impl Pronunciation {
         let mut segments = Vec::new();
         let mut phrase = String::new();
         let mut words = 0;
+        let mut interjection = false;
         let mut i = 0;
         while i < chars.len() {
             if chars[i].is_alphabetic() || chars[i].is_ascii_digit() {
@@ -146,7 +147,16 @@ impl Pronunciation {
                     i += 1;
                 }
                 let word = chars[start..i].iter().collect::<String>();
-                let phones = self.word(&word);
+                interjection = directed
+                    && matches!(
+                        word.as_str(),
+                        "oh" | "ah" | "wow" | "hey" | "huh" | "ooh" | "eh" | "ay" | "vaya" | "uy" | "ehi" | "ahi"
+                    );
+                let mut phones = self.word(&word);
+                if directed && self.voice.is_english() {
+                    let linked = next_word(&chars[i..]);
+                    phones = connected(&word, phones, self.voice, linked);
+                }
                 if phones.is_empty() {
                     return Err(bad(format!(
                         "No pronunciation is available for {word:?} in {}.",
@@ -196,6 +206,10 @@ impl Pronunciation {
             match c {
                 '.' | '!' | '?' | '…' | '\n' => {
                     let rest = &chars[i..];
+                    if interjection && c == '!' && words == 1 && next_word(rest) {
+                        phrase.push(',');
+                        continue;
+                    }
                     let paragraph = c == '\n' && rest.iter().take_while(|ch| ch.is_whitespace()).any(|&ch| ch == '\n');
                     if c == '\n' && !paragraph {
                         continue;
@@ -239,6 +253,37 @@ impl Pronunciation {
             return Err(bad("Enter a narration script with spoken words."));
         }
         Ok(segments)
+    }
+}
+
+// Only join adjacent words on one line. A line break is a deliberate boundary.
+fn next_word(rest: &[char]) -> bool {
+    rest.iter()
+        .find(|&&c| !matches!(c, ' ' | '\t'))
+        .is_some_and(|c| c.is_alphanumeric())
+}
+
+// Keep lexical stress on content words. Function words at a pause retain
+// their full dictionary form. Untagged reads never pass through this path.
+fn connected(word: &str, phones: String, voice: Voice, linked: bool) -> String {
+    let phones = if voice == Voice::American {
+        phones.replace("iːɹ", "ɪəɹ")
+    } else {
+        phones
+    };
+    if !linked {
+        return phones;
+    }
+    match word {
+        "a" => "ə".into(),
+        "and" => "ənd".into(),
+        "for" if voice == Voice::American => "fɔːɹ".into(),
+        "for" => "fə".into(),
+        "of" => "əv".into(),
+        "to" => "tə".into(),
+        "i" | "you" | "we" | "it" | "it's" | "did" | "was" | "is" | "have" | "had" | "would" | "could" | "should"
+        | "that" | "we'd" | "the" | "let's" => phones.replace(['ˈ', 'ː'], ""),
+        _ => phones,
     }
 }
 
@@ -460,10 +505,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shorten_only_linked_function_words() {
+        assert_eq!(connected("you", "jˈuː".into(), Voice::American, true), "ju");
+        assert_eq!(connected("you", "jˈuː".into(), Voice::American, false), "jˈuː");
+        assert_eq!(connected("new", "nˈuː".into(), Voice::American, true), "nˈuː");
+        assert!(!next_word(&[' ', '\n', 'a']));
+    }
+
+    #[test]
     fn separates_paragraphs_questions_and_hesitation() {
         let table = serde_json::json!({"^":[1], "_":[2], "$":[3], " ":[4], "a":[5]});
         let p = Pronunciation::new(Voice::Italian, None, &table).unwrap();
-        let phrases = p.segments("a? a… a... a.\n\na\n\na\na").unwrap();
+        assert_eq!(p.segments("Oh! Bene!", true).unwrap().len(), 1);
+        for (line, directed) in [("Oh! Bene!", false), ("Oh!\nBene!", true), ("Basta! Bene!", true)] {
+            assert_eq!(p.segments(line, directed).unwrap().len(), 2);
+        }
+        let phrases = p.segments("a? a… a... a.\n\na\n\na\na", false).unwrap();
         assert_eq!(
             phrases.iter().map(|p| p.pause_ms).collect::<Vec<_>>(),
             [300, 380, 380, 460, 460, 0]
