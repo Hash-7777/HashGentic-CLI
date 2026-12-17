@@ -98,11 +98,11 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
    repeating, whose last steps all failed, or that reaches 60 steps without progress
    (100 at most); a stopped run is asked once more, without tools, to say what is done.
    Cloud requests across the program are capped at 60 a minute and 6 at once.
-4. If files changed and **Prove with tests** is on, the project's own test command runs
-   (found from `Cargo.toml`, `package.json`, `go.mod`, Python test settings or a
-   `Makefile`). A failure goes back to the model, twice at most; a pass is shown as proven.
-   When the model ran the tests itself after its last change and they passed, that run is
-   the proof, shown as proven with the command as it ran.
+4. When **Prove with tests** is on, test-relevant project changes and explicit test requests
+   use the local project's runner. Document and media changes alone skip the suite. Test
+   fixtures still count as test-relevant. The agent reuses a recognized project test result
+   after the latest relevant change. A failed automatic check can prompt a fix twice at most
+   and is retried after a new change.
 5. When the request (instructions, tools and conversation, counted at 3.2 characters a
    token) nears the **Tidy up at** point of the model's window (its provider's figure, or
    Context size when it gives none; a local model's never above Context size; never past

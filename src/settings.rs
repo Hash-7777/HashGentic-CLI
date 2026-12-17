@@ -28,7 +28,7 @@ pub const ROWS: &[Row] = &[
     Row { section: "Model", key: "model.window", label: "Context size", choices: &["32k", "64k", "128k", "256k"], default: 2,
           help: "The most a local model is given to read (more takes more memory). A model that does not say its own size is treated as this size." },
     Row { section: "Model", key: "model.free", label: "Free local model on quit", choices: &["on", "off"], default: 0,
-          help: "When HashGentic closes, the local model it used is freed from memory (/drop does it any time)." },
+          help: "Asks Ollama to free the selected model on quit, including when its terminal closes. /drop does it any time." },
     Row { section: "Model", key: "model.care", label: "Speed or care", choices: &["fast", "balanced", "careful"], default: 1,
           help: "Careful reads more before it changes anything." },
 
@@ -46,7 +46,7 @@ pub const ROWS: &[Row] = &[
     Row { section: "How it works", key: "harness.fit", label: "Fit to the model", choices: &["auto", "light", "focused", "full"], default: 0,
           help: "Auto: light under 5B, focused to 15B, full above." },
     Row { section: "How it works", key: "harness.prove", label: "Prove with tests", choices: &["on", "off"], default: 0,
-          help: "Runs your tests after a change before a run may end." },
+          help: "Checks project changes that affect tests or runs the tests you request." },
     Row { section: "How it works", key: "harness.review", label: "Second look", choices: &["off", "big changes", "always"], default: 1,
           help: "A fresh read of larger changes before they are reported done." },
     Row { section: "How it works", key: "harness.helpers", label: "Helpers", choices: &["off", "on"], default: 0,

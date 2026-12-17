@@ -104,8 +104,10 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
 ## Headless, for scripts
 
 ```bash
-hashgentic -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --auto
+hashgentic -C /path/to/your-project -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --auto
 ```
+
+Without `-C`, agent runs start on the Desktop when it exists. Direct narration paths still resolve from the launch directory by default.
 
 The answer goes to standard output, steps to standard error; `--json` prints every event
 as a JSON line. Nobody is there to answer a question, so by default anything that would be

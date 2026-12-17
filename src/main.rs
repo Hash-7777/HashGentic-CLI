@@ -36,7 +36,7 @@ use tokio::sync::mpsc::unbounded_channel;
 struct Args {
     /// A first message to send as soon as it starts.
     prompt: Option<String>,
-    /// The project folder to work in (the current folder when left out).
+    /// The project folder to work in (Desktop by default for agent runs).
     #[arg(short = 'C', long = "cd")]
     folder: Option<PathBuf>,
     /// Keep the conversation in the terminal's own scroll history.
@@ -106,13 +106,19 @@ fn restore(full: bool) {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
-    let cwd = match args.folder.clone().map(|p| p.canonicalize()) {
+    let launch_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cwd = match args.folder.as_ref().map(|p| p.canonicalize()) {
         Some(Ok(p)) => p,
         Some(Err(e)) => {
             eprintln!("hashgentic: cannot open that folder: {e}");
             std::process::exit(2);
         }
-        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        // Direct voice commands take paths relative to the shell that invokes them.
+        None if args.voice_sample.is_some() => launch_dir,
+        None => ui::home_dir()
+            .and_then(|home| home.join("Desktop").canonicalize().ok())
+            .filter(|desktop| desktop.is_dir())
+            .unwrap_or(launch_dir),
     };
     if let (Some(script), Some(output)) = (&args.voice_sample, &args.voice_output) {
         use hashgentic::motion::voice;
@@ -257,7 +263,9 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
     let mut last_frame = Instant::now() - Duration::from_secs(1);
     let mut last_glide = Instant::now() - Duration::from_secs(1);
     let mut failed_frames = 0u32;
-    let result = loop {
+    let shutdown = terminal_shutdown();
+    tokio::pin!(shutdown);
+    let result = 'terminal: loop {
         // Live parts (the timer, the beat) need a frame a few times a second;
         // everything else is drawn only when something changed.
         // A gliding view takes a step every 16 ms, about 60 a second, on its
@@ -269,12 +277,16 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         let due = app.dirty || (app.animating() && last_frame.elapsed() >= Duration::from_millis(100));
         if due {
             if !full {
-                flush_finished(&mut term, &mut app)?;
+                if let Err(err) = flush_finished(&mut term, &mut app) {
+                    break Err(err);
+                }
             }
             // A frame that fails is reported; one that keeps failing ends the program.
             let mut drawn = Ok(());
             let ok = guarded(&mut app, |a| drawn = frame(&mut term, a, full));
-            drawn?;
+            if let Err(err) = drawn {
+                break Err(err);
+            }
             if ok {
                 failed_frames = 0;
                 app.dirty = false;
@@ -290,6 +302,7 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
             break Ok(());
         }
         tokio::select! {
+            _ = &mut shutdown => break Ok(()),
             ev = events.next() => match ev {
                 Some(Ok(Event::Key(k))) => {
                     guarded(&mut app, |a| a.on_key(k));
@@ -302,7 +315,9 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
                 }
                 Some(Ok(Event::Resize(_, _))) => {
                     if !full {
-                        term.autoresize()?;
+                        if let Err(err) = term.autoresize() {
+                            break 'terminal Err(err);
+                        }
                     }
                     app.dirty = true;
                 }
@@ -324,9 +339,10 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
             }) => {}
         }
     };
+    app.stop("closing");
     restore(full);
     if !full {
-        println!();
+        let _ = writeln!(stdout());
     }
     // The local model is freed when HashGentic closes, unless the person keeps it.
     if app.settings.on("model.free") {
@@ -337,6 +353,27 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         }
     }
     result
+}
+
+/// A closed terminal sends a hangup on Unix. Treat it like a normal quit.
+async fn terminal_shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let (Ok(mut hangup), Ok(mut terminate)) = (signal(SignalKind::hangup()), signal(SignalKind::terminate())) {
+            tokio::select! {
+                _ = hangup.recv() => {},
+                _ = terminate.recv() => {},
+            }
+            return;
+        }
+    }
+    #[cfg(windows)]
+    if let Ok(mut close) = tokio::signal::windows::ctrl_close() {
+        close.recv().await;
+        return;
+    }
+    std::future::pending::<()>().await;
 }
 
 /// Whether the screen is in full screen now, for the crash handler.

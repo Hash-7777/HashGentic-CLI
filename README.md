@@ -37,7 +37,7 @@ One Rust binary for Linux, macOS and Windows. No runtime, no account, no telemet
 ```
 
 <table>
-<tr><td width="28%" valign="top"><b>Proven, not promised</b></td><td valign="top">Done means your own tests pass, and it names the command that proved it. If they still fail, it says "Not proven".</td></tr>
+<tr><td width="28%" valign="top"><b>Proven, not promised</b></td><td valign="top">After a test-relevant change, it names the command that passed. If tests fail, it says "Not proven". For documents or media, it can check the deliverable itself.</td></tr>
 <tr><td width="28%" valign="top"><b>Any model</b></td><td valign="top">Free local models through Ollama or LM Studio, or ten cloud providers with your key. A backup takes over when one is down.</td></tr>
 <tr><td width="28%" valign="top"><b>You stay in charge</b></td><td valign="top">It asks before every change. Four levels on <code>shift+tab</code>; deleting files and installing software ask every time, even in auto. A blocklist it cannot cross, a sandbox on macOS and Linux, and <code>/undo</code>.</td></tr>
 <tr><td width="28%" valign="top"><b>Smooth to use</b></td><td valign="top">Answers in full colour, live thinking, a gliding scroll, text prediction, five themes. Nothing flickers.</td></tr>
@@ -103,11 +103,10 @@ irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/inst
 No Rust, no admin rights. The installer downloads the build for your system, checks its
 checksum, and puts `hashgentic` on your path (it says so if you need to open a new terminal).
 
-**2. Open it in a project.**
+**2. Open it.** HashGentic starts on your Desktop when it exists. Choose a project with `-C`.
 
 ```bash
-cd your-project
-hashgentic
+hashgentic -C /path/to/your-project
 ```
 
 **3. Pick a model.** The model list opens by itself the first time.

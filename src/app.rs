@@ -1527,7 +1527,7 @@ impl App {
         }
     }
 
-    fn stop(&mut self, why: &str) {
+    pub fn stop(&mut self, why: &str) {
         self.end_meter();
         if self.run.is_some() && self.settings.on("permissions.audit") {
             // Whatever was running is cut off: the log says so.
