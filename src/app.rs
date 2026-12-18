@@ -22,6 +22,102 @@ use tokio::task::AbortHandle;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+// Parse only the user's own explicit direction. Never enumerate possible matches.
+fn requested_folder(text: &str) -> Option<String> {
+    let text = text.trim().trim_end_matches(['.', '!']);
+    if harness::web_request(text) || text.chars().any(char::is_control) {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    let request = lower.strip_prefix("please ").unwrap_or(&lower);
+    if ![
+        "work ",
+        "open ",
+        "use ",
+        "edit ",
+        "create ",
+        "build ",
+        "save ",
+        "write ",
+        "continue ",
+    ]
+    .iter()
+    .any(|verb| request.starts_with(verb))
+    {
+        return None;
+    }
+    let clean = |name: &str| {
+        let name = name.trim();
+        name.strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(name)
+            .to_owned()
+    };
+    for ending in [" on my desktop", " on the desktop", " on desktop"] {
+        if let Some(prefix) = lower.strip_suffix(ending) {
+            let Some(prefix) = prefix
+                .strip_suffix(" folder")
+                .or_else(|| prefix.strip_suffix(" directory"))
+            else {
+                continue;
+            };
+            let start = [" in ", " into ", " to ", " open ", " use "]
+                .iter()
+                .filter_map(|m| prefix.rfind(m).map(|i| i + m.len()))
+                .max()
+                .unwrap_or_else(|| prefix.find(' ').map_or(0, |i| i + 1));
+            let mut name = &text[start..prefix.len()];
+            for word in ["the ", "folder ", "called ", "named "] {
+                if name.to_ascii_lowercase().starts_with(word) {
+                    name = &name[word.len()..];
+                }
+            }
+            let name = clean(name);
+            if !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '"']) {
+                return Some(format!("~/Desktop/{name}"));
+            }
+        }
+    }
+    for (i, _) in text.match_indices(' ') {
+        let tail = text[i + 1..].trim();
+        if ["~/", "/", "\"~/", "\"/"].iter().any(|p| tail.starts_with(p)) {
+            let path = clean(tail);
+            if !path.contains('"')
+                && !path.split('/').any(|part| part == "..")
+                && (tail.starts_with('"') || !path.contains(' '))
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn project_selection_requires_a_direct_local_request() {
+    for phrase in [
+        "work directly on my device in the H folder on my desktop",
+        "open the H folder on my Desktop!",
+        "use ~/Desktop/H",
+    ] {
+        assert_eq!(requested_folder(phrase).as_deref(), Some("~/Desktop/H"));
+    }
+    assert_eq!(
+        requested_folder("please work in the \"Film Kit\" folder on my desktop").as_deref(),
+        Some("~/Desktop/Film Kit")
+    );
+    for phrase in [
+        "google the H folder on my desktop",
+        "open ~/Desktop/H and search the web",
+        "what is in the H folder on my desktop?",
+        "open the ../H folder on my desktop",
+        "do not work in ~/Desktop/H",
+        "open ~/Desktop/../private",
+    ] {
+        assert_eq!(requested_folder(phrase), None);
+    }
+}
+
 /// Messages into the main loop from tasks the screen started.
 pub enum Msg {
     Agent(u64, AgentEvent),
@@ -137,6 +233,7 @@ pub struct App {
     project_open: bool,
     local_turn: bool,
     initial: Option<String>,
+    requested_folder: Option<(PathBuf, String)>,
     other_history: Vec<crate::model::Msg>,
     tracker: Option<crate::tracker::Tracker>,
     saved_plan: bool,
@@ -219,6 +316,7 @@ impl App {
             project_open: false,
             local_turn: false,
             initial: None,
+            requested_folder: None,
             other_history: Vec::new(),
             tracker: None,
             saved_plan: false,
@@ -800,7 +898,7 @@ impl App {
     }
 
     pub fn initial_request(&mut self, text: String) {
-        if self.asking_project && !harness::web_request(&text) {
+        if self.asking_project && !harness::web_request(&text) && requested_folder(&text).is_none() {
             self.initial = Some(text);
         } else {
             self.asking_project = false;
@@ -836,6 +934,13 @@ impl App {
             self.ws = Arc::new(Mutex::new(Workspace::new(self.cwd.clone(), self.undo.clone())));
         }
         self.ask_project();
+    }
+
+    fn activate_project(&mut self) {
+        self.project_open = true;
+        self.set_local(true);
+        self.open_tracker();
+        self.notice("Project open. Web searches use separate context. Use /project to return to local work.");
     }
 
     fn set_local(&mut self, local: bool) {
@@ -898,7 +1003,9 @@ impl App {
     }
 
     fn record(&mut self, change: impl FnOnce(&mut crate::tracker::Tracker)) {
-        let Some(tracker) = &mut self.tracker else { return };
+        let Some(tracker) = &mut self.tracker else {
+            return;
+        };
         if self.fresh_plan {
             tracker.archive();
             self.fresh_plan = false;
@@ -1003,16 +1110,54 @@ impl App {
             return;
         }
         let trimmed = text.trim();
+        if let Some((path, task)) = self.requested_folder.take() {
+            if trimmed.eq_ignore_ascii_case("no") {
+                self.notice("Cancelled. The requested folder stayed closed.");
+                return;
+            }
+            if trimmed.eq_ignore_ascii_case("yes") {
+                // Resolve only after approval. Never silently follow a redirected folder.
+                let Ok(folder) = path.canonicalize() else {
+                    self.notice("Folder unavailable. Select an existing folder with /project PATH.");
+                    return;
+                };
+                if !folder.is_dir() || !harness::project_allowed(&folder) {
+                    self.notice("Folder unavailable.");
+                    return;
+                }
+                if folder != path {
+                    self.notice(format!(
+                        "Folder resolves to {}. Review it with /project PATH.",
+                        folder.display()
+                    ));
+                    return;
+                }
+                self.cwd = folder;
+                self.ws = Arc::new(Mutex::new(Workspace::new(self.cwd.clone(), self.undo.clone())));
+                self.activate_project();
+                // Keep the user's brief, never web results, assistant text or tool output.
+                let brief = self
+                    .transcript
+                    .cells
+                    .iter()
+                    .rev()
+                    .filter_map(|cell| match &cell.kind {
+                        Kind::User { text, queued: false } => Some(text),
+                        _ => None,
+                    })
+                    .nth(1);
+                if let Some(text) = brief.filter(|text| !harness::web_request(text)) {
+                    self.history.push(crate::model::Msg::User(text.clone()));
+                }
+                self.start_run(task);
+                return;
+            }
+        }
         if std::mem::take(&mut self.asking_project) {
             let yes = trimmed.eq_ignore_ascii_case("yes");
             if yes || trimmed.eq_ignore_ascii_case("no") {
                 if yes && harness::project_allowed(&self.cwd) {
-                    self.project_open = true;
-                    self.set_local(true);
-                    self.open_tracker();
-                    self.notice(
-                        "Project open. Web searches use separate context. Use /project to return to local work.",
-                    );
+                    self.activate_project();
                 } else {
                     self.notice("Files closed for this chat. Use /project to request access.");
                 }
@@ -1343,6 +1488,23 @@ impl App {
     // ── Runs ──────────────────────────────────────────────────────────────
 
     fn start_run(&mut self, prompt: String) {
+        if let Some(name) = requested_folder(&prompt) {
+            let path = PathBuf::from(crate::denylist::expand_home(&name));
+            if !path.is_absolute() || !harness::project_allowed(&path) {
+                self.notice("Folder unavailable. Select an allowed folder with /project PATH.");
+                return;
+            }
+            if !self.project_open {
+                self.notice(format!("Allow this chat to work in {} and open or create HashGentic tracker.md? Type yes to continue with your previous non-web message or no to cancel. Saved plans stay local until /resume.",path.display()));
+                self.requested_folder = Some((path, prompt));
+                return;
+            }
+            if self.cwd != path {
+                self.notice("Another project is open. Use /new before switching folders.");
+                return;
+            }
+            self.set_local(true);
+        }
         if self.local_turn && harness::web_request(&prompt) {
             self.set_local(false);
             self.notice("Web only. Use /project to return to local work.");
@@ -1893,7 +2055,9 @@ impl App {
     }
 
     fn finish_reason(&mut self, text: String) {
-        let Some(id) = self.awaiting_reason.take() else { return };
+        let Some(id) = self.awaiting_reason.take() else {
+            return;
+        };
         if let Some(i) = self
             .transcript
             .find_last(|k| matches!(k, Kind::Permission { id: pid, answer: None, .. } if *pid == id))
