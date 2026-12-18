@@ -36,15 +36,17 @@ If the target is already on your path and reports the same or a newer stable ver
 
 ### Downloads
 
-**Version 1.5.1** · Each download contains one executable, the README and the license. Every build includes [four neural voices](#offline-voice).
+**One processor, four [offline voices](#offline-voice).** The Apple silicon archive measured **81.63 MB** in a local 1.5.1 build, down **84.4%** from 522.69 MB. The older Mac and Linux archives each bundled two executables and two copies of the voice data. Version 1.5.1 ships one executable with compressed neural weights.
 
-| System | Processor | Download |
-| --- | --- | --- |
-| macOS | Apple silicon (M series) | [.tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-macos-arm64.tar.gz) |
-| macOS | Intel | [.tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-macos-x86_64.tar.gz) |
-| Linux | x86-64 | [.tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-linux-x86_64.tar.gz) |
-| Linux | ARM64 | [.tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-linux-arm64.tar.gz) |
-| Windows | x86-64 | [.zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-windows.zip) |
+| System | Processor | 1.5.0 download | 1.5.1 archive limit |
+| --- | --- | ---: | ---: |
+| macOS | Apple silicon | 522.69 MB | < 100.67 MB |
+| macOS | Intel | 522.69 MB | < 100.67 MB |
+| Linux | x86-64 | 521.22 MB | < 100.67 MB |
+| Linux | ARM64 | 521.22 MB | < 100.67 MB |
+| Windows | x86-64 | 261.30 MB | < 100.67 MB |
+
+The [packaging check](scripts/bundle-release.py) caps each archive at 96 MiB. Sizes above use decimal MB. The installer follows the [latest published release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest). If it prints `v1.5.0`, the larger download still applies.
 
 Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
 
