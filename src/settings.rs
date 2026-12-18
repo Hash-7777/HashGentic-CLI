@@ -44,11 +44,11 @@ pub const ROWS: &[Row] = &[
           help: "Asks with ready answers when a choice is yours to make." },
 
     Row { section: "How it works", key: "harness.fit", label: "Fit to the model", choices: &["auto", "light", "focused", "full"], default: 0,
-          help: "Auto: light under 5B, focused to 15B, full above." },
+          help: "Auto: light below 4B, focused from 4B to below 15B, full from 15B." },
     Row { section: "How it works", key: "harness.prove", label: "Prove with tests", choices: &["on", "off"], default: 0,
           help: "Checks project changes that affect tests or runs the tests you request." },
     Row { section: "How it works", key: "harness.review", label: "Second look", choices: &["off", "big changes", "always"], default: 1,
-          help: "A fresh read of larger changes before they are reported done." },
+          help: "Prompt a final review of tracked edits before finishing." },
     Row { section: "How it works", key: "harness.helpers", label: "Helpers", choices: &["off", "on"], default: 0,
           help: "Lets the model start up to 4 read-only helpers that research parts of a big task at the same time." },
     Row { section: "How it works", key: "harness.notes", label: "Project notes", choices: &["read AGENTS.md", "ignore"], default: 0,

@@ -7,8 +7,7 @@
 //! the tools a coding task needs, and the office, web, picture and memory
 //! tools only when the request speaks of them; a greeting gets no tools at
 //! all; and the instructions say a few things plainly that a large model
-//! does without being told. A cloud model, and a large local one, gets all
-//! of it.
+//! does without being told. A model with no known size uses the provider default.
 //!
 //! The size is what Ollama says of the model, or what its name says
 //! (`7b`, `1.5b`, `8x7b`, `e4b`); a local model of unknown size is taken as
@@ -82,7 +81,7 @@ pub fn billions_from_label(label: &str) -> Option<f64> {
 }
 
 pub fn size_of(local: bool, billions: Option<f64>) -> Size {
-    if !local {
+    if !local && billions.is_none() {
         return Size::Large;
     }
     match billions {
@@ -90,6 +89,55 @@ pub fn size_of(local: bool, billions: Option<f64>) -> Size {
         Some(b) if b < 15.0 => Size::Small,
         Some(_) => Size::Large,
         None => Size::Small,
+    }
+}
+
+pub fn profile(setting: &str, local: bool, billions: Option<f64>) -> Size {
+    match setting {
+        "light" => Size::Tiny,
+        "focused" => Size::Small,
+        "full" => Size::Large,
+        _ => size_of(local, billions),
+    }
+}
+
+/// Start direct unless the request already describes several deliverables.
+/// Tool results and the live checklist can expand the scope later.
+pub fn multi_part(request: &str) -> bool {
+    let lower = request.to_lowercase();
+    let names: std::collections::HashSet<_> = lower
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '/' | '_' | '-'))
+        .map(|s| s.trim_end_matches('.'))
+        .filter(|s| {
+            s.rsplit_once('.').is_some_and(|(stem, ext)| {
+                !stem.is_empty()
+                    && matches!(
+                        ext,
+                        "rs" | "py" | "js" | "ts" | "tsx" | "go" | "java" | "c" | "cpp" | "md" | "toml" | "json"
+                    )
+            })
+        })
+        .collect();
+    names.len() >= 3
+        || lower.lines().filter(|line| line.trim_start().starts_with("- ")).count() >= 3
+        || [
+            "across the project",
+            "multi-file",
+            "end-to-end",
+            "across the repository",
+            "in stages",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+}
+
+pub fn milestone_rules(size: Size, window: u64) -> &'static str {
+    if size == Size::Tiny || window <= 8192 {
+        "\nWork on one item. Check it. Keep a short result and the next item. Continue unless blocked."
+    } else if size == Size::Small {
+        "\nFinish one milestone at a time. Verify it with a focused check. Keep the result and next action concise. Continue until done or blocked."
+    } else {
+        "\nWork through dependent milestones. Verify each with an observable result, keep unresolved failures visible and continue to the next authorized item. Recheck the whole deliverable before finishing."
     }
 }
 
@@ -491,10 +539,28 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(size_of(false, Some(1.0)), Size::Large);
+        assert_eq!(size_of(false, Some(1.0)), Size::Tiny);
         assert_eq!(size_of(true, Some(1.5)), Size::Tiny);
         assert_eq!(size_of(true, Some(7.0)), Size::Small);
         assert_eq!(size_of(true, Some(32.0)), Size::Large);
         assert_eq!(size_of(true, None), Size::Small);
+    }
+
+    #[test]
+    fn profiles_follow_overrides_and_known_hosted_sizes() {
+        assert_eq!(profile("auto", false, None), Size::Large);
+        assert_eq!(profile("auto", false, Some(7.0)), Size::Small);
+        assert_eq!(profile("light", false, None), Size::Tiny);
+        assert_eq!(profile("focused", true, Some(40.0)), Size::Small);
+        assert_eq!(profile("full", true, Some(3.0)), Size::Large);
+        assert_eq!(milestone_rules(Size::Large, 4096), milestone_rules(Size::Tiny, 32000));
+    }
+
+    #[test]
+    fn simple_edits_and_repeated_names_stay_direct() {
+        assert!(!multi_part("Fix a.rs, test a.rs and review a.rs."));
+        assert!(!multi_part("Change the version from 1.2.3 to 1.2.4"));
+        assert!(multi_part("Update a.rs, b.rs and c.rs."));
+        assert!(multi_part("Refactor in stages"));
     }
 }

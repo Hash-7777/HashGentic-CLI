@@ -61,6 +61,25 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
 - **Yours, on your computer.** No account, no telemetry. Settings and past messages live in
   `~/.hashgentic/`, readable by you only.
 
+## How coding runs scale
+
+A short change can go straight to the edit and check. A change request with three distinct
+recognized filenames, three bullet points or an explicit broad scope can start with milestone
+guidance. Three tracked paths or a three-item checklist also trigger it as work grows.
+Small models and short context windows get shorter instructions. The agent can ask the
+model once to reconcile an unfinished checklist after edits. Checklist marks are self-reported.
+
+**Fit to the model** selects light, focused or full tool sets. Auto uses available size
+information, including size labels on hosted models. Below 4B it uses light, from 4B to
+below 15B focused, and from 15B full. Unknown local sizes default to focused and unknown
+hosted sizes to full. A backup model gets its own fit. Named-file preloading and automatic
+conversion of written answers to edits stay local.
+
+**Second look** requests one final review after tracked edits. By default it applies to
+larger tasks. Choose always or off to override it. This is a request to the same model,
+not independent verification. A large change with a failed project test can receive up to
+two repair prompts in addition to normal test handling. The 100-step ceiling still applies.
+
 ## Models
 
 - **On this computer:** start Ollama or LM Studio, then `/model` and pick one. Nothing

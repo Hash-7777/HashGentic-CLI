@@ -39,6 +39,8 @@ impl Config {
             effort: s.word("thinking.effort").to_string(),
             prove: s.on("harness.prove"),
             notes: s.index("harness.notes") == 0,
+            fit: s.word("harness.fit").to_string(),
+            review: s.word("harness.review").to_string(),
             plan_first: s.word("thinking.plan").to_string(),
             questions: s.word("thinking.questions").to_string(),
             window: s.window(),
@@ -86,6 +88,8 @@ pub struct Config {
     pub effort: String,
     pub prove: bool,
     pub notes: bool,
+    pub fit: String,
+    pub review: String,
     pub plan_first: String,
     pub questions: String,
     pub window: u64,
@@ -102,6 +106,55 @@ pub struct Config {
     pub keep_turns: usize,
     /// "off", "ask" or "on".
     pub network: String,
+}
+
+#[derive(Default)]
+struct Work {
+    large: bool,
+    paths: HashSet<PathBuf>,
+    plan: Vec<PlanItem>,
+    blocked: bool,
+    reviewed: bool,
+    repairs: usize,
+    prompted: bool,
+}
+
+impl Work {
+    fn edit(&mut self, path: &Path) {
+        self.paths.insert(path.to_owned());
+        self.large |= self.paths.len() >= 3;
+    }
+
+    fn update(&mut self, items: &[PlanItem]) {
+        self.large |= items.len() >= 3;
+        self.plan = items.to_vec();
+    }
+
+    fn follow_up(&mut self, review: &str, failed: bool) -> Option<&'static str> {
+        if self.paths.is_empty() {
+            return None;
+        }
+        if failed {
+            if !self.large || self.repairs >= 2 {
+                return None;
+            }
+            self.repairs += 1;
+            return Some(if self.repairs == 1 {
+                "The latest project check failed. Isolate the cause with a focused check, repair it within scope and verify again. If blocked, report the obstacle and stop."
+            } else {
+                "The check is still failing. Compare the result with the earlier failure and try a different, evidence-based approach only if authorized. Otherwise report the blocker."
+            });
+        }
+        if self.large && !self.prompted && self.plan.iter().any(|item| item.state != PlanState::Done) {
+            self.prompted = true;
+            return Some("Your checklist has unfinished work. Reconcile it with observed results. Continue only within the request, or report the blocker.");
+        }
+        if !self.reviewed && (review == "always" || (review == "big changes" && self.large)) {
+            self.reviewed = true;
+            return Some("Review the changed files against the request and latest checks. Read back the relevant changes, correct any gap in scope and state what remains unverified.");
+        }
+        None
+    }
 }
 
 pub struct Run {
@@ -137,6 +190,7 @@ pub struct Run {
     window: Option<(String, u64)>,
     /// What watches the run's steps, and why it stopped the run.
     watch: crate::policy::Watch,
+    work: Work,
     stop_reason: Option<String>,
     /// A small local model: changes it writes in its answer are made for it.
     small: bool,
@@ -370,7 +424,7 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
          - Look before you change: find and read the files that matter first. A file can only be edited after you read it.\n\
          - Trace the failing path from input to output. Reproduce bugs, test a boundary and verify the fix with the project runner. Review the final diff for unrelated edits.\n\
          - Make small, exact edits with edit_file. Keep the file's style, indentation and line endings.\n\
-         - Before starting a request with several parts, show a short checklist with update_plan. Mark a part working before doing it and done after checking its result. Before long work and at meaningful milestones, tell the person in one sentence what happened or what you are checking. Keep going until the requested deliverable is verified or blocked.\n\
+         - Handle simple work directly. Before long work and at meaningful milestones, tell the person in one sentence what happened or what you are checking. Keep going until the requested deliverable is verified or blocked.\n\
          - When a choice is the person's (a name, a place, a trade-off), ask with ask_user and ready answers instead of guessing.\n\
          - After changing code, check the affected behavior and fix what fails. For documents or media, verify the deliverable itself. Run a project suite only for relevant edits or an explicit request for tests.\n\
          - Never invent results: say what ran and what it showed. If something could not be checked, say so.\n\
@@ -386,7 +440,7 @@ fn system_prompt(cfg: &Config, root: &Path) -> String {
     match cfg.plan_first.as_str() {
         "always" => s.push_str("\n- Always start with a plan (update_plan)."),
         "never" => s.push_str("\n- Do not write a plan unless asked."),
-        _ => {}
+        _ => s.push_str("\n- For several deliverables, use update_plan. Mark an item done only after checking it."),
     }
     match cfg.questions.as_str() {
         "rarely" => s.push_str("\n- Ask questions only when you cannot go on without an answer."),
@@ -1078,6 +1132,7 @@ impl Run {
             on_backup: false,
             window: None,
             watch: Default::default(),
+            work: Work::default(),
             stop_reason: None,
             small: false,
             attached: Vec::new(),
@@ -1121,6 +1176,7 @@ impl Run {
             Decision::Always => "yes, always",
             Decision::No(_) => "no",
         };
+        self.work.blocked |= matches!(d, Decision::No(_));
         self.audit(&format!("asked \"{action}\" {target} -> {said}"));
         d
     }
@@ -1271,6 +1327,53 @@ impl Run {
         });
     }
 
+    async fn setup(&mut self, root: &Path, prompt_text: &str) -> (String, Vec<ToolSpec>, crate::fit::Size, usize) {
+        let mut system = system_prompt(&self.cfg, root);
+        let mut size = crate::fit::Size::Large;
+        let mut attachment_limit = 0;
+        let specs: Vec<ToolSpec> = if self.helper {
+            system = format!("{HELPER_RULES}\n\n{system}");
+            tool_specs()
+                .into_iter()
+                .filter(|t| HELPER_TOOLS.contains(&t.name))
+                .collect()
+        } else {
+            let all: Vec<ToolSpec> = tool_specs()
+                .into_iter()
+                .filter(|t| t.name != "start_helpers" || self.cfg.helpers)
+                .collect();
+            // Fitted to the model's size (src/fit.rs).
+            let billions = if self.provider.wire == model::Wire::Ollama {
+                crate::ollama::info(&self.provider.base, &self.model_id).await.billions
+            } else {
+                None
+            }
+            .or_else(|| crate::fit::billions_from_name(&self.model_id));
+            size = crate::fit::profile(&self.cfg.fit, self.provider.local, billions);
+            self.small = self.provider.local && size != crate::fit::Size::Large;
+            attachment_limit = crate::fit::attachment_limit(size);
+            system.push_str(crate::fit::rules(size));
+            if crate::fit::small_talk(prompt_text) {
+                Vec::new()
+            } else {
+                crate::fit::tools_for(size, &self.topic(prompt_text), all)
+            }
+        };
+        if specs.iter().any(|t| t.name == "write_excel") {
+            system.push_str(OFFICE_RULES);
+        }
+        if specs.iter().any(|t| t.name == "system_facts") {
+            system.push_str(DEVICE_RULES);
+        }
+        if !self.helper && repository_request(prompt_text) {
+            system.push_str(REPOSITORY_RULES);
+        }
+        if specs.iter().any(|t| t.name == "film_render") {
+            system.push_str(FILM_RULES);
+        }
+        (system, specs, size, attachment_limit)
+    }
+
     pub async fn go(mut self, prompt: String) {
         // Test builds only: a way to prove a failed run is reported.
         #[cfg(debug_assertions)]
@@ -1321,7 +1424,8 @@ impl Run {
         let prompt_at = self.history.len();
         self.narration = None;
         self.asked_tests = requests_tests(&prompt);
-        if !self.helper && self.cfg.permission != Permission::PlanOnly && asks_for_change(&prompt) {
+        let coding = !self.helper && self.cfg.permission != Permission::PlanOnly && asks_for_change(&prompt);
+        if coding {
             self.watch.expect_change();
         }
         self.history.push(Msg::User(prompt));
@@ -1329,48 +1433,8 @@ impl Run {
             self.history.push(Msg::Images(pics));
         }
         let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
-        let mut system = system_prompt(&self.cfg, &root);
-        let mut attachment_limit = 0;
-        let specs: Vec<ToolSpec> = if self.helper {
-            system = format!("{HELPER_RULES}\n\n{system}");
-            tool_specs()
-                .into_iter()
-                .filter(|t| HELPER_TOOLS.contains(&t.name))
-                .collect()
-        } else {
-            let all: Vec<ToolSpec> = tool_specs()
-                .into_iter()
-                .filter(|t| t.name != "start_helpers" || self.cfg.helpers)
-                .collect();
-            // Fitted to the model's size (src/fit.rs).
-            let billions = if self.provider.wire == model::Wire::Ollama {
-                crate::ollama::info(&self.provider.base, &self.model_id).await.billions
-            } else {
-                None
-            }
-            .or_else(|| crate::fit::billions_from_name(&self.model_id));
-            let size = crate::fit::size_of(self.provider.local, billions);
-            self.small = size != crate::fit::Size::Large;
-            attachment_limit = crate::fit::attachment_limit(size);
-            system.push_str(crate::fit::rules(size));
-            if crate::fit::small_talk(&prompt_text) {
-                Vec::new()
-            } else {
-                crate::fit::tools_for(size, &self.topic(&prompt_text), all)
-            }
-        };
-        if specs.iter().any(|t| t.name == "write_excel") {
-            system.push_str(OFFICE_RULES);
-        }
-        if specs.iter().any(|t| t.name == "system_facts") {
-            system.push_str(DEVICE_RULES);
-        }
-        if !self.helper && repository_request(&prompt_text) {
-            system.push_str(REPOSITORY_RULES);
-        }
-        if specs.iter().any(|t| t.name == "film_render") {
-            system.push_str(FILM_RULES);
-        }
+        self.work.large = coding && crate::fit::multi_part(&prompt_text);
+        let (mut system, mut specs, mut size, attachment_limit) = self.setup(&root, &prompt_text).await;
         // A small model is given the files the request names with the request,
         // so it starts from what it needs instead of looking for it.
         if self.small && !specs.is_empty() {
@@ -1383,22 +1447,48 @@ impl Run {
         }
         let mut result = Ok(());
         let mut pushes = 0;
+        let mut fitted_backup = false;
+        let mut directed = false;
         for _ in 0..=crate::policy::HARD_LIMIT {
+            if self.on_backup && !fitted_backup {
+                (system, specs, size, _) = self.setup(&root, &prompt_text).await;
+                fitted_backup = true;
+                directed = false;
+            }
+            if self.work.large && !directed && !self.helper && self.cfg.permission != Permission::PlanOnly {
+                system.push_str(crate::fit::milestone_rules(size, self.model_window().await));
+                directed = true;
+            }
             match self.turn(&system, &specs).await {
                 Ok(true) => continue,
                 Ok(false) => {
                     if self.stop_reason.is_none() && self.needs_proof() && self.prove(&root).await {
                         continue;
                     }
+                    let answer = self.last_answer();
+                    if self.stop_reason.is_none()
+                        && !self.helper
+                        && !asks_person(&answer)
+                        && self.cfg.permission != Permission::PlanOnly
+                        && !self.work.blocked
+                        && self.proof_tries < 3
+                    {
+                        let failed = self.last_test.as_ref().is_some_and(|(_, code)| *code != 0);
+                        if let Some(note) = self.work.follow_up(&self.cfg.review, failed) {
+                            self.send(AgentEvent::Note(note.into()));
+                            self.history.push(Msg::User(format!("[Note from HashGentic: {note}]")));
+                            continue;
+                        }
+                    }
                     self.report_proof();
                     // Asked to change something, nothing changed yet, and the
                     // answer only says what it will do: send it back to do it.
-                    let answer = self.last_answer();
                     // Never when the work was done by a command, or when the answer
                     // asks the person something: that question is theirs to answer.
                     // Only for small local models, which often describe or show a
                     // change instead of making it; larger models answer as they mean to.
                     if self.stop_reason.is_none()
+                        && !self.work.blocked
                         && self.small
                         && !self.changed
                         && !self.acted
@@ -1769,6 +1859,9 @@ impl Run {
             }
             return Ok(false);
         }
+        if specs.is_empty() {
+            return Ok(false);
+        }
         let mut seen = Vec::new();
         for c in calls {
             let before = self.watch.revision();
@@ -1889,6 +1982,7 @@ impl Run {
             }
         }
         for t in std::mem::take(&mut self.added) {
+            self.work.large |= asks_for_change(&t) && crate::fit::multi_part(&t);
             self.audit("the person added a message while the run worked");
             let note = format!("The person added this while you work; take it into account from here on:\n{t}");
             match self.history.last_mut() {
@@ -2304,6 +2398,7 @@ impl Run {
 
     fn record_file_change(&mut self, path: &Path) {
         self.watch.file_changed();
+        self.work.edit(path);
         self.changed = true;
         let needs_tests = {
             let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
@@ -3050,6 +3145,7 @@ impl Run {
                     })
                     .collect();
                 let n = items.len();
+                self.work.update(&items);
                 self.send(AgentEvent::Plan(items));
                 Ok(format!("Plan shown ({n} parts)."))
             }
@@ -3818,6 +3914,39 @@ fn reason(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn review_scales_with_observed_scope_and_is_bounded() {
+        let mut work = Work::default();
+        for _ in 0..5 {
+            work.edit(Path::new("a.rs"));
+        }
+        assert!(work.follow_up("big changes", false).is_none());
+        for name in ["b.rs", "c.rs"] {
+            work.edit(Path::new(name));
+        }
+        assert!(work.follow_up("off", false).is_none());
+        assert!(work.follow_up("big changes", true).is_some());
+        assert!(work.follow_up("big changes", true).is_some());
+        assert!(work.follow_up("big changes", true).is_none());
+        assert!(work.follow_up("big changes", false).is_some());
+        assert!(work.follow_up("big changes", false).is_none());
+    }
+
+    #[test]
+    fn unfinished_items_get_one_reminder_before_review() {
+        let mut work = Work::default();
+        work.edit(Path::new("one"));
+        work.update(&vec![
+            PlanItem {
+                text: "part".into(),
+                state: PlanState::Working
+            };
+            3
+        ]);
+        assert!(work.follow_up("off", false).is_some());
+        assert!(work.follow_up("off", false).is_none());
+    }
+
     #[test]
     fn film_setup_varies_direction_by_take() {
         assert_eq!(film_direction(&json!({})).unwrap(), "");
