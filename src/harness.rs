@@ -1321,6 +1321,9 @@ impl Run {
         let prompt_at = self.history.len();
         self.narration = None;
         self.asked_tests = requests_tests(&prompt);
+        if !self.helper && self.cfg.permission != Permission::PlanOnly && asks_for_change(&prompt) {
+            self.watch.expect_change();
+        }
         self.history.push(Msg::User(prompt));
         if !pics.is_empty() {
             self.history.push(Msg::Images(pics));
@@ -1384,7 +1387,7 @@ impl Run {
             match self.turn(&system, &specs).await {
                 Ok(true) => continue,
                 Ok(false) => {
-                    if self.needs_proof() && self.prove(&root).await {
+                    if self.stop_reason.is_none() && self.needs_proof() && self.prove(&root).await {
                         continue;
                     }
                     self.report_proof();
@@ -1395,7 +1398,8 @@ impl Run {
                     // asks the person something: that question is theirs to answer.
                     // Only for small local models, which often describe or show a
                     // change instead of making it; larger models answer as they mean to.
-                    if self.small
+                    if self.stop_reason.is_none()
+                        && self.small
                         && !self.changed
                         && !self.acted
                         && !asks_person(&answer)
@@ -1767,8 +1771,9 @@ impl Run {
         }
         let mut seen = Vec::new();
         for c in calls {
+            let before = self.watch.revision();
             let out = self.tool(&c).await;
-            seen.push(self.seen(&c, &out));
+            seen.push(self.seen(&c, &out, self.watch.revision() != before));
             self.history.push(Msg::Tool {
                 id: c.id.clone(),
                 name: c.name.clone(),
@@ -1909,20 +1914,25 @@ impl Run {
     }
 
     /// One call as the watch sees it.
-    fn seen(&mut self, c: &ToolCall, out: &str) -> crate::policy::Seen {
+    fn seen(&mut self, c: &ToolCall, out: &str, wrote: bool) -> crate::policy::Seen {
         let signature = format!("{}{}", c.name, c.args);
         let ok = tool_succeeded(&c.name, out);
-        let changed = (ok && crate::context::CHANGES.iter().any(|(n, _)| *n == c.name))
+        let signature = if c.name == "run_command" {
+            self.watch.command_signature(signature)
+        } else {
+            signature
+        };
+        let changed = (wrote && crate::context::CHANGES.iter().any(|(n, _)| *n == c.name))
             .then(|| Self::arg(c, "path").to_string())
             .filter(|p| !p.is_empty())
-            .or_else(|| (ok && c.name == "move_file").then(|| Self::arg(c, "to").to_string()));
-        let passed = c.name == "run_command" && out.starts_with("exit code 0") && passed_count(out).is_some();
-        let new = self.watch.is_new(&signature);
+            .or_else(|| (wrote && c.name == "move_file").then(|| Self::arg(c, "to").to_string()));
+        let passed = c.name == "run_command" && ok && passed_count(out).is_some_and(|n| n != "0 passed");
+        let progress = ok && c.name != "update_plan" && self.watch.progress(&signature, wrote, passed);
         crate::policy::Seen {
             label: crate::context::describe(c),
             signature,
             ok,
-            progress: ok && (changed.is_some() || passed || new),
+            progress,
             changed,
             passed,
         }
@@ -2293,6 +2303,7 @@ impl Run {
     }
 
     fn record_file_change(&mut self, path: &Path) {
+        self.watch.file_changed();
         self.changed = true;
         let needs_tests = {
             let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
@@ -2327,7 +2338,9 @@ impl Run {
         match res {
             Ok(()) => {
                 self.audit(&format!("wrote {}", pending.shown));
-                self.record_file_change(&pending.path);
+                if pending.before.as_ref() != Some(&pending.after) {
+                    self.record_file_change(&pending.path);
+                }
                 let detail = match &pending.diff {
                     Some((_, a, r)) => format!("+{a} -{r}"),
                     None => crate::tools::human(pending.after.len() as u64),

@@ -62,6 +62,9 @@ pub enum Verdict {
 #[derive(Default)]
 pub struct Watch {
     steps: usize,
+    implementing: bool,
+    revision: usize,
+    checked: Option<usize>,
     recent: VecDeque<String>,
     failed_in_row: usize,
     last_progress: usize,
@@ -73,9 +76,33 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Whether this call was never made before in the run.
-    pub fn is_new(&mut self, signature: &str) -> bool {
-        self.ever.insert(signature.to_string())
+    pub fn expect_change(&mut self) {
+        self.implementing = true;
+    }
+
+    /// A command can return a different result after a file changes. Keep
+    /// repeat detection for edits themselves, including alternating edits.
+    pub fn revision(&self) -> usize {
+        self.revision
+    }
+
+    pub fn file_changed(&mut self) {
+        self.revision += 1;
+        self.implementing = true;
+    }
+
+    pub fn command_signature(&self, signature: String) -> String {
+        format!("{}:{signature}", self.revision)
+    }
+
+    /// A check earns progress only once per revision. Exploration can sustain
+    /// a research run, but cannot indefinitely extend an implementation.
+    pub fn progress(&mut self, signature: &str, changed: bool, passed: bool) -> bool {
+        if passed && self.checked != Some(self.revision) {
+            self.checked = Some(self.revision);
+            return true;
+        }
+        changed || (!self.implementing && self.ever.insert(signature.to_string()))
     }
 
     /// After a step that called tools.
@@ -108,7 +135,7 @@ impl Watch {
             if times >= REPEAT_NOTE && !self.told_repeat.get(&c.signature).copied().unwrap_or(false) {
                 self.told_repeat.insert(c.signature.clone(), true);
                 note = Some(format!(
-                    "{} has now been called {times} times with the same arguments, and its result will not change. \
+                    "{} has now been called {times} times with the same arguments, without a new approach. \
                      Use what you already have, try a different way, or finish and say what is left.",
                     c.label
                 ));
@@ -217,5 +244,44 @@ mod tests {
             assert_eq!(w.step(&[edit(i)]), Verdict::Go);
         }
         assert!(matches!(w.step(&[edit(99)]), Verdict::Note(n) if n.contains("a.rs")));
+    }
+
+    #[test]
+    fn exploration_extends_research_but_not_a_requested_change() {
+        for implementing in [false, true] {
+            let mut w = Watch::default();
+            if implementing {
+                w.expect_change();
+            }
+            for i in 1..=SOFT_LIMIT {
+                let sig = format!("read {i}");
+                let progress = w.progress(&sig, false, false);
+                let verdict = w.step(&[seen(&sig, true, progress)]);
+                if i == SOFT_LIMIT {
+                    assert!(matches!(verdict, Verdict::Stop(_)) == implementing);
+                    assert_eq!(verdict == Verdict::Extend, !implementing);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn checks_after_edits_are_fresh_but_repeating_on_unchanged_files_stops() {
+        let mut w = Watch::default();
+        for i in 0..8 {
+            let before = w.revision();
+            w.file_changed();
+            assert_ne!(before, w.revision());
+            assert_eq!(w.step(&[seen(&format!("edit {i}"), true, true)]), Verdict::Go);
+            let sig = w.command_signature("test".into());
+            assert!(w.progress(&sig, false, true));
+            assert_eq!(w.step(&[seen(&sig, true, true)]), Verdict::Go);
+            assert!(!w.progress("another check", false, true));
+        }
+        let sig = w.command_signature("test".into());
+        for n in 2..=REPEAT_STOP {
+            let v = w.step(&[seen(&sig, true, false)]);
+            assert_eq!(matches!(v, Verdict::Stop(_)), n == REPEAT_STOP);
+        }
     }
 }
