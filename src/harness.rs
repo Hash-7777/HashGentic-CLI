@@ -117,6 +117,9 @@ struct Work {
     reviewed: bool,
     repairs: usize,
     prompted: bool,
+    failed_check: Option<[u8; 32]>,
+    same_failure: bool,
+    last_progress: Option<String>,
 }
 
 impl Work {
@@ -130,6 +133,35 @@ impl Work {
         self.plan = items.to_vec();
     }
 
+    fn check(&mut self, output: &str, code: i32) {
+        let signature = (code != 0).then(|| {
+            let hash = ring::digest::digest(&ring::digest::SHA256, output.as_bytes());
+            let mut bytes = [0; 32];
+            bytes.copy_from_slice(hash.as_ref());
+            bytes
+        });
+        self.same_failure = signature.is_some() && signature == self.failed_check;
+        self.failed_check = signature;
+    }
+
+    fn progress(&self, test: Option<i32>) -> Option<String> {
+        if !self.large || self.paths.is_empty() {
+            return None;
+        }
+        let check = match test {
+            Some(0) => "latest project check exited successfully",
+            Some(_) if self.same_failure => "same project check failure output",
+            Some(_) => "latest project check failed",
+            None => "no current project check",
+        };
+        let mut status = format!("{} tracked paths, {check}", self.paths.len());
+        if !self.plan.is_empty() {
+            let open = self.plan.iter().filter(|item| item.state != PlanState::Done).count();
+            status.push_str(&format!(", {open} checklist items open"));
+        }
+        Some(status)
+    }
+
     fn follow_up(&mut self, review: &str, failed: bool) -> Option<&'static str> {
         if self.paths.is_empty() {
             return None;
@@ -139,7 +171,7 @@ impl Work {
                 return None;
             }
             self.repairs += 1;
-            return Some(if self.repairs == 1 {
+            return Some(if self.repairs == 1 && !self.same_failure {
                 "The latest project check failed. Isolate the cause with a focused check, repair it within scope and verify again. If blocked, report the obstacle and stop."
             } else {
                 "The check is still failing. Compare the result with the earlier failure and try a different, evidence-based approach only if authorized. Otherwise report the blocker."
@@ -1459,7 +1491,16 @@ impl Run {
                 system.push_str(crate::fit::milestone_rules(size, self.model_window().await));
                 directed = true;
             }
-            match self.turn(&system, &specs).await {
+            let progress = self.work.progress(self.last_test.as_ref().map(|(_, code)| *code));
+            let current;
+            let instructions = if let Some(status) = progress {
+                current =
+                    format!("{system}\nObserved progress: {status}. Checklist marks alone do not verify a result.");
+                &current
+            } else {
+                &system
+            };
+            match self.turn(instructions, &specs).await {
                 Ok(true) => continue,
                 Ok(false) => {
                     if self.stop_reason.is_none() && self.needs_proof() && self.prove(&root).await {
@@ -1526,6 +1567,7 @@ impl Run {
                 }
             }
         }
+        self.report_progress(true);
         // A run stopped by the watch still answers: what is done and what is not.
         if let (Some(why), Ok(())) = (self.stop_reason.take(), &result) {
             self.audit(&format!("run stopped: {why}"));
@@ -1544,6 +1586,23 @@ impl Run {
         self.send(AgentEvent::Done {
             elapsed: started.elapsed(),
         });
+    }
+
+    fn report_progress(&mut self, finishing: bool) {
+        if self.cfg.plan_first == "never" || self.helper {
+            return;
+        }
+        let test = self.last_test.as_ref().map(|(_, code)| *code);
+        let count = self.work.paths.len();
+        if !finishing && test.is_none() && count != 3 && count % 10 != 0 {
+            return;
+        }
+        if let Some(status) = self.work.progress(test) {
+            if self.work.last_progress.as_ref() != Some(&status) {
+                self.send(AgentEvent::Note(format!("Progress: {status}.")));
+                self.work.last_progress = Some(status);
+            }
+        }
     }
 
     fn needs_proof(&self) -> bool {
@@ -1873,6 +1932,7 @@ impl Run {
                 content: cut(&out, MOST_RESULT),
             });
         }
+        self.report_progress(false);
         // The watch over the run (src/policy.rs).
         match self.watch.step(&seen) {
             crate::policy::Verdict::Go => {}
@@ -2629,6 +2689,7 @@ impl Run {
             self.acted = true;
         }
         if is_proof || (self.cfg.prove && from_project_root && is_project_test(&root, cmd, &out)) {
+            self.work.check(&out, code);
             self.last_test = Some((cmd.to_string(), code));
         } else if !read && self.proof_change {
             // A shell command can modify code outside the tracked file tools.
@@ -3914,6 +3975,28 @@ fn reason(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn progress_distinguishes_plan_marks_from_observed_checks() {
+        let mut work = Work::default();
+        work.edit(Path::new("a.rs"));
+        assert!(work.progress(None).is_none());
+        work.edit(Path::new("b.rs"));
+        work.edit(Path::new("c.rs"));
+        assert!(work.progress(None).unwrap().contains("no current"));
+        work.update(&[PlanItem {
+            text: "done".into(),
+            state: PlanState::Done,
+        }]);
+        work.check("mismatch", 1);
+        work.check("mismatch", 1);
+        assert!(work.progress(Some(1)).unwrap().contains("same project"));
+        assert!(work.follow_up("off", true).unwrap().contains("different"));
+        work.check("passed", 0);
+        assert!(!work.same_failure);
+        assert!(work.progress(Some(0)).unwrap().contains("successfully"));
+        assert!(work.progress(None).unwrap().contains("no current"));
+    }
+
     #[test]
     fn review_scales_with_observed_scope_and_is_bounded() {
         let mut work = Work::default();

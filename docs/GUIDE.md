@@ -68,6 +68,9 @@ recognized filenames, three bullet points or an explicit broad scope can start w
 guidance. Three tracked paths or a three-item checklist also trigger it as work grows.
 Small models and short context windows get shorter instructions. The agent can ask the
 model once to reconcile an unfinished checklist after edits. Checklist marks are self-reported.
+Larger edits also show the count of tracked paths and the latest project check status,
+even without a checklist. A repeated failure with identical output favors changing approach
+on the next repair prompt. The comparison stays in memory for this run.
 
 **Fit to the model** selects light, focused or full tool sets. Auto uses available size
 information, including size labels on hosted models. Below 4B it uses light, from 4B to

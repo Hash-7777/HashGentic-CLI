@@ -284,4 +284,21 @@ mod tests {
             assert_eq!(matches!(v, Verdict::Stop(_)), n == REPEAT_STOP);
         }
     }
+
+    #[test]
+    fn productive_runs_reach_the_ceiling_and_still_stop() {
+        let mut watch = Watch::default();
+        watch.expect_change();
+        for i in 1..=HARD_LIMIT {
+            let sig = format!("write {i}");
+            watch.file_changed();
+            let progress = watch.progress(&sig, true, false);
+            let verdict = watch.step(&[seen(&sig, true, progress)]);
+            match i {
+                SOFT_LIMIT => assert_eq!(verdict, Verdict::Extend),
+                HARD_LIMIT => assert!(matches!(verdict, Verdict::Stop(_))),
+                _ => assert_eq!(verdict, Verdict::Go),
+            }
+        }
+    }
 }
