@@ -36,7 +36,7 @@ use tokio::sync::mpsc::unbounded_channel;
 struct Args {
     /// A first message to send as soon as it starts.
     prompt: Option<String>,
-    /// The project folder to work in (Desktop by default for agent runs).
+    /// The project folder to work in (launch directory by default, required for local --print work).
     #[arg(short = 'C', long = "cd")]
     folder: Option<PathBuf>,
     /// Keep the conversation in the terminal's own scroll history.
@@ -112,6 +112,7 @@ fn restore(full: bool) {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
+    hashgentic::denylist::protect_source();
     if args.capabilities {
         let browser = hashgentic::motion::browser::executable().is_some();
         let encoder = hashgentic::media::ffmpeg().is_some();
@@ -150,12 +151,7 @@ async fn main() {
             eprintln!("hashgentic: cannot open that folder: {e}");
             std::process::exit(2);
         }
-        // Direct voice commands take paths relative to the shell that invokes them.
-        None if args.voice_sample.is_some() => launch_dir,
-        None => ui::home_dir()
-            .and_then(|home| home.join("Desktop").canonicalize().ok())
-            .filter(|desktop| desktop.is_dir())
-            .unwrap_or(launch_dir),
+        None => launch_dir,
     };
     if let (Some(script), Some(output)) = (&args.voice_sample, &args.voice_output) {
         use hashgentic::motion::voice;
@@ -201,6 +197,7 @@ async fn main() {
     let mut settings = Settings::load();
     if let Some(task) = args.print.clone() {
         let opts = hashgentic::headless::Options {
+            project: args.folder.is_some(),
             prompt: task,
             model: args.model.clone(),
             json: args.json,
@@ -289,14 +286,14 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         let header = ui::header_lines(&app, term.size()?.width);
         insert_lines(&mut term, header)?;
     }
-    app.announce_tracker();
+    app.ask_project();
     frame(&mut term, &mut app, full)?;
-    app.open_tracker();
+
     if app.model.is_empty() && args.prompt.is_none() {
         app.startup_models();
     }
     if let Some(p) = args.prompt {
-        app.submit_text(p);
+        app.initial_request(p);
     }
 
     let mut events = EventStream::new();

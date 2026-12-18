@@ -387,12 +387,44 @@ fn windows_normalised(path: &str) -> String {
 
 /// Returns `true` if the path is explicitly denied.
 ///
+static SOURCE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Register the private development checkout without opening it.
+pub fn protect_source() {
+    if let Some(home) = crate::ui::home_dir() {
+        let _ = SOURCE.set(home.join("Desktop").join("HashGentic"));
+    }
+}
+
+pub(crate) fn source() -> Option<&'static std::path::Path> {
+    SOURCE.get().map(|p| p.as_path())
+}
+
+fn within(path: &str, folder: &str) -> bool {
+    path == folder || path.strip_prefix(folder).is_some_and(|tail| tail.starts_with('/'))
+}
+
+#[test]
+fn private_tree_has_a_component_boundary() {
+    assert!(within("/desktop/hashgentic/src", "/desktop/hashgentic"));
+    assert!(within("/desktop/hashgentic", "/desktop/hashgentic"));
+    assert!(!within("/desktop/hashgentic-notes", "/desktop/hashgentic"));
+}
+
 /// Without regard to case, and with either slash, as the macOS and Windows
 /// file systems themselves treat names. Linux keeps cases apart, where this
 /// refuses a little more than it has to.
 pub fn is_path_denied(path: &str) -> bool {
     let expanded = expand_home(path);
     let unified = expanded.to_lowercase().replace('\\', "/");
+    if source().is_some_and(|root| {
+        within(
+            unified.trim_start_matches("//?/"),
+            &root.to_string_lossy().to_lowercase().replace('\\', "/"),
+        )
+    }) {
+        return true;
+    }
     for prefix in BLOCKED_PATH_PREFIXES {
         if unified.starts_with(&prefix.to_lowercase()) {
             return true;

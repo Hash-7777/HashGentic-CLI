@@ -51,7 +51,8 @@ On small local models, HashGentic limits how much file content it loads up front
 
 ## Code you can review
 
-Interactive chats keep a checklist above the prompt and save progress in
+Each chat asks before opening a project. Use `/web QUERY` to search without project context.
+Approved chats keep a checklist above the prompt and save progress in
 `HashGentic tracker.md` in the project folder. Review the saved plan locally and use
 `/resume` to share it with the selected model. See [tracker behavior](docs/GUIDE.md#project-checklist)
 and [privacy limits](docs/SECURITY.md#project-tracker).

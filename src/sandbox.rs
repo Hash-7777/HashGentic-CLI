@@ -180,6 +180,18 @@ pub fn macos_profile(home: &Path, roots: &[PathBuf], net: Net) -> String {
     writable.push("(literal \"/dev/tty\")".into());
     writable.push("(regex #\"^/dev/(fd/|ttys|pty)\")".into());
 
+    if let Some(source) = crate::denylist::source() {
+        private.push(format!("(subpath {})", quoted(&source.to_string_lossy())));
+        let mut readable = writable.clone();
+        for dir in [".cargo/bin", ".local/bin"] {
+            readable.push(format!("(subpath {})", quoted(&under(dir))));
+        }
+        private.push(format!(
+            "(require-all (subpath {}) (require-not (require-any {})))",
+            quoted(home),
+            readable.join(" ")
+        ));
+    }
     let mut closed: Vec<String> = Vec::new();
     for r in roots {
         let r = r.to_string_lossy();
@@ -230,6 +242,9 @@ pub fn bwrap_args(home: &Path, roots: &[PathBuf], cwd: &Path, net: Net) -> Vec<S
         bind("--bind", root);
         bind("--ro-bind", &root.join(".git/hooks"));
         bind("--ro-bind", &root.join(".git/config"));
+    }
+    if let Some(source) = crate::denylist::source().filter(|p| p.is_dir()) {
+        a.extend(["--tmpfs".to_string(), source.to_string_lossy().to_string()]);
     }
     for d in PRIVATE_DIRS {
         let p = home.join(d);

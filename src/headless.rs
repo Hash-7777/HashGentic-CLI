@@ -24,6 +24,7 @@ use tokio::sync::mpsc::unbounded_channel;
 
 pub struct Options {
     pub prompt: String,
+    pub project: bool,
     pub model: Option<String>,
     pub json: bool,
     pub allow_edits: bool,
@@ -81,7 +82,8 @@ pub async fn run(opts: Options, settings: Settings, cwd: PathBuf) -> i32 {
         return 2;
     }
     let keys = Keys::load();
-    let cfg = harness::Config::from_settings(&settings, &model, &keys);
+    let mut cfg = harness::Config::from_settings(&settings, &model, &keys);
+    cfg.project = opts.project && harness::project_allowed(&cwd) && !harness::web_request(&opts.prompt);
     let undo: Arc<Mutex<Undo>> = Arc::default();
     let ws = Arc::new(Mutex::new(Workspace::new(cwd, undo)));
     let (tx, mut rx) = unbounded_channel::<AgentEvent>();

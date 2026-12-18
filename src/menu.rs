@@ -45,6 +45,14 @@ pub const COMMANDS: &[Command] = &[
         help: "plan only: block agent edits",
     },
     Command {
+        name: "web",
+        help: "search without project context",
+    },
+    Command {
+        name: "project",
+        help: "review project access for this chat",
+    },
+    Command {
         name: "tracker",
         help: "inspect the current plan locally",
     },
@@ -157,16 +165,13 @@ pub fn list_files_within(root: &Path, most: usize, budget: Option<std::time::Dur
             let name = e.file_name().to_string_lossy().to_string();
             // Links are not followed, so a link cannot lead the list outside the project.
             let Ok(ft) = e.file_type() else { continue };
-            if ft.is_symlink() {
+            if ft.is_symlink() || crate::denylist::is_path_denied(&e.path().to_string_lossy()) {
                 continue;
             }
             if ft.is_dir() {
                 if depth < 12 && !SKIP_DIRS.contains(&name.as_str()) && !(name.starts_with('.') && name != ".github") {
                     stack.push((e.path(), depth + 1));
                 }
-            } else if crate::denylist::is_path_denied(&e.path().to_string_lossy()) {
-                // Never listed, so never offered, searched or read through the list.
-                continue;
             } else if let Ok(rel) = e.path().strip_prefix(root) {
                 let parts: Vec<String> = rel
                     .components()

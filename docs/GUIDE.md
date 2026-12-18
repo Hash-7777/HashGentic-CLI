@@ -63,7 +63,14 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
 
 ## Project checklist
 
-On opening an interactive chat, HashGentic announces and opens or creates
+Each chat starts with files closed. Launch inside a project, pass `-C PATH` or
+type `/project PATH`. Type `yes` to open it for this chat. Any other request
+leaves files closed. Use `/new` to reset access. The home directory and the
+private `~/Desktop/HashGentic` checkout cannot be selected.
+
+Use `/web QUERY` for a search with separate history and no project tools.
+Recognized web searches switch to this mode automatically. Use `/project`
+to return to the approved project. After approval, the terminal opens or creates
 `HashGentic tracker.md` in the working folder. The pinned checklist shows completed
 `[x]`, active `[>]` and waiting `[ ]` items. It follows the active item in a short window.
 As the model updates its checklist the terminal saves the new state. Without a plan,
@@ -153,12 +160,12 @@ two repair prompts in addition to normal test handling. The 100-step ceiling sti
 hashgentic -C /path/to/your-project -p "add a test for the date parser" -m ollama/qwen2.5-coder:7b --auto
 ```
 
-Without `-C`, agent runs start on the Desktop when it exists. Direct narration paths still resolve from the launch directory by default.
+Headless project access requires an explicit `-C`, at every permission level. Direct narration paths still resolve from the launch directory by default.
 
 The answer goes to standard output, steps to standard error; `--json` prints every event
 as a JSON line. Nobody is there to answer a question, so by default anything that would be
 asked is refused and the agent is told why; `--auto` lets it change files and run commands
-in the project (`--allow-edits` is the same), `--god` never holds it back. The blocklist
+in the project (`--allow-edits` is the same), `--god` still respects the project boundary. The blocklist
 applies as always. Exit
 codes: 0 done, 1 stopped on an error, 2 could not start.
 
@@ -241,7 +248,7 @@ icon, never what you or the model wrote.
   inside your folders and asks before a new folder, an unknown web address or a change
   outside, and every time before a command deletes files for good or installs or removes
   software on the computer (installs inside the project, like npm install, do not ask). A
-  command that downloads a file and runs it is refused at every level. God mode still asks for helpers and recognized system package changes. It adds folders, runs commands with the internet open and
+  command that downloads a file and runs it is refused at every level. God mode still asks for helpers and recognized system package changes. It asks before adding folders, runs commands with the internet open and
   fetches pages on its own; the sandbox still fences commands to your folders, and the
   blocklist still holds.
 - **A blocklist compiled into the binary** refuses keys, credentials, environment files
@@ -253,9 +260,9 @@ icon, never what you or the model wrote.
 - **A sandbox around the agent's commands.** On macOS (the system sandbox) and on Linux
   (bubblewrap, when installed) they can write only inside the project, temporary folders and
   build caches; `.git/hooks` and `.git/config` stay closed; private places cannot be read;
-  and the internet is closed unless you allow it (Network: off, ask or on). Where there is
-  no sandbox (Windows, or Linux without bubblewrap) every command is asked first, even in
-  auto. Your own `!` commands are yours and are not fenced.
+  and the internet is closed unless you allow it (Network: off, ask or on). Project commands require a working sandbox,
+  including commands you enter with `!`. On Windows or without bubblewrap on Linux,
+  file tools remain available and shell commands are disabled.
 - **Audit log.** Every permission question and its answer, every command and every
   written file is a line in
   `~/.hashgentic/audit.log` on your computer. An unexpected failure is caught where it

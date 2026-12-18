@@ -57,7 +57,7 @@ pub const ROWS: &[Row] = &[
     Row { section: "Permissions", key: "permissions.level", label: "Permission level", choices: &["manual", "auto", "god mode", "plan only"], default: 0,
           help: "Manual asks before every change and command. Auto works on its own inside your folders and asks for anything new. God mode still asks for helper installs. shift+tab cycles." },
     Row { section: "Permissions", key: "permissions.sandbox", label: "Sandbox", choices: &["on", "off"], default: 0,
-          help: "Fences the agent's commands: writes only in the project, private places closed, internet as set below. macOS sandbox, or bubblewrap on Linux; elsewhere each command is asked first." },
+          help: "Fences the agent's commands: writes only in the project, private places closed, internet as set below. The CLI always requires a sandbox for project commands." },
     Row { section: "Permissions", key: "permissions.network", label: "Network for commands", choices: &["off", "ask", "on"], default: 0,
           help: "Off closes it for agent commands. Ask asks when a command installs or fetches. On leaves it open." },
     Row { section: "Permissions", key: "permissions.audit", label: "Audit log", choices: &["on", "off"], default: 0,

@@ -144,12 +144,23 @@ impl Workspace {
             self.root.join(raw)
         });
         // Judge where links lead, not what they are called.
-        let real = abs.canonicalize().unwrap_or_else(|_| {
-            abs.parent()
-                .and_then(|d| d.canonicalize().ok())
-                .map(|d| d.join(abs.file_name().unwrap_or_default()))
-                .unwrap_or_else(|| abs.clone())
-        });
+        let mut existing = abs.as_path();
+        let real = loop {
+            match existing.canonicalize() {
+                Ok(parent) => {
+                    let suffix = abs.strip_prefix(existing).map_err(|e| e.to_string())?;
+                    break if suffix.as_os_str().is_empty() {
+                        parent
+                    } else {
+                        parent.join(suffix)
+                    };
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !existing.is_symlink() => {
+                    existing = existing.parent().ok_or_else(|| e.to_string())?;
+                }
+                Err(e) => return Err(format!("Cannot resolve {p}: {e}")),
+            }
+        };
         for candidate in [&abs, &real] {
             if denylist::is_path_denied(&candidate.to_string_lossy()) {
                 return Err(format!("{p} is a private or system location, which is never opened"));
