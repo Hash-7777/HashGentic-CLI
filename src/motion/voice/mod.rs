@@ -24,7 +24,7 @@ pub fn credits() -> String {
     }
     #[cfg(not(bundled_voices))]
     {
-        "Optional voices include SOURCE.md and MODEL_CARD in each installed pack. See the offline voice section of the guide.".to_string()
+        "No embedded narration data in this development build.".to_string()
     }
 }
 
@@ -54,7 +54,7 @@ fn verified_file(
         std::fs::File::open(folder.join(name))
             .map_err(|err| {
                 bad(format!(
-                    "Install optional voice data as described in the README. Cannot open narrator pack file {}: {err}",
+                    "Cannot open narrator file {}: {err}",
                     folder.join(name).display()
                 ))
             })?
@@ -163,8 +163,14 @@ pub fn write_voice(
         .map_err(|_| bad("The voice dictionary must be UTF-8."))?;
     let frontend = text::Pronunciation::new(options.voice, dictionary, &metadata["phonemes"])?;
     let phrases = delivery::phrases(&frontend, script)?;
-    let weights = verified_file(pack, options.voice, "weights.f32", 80 * 1024 * 1024, weights_hash)?;
-    let graph = graph::Graph::load(&weights, &metadata)?;
+    let compact = pack.is_none();
+    let (file, digest) = if compact {
+        ("weights.q8", options.voice.compact_digest())
+    } else {
+        ("weights.f32", weights_hash)
+    };
+    let weights = verified_file(pack, options.voice, file, 80 * 1024 * 1024, digest)?;
+    let graph = graph::Graph::load(&weights, &metadata, compact)?;
     drop(weights);
     let rate = metadata["rate"]
         .as_u64()

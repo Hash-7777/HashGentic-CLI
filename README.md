@@ -34,11 +34,23 @@ Run `hashgentic -C .` to open the current project. Review changes before they la
 
 ## Quick start
 
-Choose your processor below or let the macOS and Linux installer select it and check the published SHA-256 digest.
+Copy one command for your system. The installer selects the executable, verifies it and adds it to your path. All four offline voices are built in.
+
+**macOS and Linux**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | HASHGENTIC_INSTALL_DIR="$HOME/.cargo/bin" sh && export PATH="$HOME/.cargo/bin:$PATH"
 ```
+
+**Windows PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
+```
+
+Then type `hashgentic` in the same terminal.
+
+### Downloads
 
 | macOS | Linux | Windows |
 | :---: | :---: | :---: |
@@ -99,17 +111,7 @@ The agent can write an editable score, sync hits to named moments and mix a loca
 
 ## Offline voice
 
-The optional data packs provide **US English**, **British English**, **Spanish from Spain** and **Italian**. Narration works offline without a chat model or an account. It writes a **48 kHz, 24-bit stereo WAV**.
-
-Install the packs once with Python 3 and curl. Skip this step for coding and chat.
-The setup script checks the published data against pinned digests. It needs a network connection during setup.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/v1.5.1/scripts/prepare-voices.py -o prepare-voices.py
-python3 prepare-voices.py "$HOME/.hashgentic/voices"
-```
-
-On Windows, run `py prepare-voices.py "$HOME/.hashgentic/voices"` after downloading the script. If you set `HASHGENTIC_HOME`, use its `voices` subfolder.
+The built-in speech engine supports **US English**, **British English**, **Spanish from Spain** and **Italian**. Narration works offline without a chat model or an account. It writes a **48 kHz, 24-bit stereo WAV**.
 
 Save a few lines as `script.txt` and choose a new filename for the audition.
 

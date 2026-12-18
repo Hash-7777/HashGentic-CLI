@@ -11,7 +11,7 @@ pub(super) fn file(voice: Voice, name: &str) -> Option<&'static [u8]> {
         ($folder:literal) => {
             match name {
                 "model.json" => Some(data!($folder, "model.json")),
-                "weights.f32" => Some(data!($folder, "weights.f32")),
+                "weights.q8" => Some(data!($folder, "weights.q8")),
                 _ => None,
             }
         };

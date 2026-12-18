@@ -40,8 +40,9 @@ def bundle(tag: str, artifacts: Path, destination: Path) -> None:
                     output = destination / f"{package.name}.tar.gz"
                     with tarfile.open(output, "w:gz") as archive:
                         archive.add(package, arcname=package.name)
-                if output.stat().st_size > 32 * 1024 * 1024:
-                    raise ValueError(f"Core archive exceeds 32 MiB: {output}")
+                # The four built-in quantized narrators share this budget with the CLI.
+                if output.stat().st_size > 96 * 1024 * 1024:
+                    raise ValueError(f"Standalone archive exceeds 96 MiB: {output}")
 
 
 

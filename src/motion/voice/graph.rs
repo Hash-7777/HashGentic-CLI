@@ -31,8 +31,55 @@ fn list(v: &Value) -> Result<&[Value]> {
         .ok_or_else(|| bad("Invalid voice table."))
 }
 
+fn read_values(raw: &[u8]) -> Vec<f32> {
+    raw.chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect()
+}
+
+/// Decode directly into one tensor, avoiding a second copy of the full voice.
+fn compact_tensor(input: &mut &[u8], count: usize) -> Result<Vec<f32>> {
+    fn take<'a>(input: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
+        let (head, rest) = input.split_at_checked(n).ok_or_else(|| bad("Incomplete voice data."))?;
+        *input = rest;
+        Ok(head)
+    }
+    if count < 4096 {
+        return Ok(read_values(take(input, count * 4)?));
+    }
+    let mut data = Vec::with_capacity(count);
+    while data.len() < count {
+        let scale = f32::from_le_bytes(take(input, 4)?.try_into().unwrap());
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(bad("Invalid voice scale."));
+        }
+        let codes = take(input, (count - data.len()).min(64))?;
+        data.extend(codes.iter().map(|&code| f32::from(code as i8) * scale));
+    }
+    Ok(data)
+}
+
+#[test]
+fn compact_voice_preserves_exact_constants_and_signed_blocks() {
+    let mut bytes = 17.0_f32.to_le_bytes().to_vec();
+    for _ in 0..64 {
+        bytes.extend(0.5_f32.to_le_bytes());
+        bytes.extend([254; 64]);
+    }
+    bytes.extend(2.0_f32.to_le_bytes());
+    bytes.push(3);
+    let mut input = bytes.as_slice();
+    assert_eq!(compact_tensor(&mut input, 1).unwrap(), [17.0]);
+    let values = compact_tensor(&mut input, 4097).unwrap();
+    assert!(values[..4096].iter().all(|&v| v == -1.0));
+    assert_eq!(values[4096], 6.0);
+    assert!(input.is_empty());
+    assert!(compact_tensor(&mut &bytes[4..bytes.len() - 1], 4097).is_err());
+    assert!(compact_tensor(&mut &[0; 4][..], 4096).is_err());
+}
+
 impl Graph {
-    pub(super) fn load(weights: &[u8], meta: &Value) -> Result<Self> {
+    pub(super) fn load(weights: &[u8], meta: &Value, compact: bool) -> Result<Self> {
         let slots = meta["symbols"]
             .as_u64()
             .filter(|n| *n < 20_000)
@@ -49,26 +96,32 @@ impl Graph {
         }
         let output = id(&meta["output"])?;
         let mut constants = vec![None; slots];
+        let mut remaining = weights;
         for row in list(&meta["constants"])? {
             let [name, shape, offset] = list(row)? else {
                 return Err(bad("Invalid voice weight entry."));
             };
             let dims = dimensions(list(shape)?.iter().map(|v| v.as_i64().unwrap_or(-1)))?;
-            let start = offset
-                .as_u64()
-                .and_then(|i| usize::try_from(i).ok())
-                .filter(|i| *i <= weights.len() / 4)
-                .ok_or_else(|| bad("Invalid voice weight offset."))?
-                * 4;
             let n = size(&dims)?;
-            let raw = weights
-                .get(start..start + n * 4)
-                .ok_or_else(|| bad("Incomplete voice weights."))?;
-            let data = raw
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-                .collect();
+            let data = if compact {
+                compact_tensor(&mut remaining, n)?
+            } else {
+                let start = offset
+                    .as_u64()
+                    .and_then(|i| usize::try_from(i).ok())
+                    .filter(|i| *i <= weights.len() / 4)
+                    .ok_or_else(|| bad("Invalid voice weight offset."))?
+                    * 4;
+                read_values(
+                    weights
+                        .get(start..start + n * 4)
+                        .ok_or_else(|| bad("Incomplete voice weights."))?,
+                )
+            };
             constants[id(name)?] = Some(Tensor::new(dims, data)?);
+        }
+        if compact && !remaining.is_empty() {
+            return Err(bad("Unexpected voice data."));
         }
         let mut uses = vec![0; slots];
         uses[output] = 1;

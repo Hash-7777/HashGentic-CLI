@@ -2,7 +2,7 @@
 
 ## 1.5.1 — 18 December 2026
 
-- Choose the download for your processor. Offline voice data is optional and installed separately.
+- One install command selects your processor. All four offline neural voices are built in.
 - Approve project access once per chat before opening a tracker. Use `/web QUERY` to search in a separate conversation and `/project` to return.
 - Pass `-C PATH` for local headless work. Project shell commands require the macOS sandbox or Linux bubblewrap. Windows supports file tools without project shell commands.
 - Review the pinned checklist and use `/resume` to continue saved work. The agent rechecks earlier results when resuming.

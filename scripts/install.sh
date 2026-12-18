@@ -11,7 +11,7 @@ repo="Hash-7777/HashGentic-CLI"
 on_path() { case ":$PATH:" in *":$1:"*) return 0 ;; esac; return 1; }
 dir="${HASHGENTIC_INSTALL_DIR:-}"
 if [ -z "$dir" ]; then
-  for d in "$HOME/.local/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin; do
+  for d in "$HOME/.cargo/bin" "$HOME/.local/bin" "$HOME/bin" /opt/homebrew/bin /usr/local/bin; do
     if on_path "$d" && [ -d "$d" ] && [ -w "$d" ]; then dir="$d"; break; fi
   done
 fi
@@ -91,5 +91,5 @@ else
   line="export PATH=\"$dir:\$PATH\""
   grep -qsF "$line" "$rc" || printf '\n# HashGentic\n%s\n' "$line" >> "$rc"
   echo "Added $dir to your PATH in $rc."
-  echo "Done. Open a new terminal and type: hashgentic"
+  echo "Installed. Type hashgentic after the PATH update."
 fi

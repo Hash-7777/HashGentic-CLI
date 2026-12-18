@@ -74,6 +74,15 @@ impl Voice {
         }
     }
 
+    pub(super) fn compact_digest(self) -> &'static str {
+        match self {
+            Self::American => "40916ec5c0d4514a2ea6fb9fa06ee755ef38aabb375b7e59ada26bd9a1f749bc",
+            Self::British => "99d07d3a4cea7ea38cd2a31449b670b9e432be0a9d0fe156e64a0fc7dd4ee706",
+            Self::Spanish => "01b595bb2dfae7b757b3e007aa445a407758ed23551808abb22a25042751645b",
+            Self::Italian => "ae8e36c3896c4c3f2a2129b1d7e3eafd25db53caab9aa4e4befa5c588b3158e0",
+        }
+    }
+
     pub(super) fn speaker(self) -> u32 {
         u32::from(self == Self::Spanish)
     }

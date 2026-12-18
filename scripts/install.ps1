@@ -2,7 +2,9 @@
 # after checking its checksum, and adds that folder to your PATH.
 #
 #   irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
+& {
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $repo = "Hash-7777/HashGentic-CLI"
 $dir = Join-Path $env:LOCALAPPDATA "HashGentic"
 
@@ -67,7 +69,9 @@ try {
 $path = [Environment]::GetEnvironmentVariable("Path", "User")
 if (-not ($path -split ";" | Where-Object { $_ -eq $dir })) {
   [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User")
-  Write-Host "Added $dir to your PATH. Open a new terminal, then type hashgentic."
-} else {
-  Write-Host "Installed. Type hashgentic to open on the Desktop, or use -C to choose a project."
+}
+if (-not ($env:Path -split ";" | Where-Object { $_ -eq $dir })) {
+  $env:Path = "$dir;$env:Path"
+}
+Write-Host "Installed. Type hashgentic to start."
 }

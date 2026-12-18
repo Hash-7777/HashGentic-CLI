@@ -76,11 +76,13 @@ browser profile. A preview can encode a frame range. The encoder reports complet
 frames and uses FFmpeg for movies. When FFmpeg is absent, silent GIF and PNG exports use the Rust image encoder. The run shows the
 current checklist item and completion count while the plan is active.
 
-Release builds use external narrator data. Each archive contains one executable for one processor.
-The release workflow verifies the optional packs on Linux with `scripts/check-voices.py`.
-Local builds can still embed prepared data using `HASHGENTIC_BUNDLE_VOICES`.
-The CLI and agent verify the selected narrator data and synthesize speech in-process.
-The executable never downloads voices. Each pack includes its own attribution. The voice
+The release workflow verifies four narrator data sets and embeds them in one executable per processor.
+Before building a distributable, run `python3 scripts/prepare-voices.py target/narrators` and set `HASHGENTIC_BUNDLE_VOICES=target/narrators` for `cargo build --release --locked`.
+The build script `scripts/prepare-voices.py` keeps tensors below 4,096 values at full precision.
+For larger tensors it stores a signed byte per weight and a scale per block of up to 64 values.
+At narration time the Rust engine checks the selected data against pinned digests and decodes
+directly into tensors. It runs locally without extracting files or downloading models.
+Use `--voice-credits` for attribution. The voice
 engine normalizes text for the requested locale. Its audio pass resamples to 48 kHz,
 sets loudness and limits true peaks before writing a 24-bit stereo WAV.
 
