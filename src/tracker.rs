@@ -1,5 +1,6 @@
 //! Local chat checklist. Only the current section can be offered for resume.
 use crate::agent::{PlanItem, PlanState};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ pub struct Tracker {
     pub items: Vec<PlanItem>,
     pub changes: Vec<String>,
     pub checked: bool,
+    snapshots: HashMap<String, String>,
 }
 
 fn read(path: &Path) -> io::Result<String> {
@@ -141,6 +143,43 @@ pub fn clean(text: &str) -> String {
         .collect()
 }
 
+// Treat tracker paths as untrusted. A missing, linked or oversized file
+// needs review rather than assuming an old check still applies.
+fn fingerprint(root: &Path, relative: &str, budget: &mut u64) -> Option<String> {
+    use std::io::Read;
+    use std::path::Component;
+    if relative.is_empty() || relative.contains(':') || clean(relative) != relative {
+        return None;
+    }
+    let mut file = root.to_owned();
+    for part in Path::new(relative).components() {
+        let Component::Normal(name) = part else { return None };
+        if name.eq_ignore_ascii_case(".git") {
+            return None;
+        }
+        file.push(name);
+        if crate::denylist::is_path_denied(&file.to_string_lossy()) || file.symlink_metadata().ok()?.is_symlink() {
+            return None;
+        }
+    }
+    let meta = file.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > (*budget).min(4 * 1024 * 1024) || !file.canonicalize().ok()?.starts_with(root) {
+        return None;
+    }
+    *budget -= meta.len();
+    let mut bytes = Vec::new();
+    fs::File::open(file)
+        .ok()?
+        .take(meta.len() + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != meta.len() {
+        return None;
+    }
+    let hash = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    Some(hash.as_ref().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 impl Tracker {
     pub fn open(root: &Path) -> io::Result<Self> {
         let root = root.canonicalize()?;
@@ -174,6 +213,7 @@ impl Tracker {
         };
         let mut items = Vec::new();
         let mut changes = Vec::new();
+        let mut snapshots = HashMap::new();
         for line in body.lines() {
             for (prefix, state) in [
                 ("- [x] ", PlanState::Done),
@@ -189,6 +229,10 @@ impl Tracker {
             }
             if let Some(path) = line.strip_prefix("- File: ") {
                 changes.push(clean(path));
+            } else if let (Some(path), Some(hash)) = (changes.last(), line.strip_prefix("  SHA256: ")) {
+                if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    snapshots.insert(path.clone(), hash.to_owned());
+                }
             }
         }
         let checked = body.lines().any(|s| s == "Project check passed.");
@@ -199,6 +243,7 @@ impl Tracker {
             items,
             changes,
             checked,
+            snapshots,
         })
     }
 
@@ -212,10 +257,27 @@ impl Tracker {
         }
         self.items.clear();
         self.changes.clear();
+        self.snapshots.clear();
         self.checked = false;
     }
 
+    pub fn track(&mut self, raw: String) {
+        let path = clean(&raw);
+        self.checked = false;
+        if !self.changes.contains(&path) {
+            self.changes.push(path.clone());
+        }
+        self.snapshots.remove(&path);
+        if let Some(hash) = fingerprint(self.path.parent().unwrap(), &raw, &mut (4 * 1024 * 1024)) {
+            self.snapshots.insert(path, hash);
+        }
+    }
+
     pub fn body(&self) -> String {
+        self.render(false)
+    }
+
+    fn render(&self, local: bool) -> String {
         let mut text = String::new();
         for item in &self.items {
             let mark = match item.state {
@@ -226,10 +288,27 @@ impl Tracker {
             text.push_str(&format!("- [{mark}] {}\n", clean(&item.text)));
         }
         text.push_str("\n### Recorded changes\n");
-        for path in &self.changes {
+        let mut budget = 32 * 1024 * 1024;
+        let mut stale = false;
+        for (i, path) in self.changes.iter().enumerate() {
             text.push_str(&format!("- File: {}\n", clean(path)));
+            let hash = self.snapshots.get(path);
+            if local {
+                if let Some(hash) = hash {
+                    text.push_str(&format!("  SHA256: {hash}\n"));
+                }
+            } else if i >= 256
+                || hash.is_none()
+                || fingerprint(self.path.parent().unwrap(), path, &mut budget).as_ref() != hash
+            {
+                stale = true;
+                text.push_str("  Recheck this path. Contents changed or could not be verified.\n");
+            }
         }
-        text.push_str(if self.checked {
+        if stale {
+            text.push_str("\nEarlier checks are stale. Inspect current files, preserve unrelated edits and rerun relevant checks before relying on completed items.\n");
+        }
+        text.push_str(if self.checked && !stale {
             "\nProject check passed.\n"
         } else {
             "\nNo current passing check recorded.\n"
@@ -238,7 +317,7 @@ impl Tracker {
     }
 
     pub fn save(&mut self) -> io::Result<()> {
-        let next = format!("{HEADER}{}{}", self.body(), self.history);
+        let next = format!("{HEADER}{}{}", self.render(true), self.history);
         if self.original != next {
             replace(&self.path, &self.original, &next)?;
             self.original = next;
@@ -297,6 +376,53 @@ mod tests {
         assert!(current.original.contains("[x] First step"));
         assert!(!current.checked);
         assert!(!crate::menu::list_files(&dir).iter().any(|f| f == NAME));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resume_rechecks_content_and_keeps_hashes_local() {
+        let dir = project("content");
+        let path = dir.join("item.rs");
+        fs::write(&path, "first").unwrap();
+        let mut t = Tracker::open(&dir).unwrap();
+        t.track("item.rs".into());
+        t.checked = true;
+        t.save().unwrap();
+        let mut loaded = Tracker::open(&dir).unwrap();
+        assert!(loaded.body().contains("Project check passed"));
+        assert!(!loaded.body().contains("SHA256"));
+        fs::write(&path, "other").unwrap();
+        assert!(loaded.body().contains("stale"));
+        assert!(!loaded.body().contains("Project check passed"));
+        loaded.track("item.rs".into());
+        assert!(!loaded.checked);
+        assert!(!loaded.body().contains("stale"));
+        fs::remove_file(path).unwrap();
+        assert!(loaded.body().contains("stale"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_and_outside_paths_cannot_reuse_evidence() {
+        let dir = project("legacy");
+        let mut t = Tracker::open(&dir).unwrap();
+        t.changes.push("old.txt".into());
+        t.checked = true;
+        assert!(t.body().contains("stale"));
+        for name in ["../other", "/outside", ".git/config", NAME] {
+            assert!(fingerprint(&dir, name, &mut 100).is_none());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn normalized_paths_never_borrow_proof_from_a_different_file() {
+        let dir = project("names");
+        fs::write(dir.join("a b"), "first").unwrap();
+        let mut tracker = Tracker::open(&dir).unwrap();
+        tracker.track("a  b".into());
+        assert!(tracker.body().contains("stale"));
+        assert!(fingerprint(&dir, "a b", &mut 4).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

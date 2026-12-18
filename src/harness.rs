@@ -115,6 +115,7 @@ struct Work {
     large: bool,
     paths: HashSet<PathBuf>,
     plan: Vec<PlanItem>,
+    paths_at_update: usize,
     blocked: bool,
     reviewed: bool,
     repairs: usize,
@@ -134,6 +135,13 @@ impl Work {
     fn update(&mut self, items: &[PlanItem]) {
         self.large |= items.len() >= 3;
         self.plan = items.to_vec();
+        self.paths_at_update = self.paths.len();
+    }
+
+    fn plan_lagging(&self) -> bool {
+        self.large
+            && self.paths.len().saturating_sub(self.paths_at_update) >= 3
+            && self.plan.iter().any(|item| item.state != PlanState::Done)
     }
 
     fn check(&mut self, output: &str, code: i32) {
@@ -1495,7 +1503,7 @@ impl Run {
                 directed = false;
             }
             if self.work.large && !directed && !self.helper && self.cfg.permission != Permission::PlanOnly {
-                system.push_str("\nRun the project tests directly, without pipes or chained commands that mask the exit code. Run the full suite after the last edit.");
+                system.push_str("\nFor test-relevant edits, run project checks directly without pipes or chained commands that mask the exit code. Run the full suite after the last relevant edit.");
                 system.push_str(crate::fit::milestone_rules(size, self.model_window().await));
                 if self.cfg.interactive && self.cfg.plan_first != "never" {
                     system.push_str("\nKeep the complete checklist current with update_plan before work and after each milestone. The terminal maintains the tracker. Never open or edit the tracker yourself.");
@@ -1505,8 +1513,14 @@ impl Run {
             let progress = self.work.progress(self.last_test.as_ref().map(|(_, code)| *code));
             let current;
             let instructions = if let Some(status) = progress {
-                current =
-                    format!("{system}\nObserved progress: {status}. Checklist marks alone do not verify a result.");
+                let reminder = if self.cfg.interactive && self.cfg.plan_first != "never" && self.work.plan_lagging() {
+                    " Several files changed since the last plan update. Refresh update_plan now, marking only verified milestones done."
+                } else {
+                    ""
+                };
+                current = format!(
+                    "{system}\nObserved progress: {status}. Checklist marks alone do not verify a result.{reminder}"
+                );
                 &current
             } else {
                 &system
@@ -4017,6 +4031,30 @@ mod tests {
         assert!(!work.same_failure);
         assert!(work.progress(Some(0)).unwrap().contains("successfully"));
         assert!(work.progress(None).unwrap().contains("no current"));
+    }
+
+    #[test]
+    fn planning_reminder_tracks_distinct_paths_since_the_last_update() {
+        let mut work = Work::default();
+        let mut item = PlanItem {
+            text: "verify changes".into(),
+            state: PlanState::Working,
+        };
+        work.update(std::slice::from_ref(&item));
+        for file in ["a", "a", "b"] {
+            work.edit(Path::new(file));
+        }
+        assert!(!work.plan_lagging());
+        work.edit(Path::new("c"));
+        assert!(work.plan_lagging());
+        work.update(std::slice::from_ref(&item));
+        assert!(!work.plan_lagging());
+        item.state = PlanState::Done;
+        work.update(&[item]);
+        for file in ["d", "e", "f"] {
+            work.edit(Path::new(file));
+        }
+        assert!(!work.plan_lagging());
     }
 
     #[test]

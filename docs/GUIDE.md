@@ -72,7 +72,14 @@ write succeeded. Look for the separate project test result.
 
 After reopening, use `/tracker` to inspect the full current plan locally. Type `/resume` to send its current items,
 recorded project paths and check status to the selected model with a request to recheck
-the work. Previous plans remain in the file. A new task can start a fresh section.
+the work. The tracker saves local SHA-256 fingerprints of eligible edited files. Both commands
+compare the recorded paths again. Changed or unverifiable files invalidate the displayed
+passing result. The fingerprints stay local. Checks cover up to 256 paths, 4 MiB each
+and 32 MiB total. Untracked paths and shell-only edits elsewhere remain outside this
+comparison. Resuming clears the saved pass until the new run reports a fresh result.
+When three new paths change during a larger interactive task with an open checklist,
+the next model request includes a reminder to update the plan. No extra review call
+is needed for the reminder. Previous plans remain in the file. A new task can start a fresh section.
 A tracker is a local note, not a backup of files, shell actions, approvals or chat history.
 Headless runs skip it. Resume accepts up to 16,000 bytes of current progress. The local file limit is 512 KiB. If another chat changes the file, updates pause until you reopen.
 
