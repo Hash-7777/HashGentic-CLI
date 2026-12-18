@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make one release archive per OS from the workflow's architecture artifacts."""
+"""Make one release archive per processor from the workflow's architecture artifacts."""
 import argparse
 from pathlib import Path
 import re
@@ -21,26 +21,28 @@ def bundle(tag: str, artifacts: Path, destination: Path) -> None:
     with TemporaryDirectory() as temp:
         staging = Path(temp)
         for system, architectures in builds.items():
-            package = staging / f"hashgentic-{tag}-{system}"
-            package.mkdir()
-            for document in ("README.md", "LICENSE"):
-                shutil.copyfile(document, package / document)
-            binary = "hashgentic.exe" if system == "windows" else "hashgentic"
             for arch in architectures:
-                folder = package if system == "windows" else package / arch
-                folder.mkdir(exist_ok=True)
-                target = folder / binary
+                suffix = system if system == "windows" else f"{system}-{arch}"
+                package = staging / f"hashgentic-{tag}-{suffix}"
+                package.mkdir()
+                for document in ("README.md", "LICENSE"):
+                    shutil.copyfile(document, package / document)
+                binary = "hashgentic.exe" if system == "windows" else "hashgentic"
+                target = package / binary
                 shutil.copyfile(artifacts / f"{system}-{arch}" / binary, target)
                 target.chmod(0o755)
-            if system == "windows":
-                with zipfile.ZipFile(
-                    destination / f"{package.name}.zip", "w", zipfile.ZIP_DEFLATED
-                ) as archive:
-                    for file in sorted(package.iterdir()):
-                        archive.write(file, file.relative_to(staging))
-            else:
-                with tarfile.open(destination / f"{package.name}.tar.gz", "w:gz") as archive:
-                    archive.add(package, arcname=package.name)
+                if system == "windows":
+                    output = destination / f"{package.name}.zip"
+                    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+                        for file in sorted(package.iterdir()):
+                            archive.write(file, file.relative_to(staging))
+                else:
+                    output = destination / f"{package.name}.tar.gz"
+                    with tarfile.open(output, "w:gz") as archive:
+                        archive.add(package, arcname=package.name)
+                if output.stat().st_size > 32 * 1024 * 1024:
+                    raise ValueError(f"Core archive exceeds 32 MiB: {output}")
+
 
 
 if __name__ == "__main__":

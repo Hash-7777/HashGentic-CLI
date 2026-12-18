@@ -37,54 +37,34 @@ release_metadata() {
     curl -fsSL "https://api.github.com/repos/$repo/releases/$1"
   fi
 }
-meta=""
-tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" 2>/dev/null \
-  | sed -n 's#.*/releases/tag/##p')
-if [ -z "$tag" ]; then
-  meta=$(release_metadata latest || true)
-  tag=$(printf '%s\n' "$meta" | grep -m1 '"tag_name"' | cut -d'"' -f4)
-fi
-[ -n "$tag" ] || { echo "No release found." >&2; exit 1; }
+meta=$(release_metadata latest)
+tag=$(printf '%s\n' "$meta" | awk -F '"' '/"tag_name"[[:space:]]*:/ { print $4; exit }')
+case "$tag" in
+  ""|*[!a-zA-Z0-9.+-]*) echo "No valid release found." >&2; exit 1 ;;
+esac
 base="https://github.com/$repo/releases/download/$tag"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "Downloading HashGentic $tag for $os $arch"
-name="hashgentic-$tag-$os"
+# Choose the exact published name before transferring any archive.
+name="hashgentic-$tag-$os-$arch"
+if printf '%s\n' "$meta" | awk -F '"' -v asset="$name.tar.gz" '$2=="name" && $4==asset {found=1} END {exit !found}'; then
+  binary="$tmp/$name/hashgentic"
+else
+  name="hashgentic-$tag-$os"
+  binary="$tmp/$name/$arch/hashgentic"
+fi
 archive="$name.tar.gz"
-status=$(curl -sSL -o "$tmp/$archive" -w '%{http_code}' "$base/$archive")
-case "$status" in
-  200)
-    # The asset digest is part of the published release metadata.
-    if [ -z "$meta" ]; then
-      meta=$(release_metadata "tags/$tag")
-    fi
-    want=$(printf '%s\n' "$meta" | awk -F '"' -v asset="$archive" '
-      /^[[:space:]]*"name"[[:space:]]*:/ {
-        match_name = ($4 == asset)
-      }
-      match_name && /^[[:space:]]*"digest"[[:space:]]*:/ {
-        if ($4 ~ /^sha256:/) print substr($4, 8)
-        exit
-      }
-    ')
-    binary="$tmp/$name/$arch/hashgentic"
-    ;;
-  404)
-    # Older releases published each architecture with its own checksum.
-    name="$name-$arch"
-    archive="$name.tar.gz"
-    curl -fsSL "$base/$archive" -o "$tmp/$archive"
-    curl -fsSL "$base/$archive.sha256" -o "$tmp/$archive.sha256"
-    want=$(awk 'NR == 1 { print $1 }' "$tmp/$archive.sha256")
-    binary="$tmp/$name/hashgentic"
-    ;;
-  *)
-    echo "Could not download the archive (HTTP $status)." >&2
-    exit 1
-    ;;
-esac
-
+want=$(printf '%s\n' "$meta" | awk -F '"' -v asset="$archive" '
+  /^[[:space:]]*"name"[[:space:]]*:/ { match_name = ($4 == asset) }
+  match_name && /^[[:space:]]*"digest"[[:space:]]*:/ {
+    if ($4 ~ /^sha256:/) print substr($4, 8)
+    exit
+  }
+')
+[ "${#want}" -eq 64 ] || { echo "No published SHA-256 for $archive." >&2; exit 1; }
+echo "Downloading HashGentic $tag for $os $arch"
+curl -fSL --progress-bar --retry 2 "$base/$archive" -o "$tmp/$archive"
 if command -v sha256sum >/dev/null; then
   have=$(sha256sum "$tmp/$archive")
 else
@@ -101,7 +81,7 @@ chmod +x "$dir/hashgentic"
 
 echo "Installed to $dir/hashgentic"
 if on_path "$dir"; then
-  echo "Done. Type hashgentic to open on the Desktop, or hashgentic -C to choose a project."
+  echo "Done. Run hashgentic to chat or hashgentic -C PATH to select a project."
 else
   case "${SHELL:-}" in
     */zsh) rc="$HOME/.zshrc" ;;

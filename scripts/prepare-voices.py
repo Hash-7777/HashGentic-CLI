@@ -1,9 +1,10 @@
-"""Verify pinned HashGentic data at build time. The product never fetches voices."""
+"""Verify pinned HashGentic data for offline speech. The product never fetches voices."""
 import argparse
 import hashlib
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import zipfile
 
 SOURCES = {
@@ -14,23 +15,22 @@ BASE = "https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.2.0"
 
 
 def prepare(destination: Path) -> None:
+    with tempfile.TemporaryDirectory() as cache:
+        unpack(destination, Path(cache))
+
+
+def unpack(destination: Path, cache: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for name, (expected, locales) in SOURCES.items():
-        archive = destination / (name + ".zip")
-        if not archive.exists():
-            part = archive.with_suffix(".part")
-            subprocess.run(["curl", "-fsSL", "--retry", "3", f"{BASE}/hashgentic-{name}.zip",
-                            "-o", str(part)], check=True)
-        else:
-            part = archive
+        archive = cache / (name + ".zip")
+        subprocess.run(["curl", "-fSL", "--progress-bar", "--retry", "3", f"{BASE}/hashgentic-{name}.zip",
+                        "-o", str(archive)], check=True)
         digest = hashlib.sha256()
-        with part.open("rb") as data:
+        with archive.open("rb") as data:
             for block in iter(lambda: data.read(1024 * 1024), b""):
                 digest.update(block)
         if digest.hexdigest() != expected:
-            raise ValueError(f"Unexpected SHA-256 for {part}")
-        if part != archive:
-            part.replace(archive)
+            raise ValueError(f"Unexpected SHA-256 for {archive}")
         with zipfile.ZipFile(archive) as bundle:
             for locale in locales:
                 folder = destination / locale

@@ -19,9 +19,9 @@
 
 <img src="docs/assets/hero.svg" width="100%" alt="Two HashGentic terminal views showing a code change and the voice language and accent picker.">
 
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-macos.tar.gz"><img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&amp;logo=apple&amp;logoColor=ffffff"></a>
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-linux.tar.gz"><img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&amp;logo=linux&amp;logoColor=ffffff"></a>
-<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
+<a href="#quick-start"><img alt="macOS" src="https://img.shields.io/badge/macOS-2d333b?style=flat-square&amp;logo=apple&amp;logoColor=ffffff"></a>
+<a href="#quick-start"><img alt="Linux" src="https://img.shields.io/badge/Linux-2d333b?style=flat-square&amp;logo=linux&amp;logoColor=ffffff"></a>
+<a href="https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-windows.zip"><img alt="Windows" src="https://img.shields.io/badge/Windows-2d333b?style=flat-square"></a>
 <a href="#motion-graphics"><img alt="Motion graphics" src="https://img.shields.io/badge/Motion%20graphics-373e47?style=flat-square&amp;logo=ffmpeg&amp;logoColor=ffffff"></a>
 <a href="#offline-voice"><img alt="Offline voice" src="https://img.shields.io/badge/Offline%20voice-373e47?style=flat-square&amp;logo=audiomack&amp;logoColor=ffffff"></a>
 <a href="#built-in-rust"><img alt="Built in Rust" src="https://img.shields.io/badge/Built%20in%20Rust-373e47?style=flat-square&amp;logo=rust&amp;logoColor=ffffff"></a>
@@ -34,14 +34,17 @@ Run `hashgentic -C .` to open the current project. Review changes before they la
 
 ## Quick start
 
-Choose one archive for your system. On macOS and Linux, use the folder for your processor.
+Choose your processor below or let the macOS and Linux installer select it and check the published SHA-256 digest.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.sh | sh
+```
 
 | macOS | Linux | Windows |
 | :---: | :---: | :---: |
-| [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-macos.tar.gz) | [Download .tar.gz](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-linux.tar.gz) | [Download .zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.0/hashgentic-v1.5.0-windows.zip) |
-| Apple silicon or Intel | ARM64 or x86-64 | x86-64 |
+| [Apple silicon](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-macos-arm64.tar.gz) · [Intel](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-macos-x86_64.tar.gz) | [ARM64](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-linux-arm64.tar.gz) · [x86-64](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-linux-x86_64.tar.gz) | [Download .zip](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.5.1/hashgentic-v1.5.1-windows.zip) |
 
-The [v1.5.0 binaries](docs/release-notes/v1.5.0.md) are unsigned and macOS builds are unnotarized.
+The [v1.5.1 binaries](docs/release-notes/v1.5.1.md) are unsigned and macOS builds are unnotarized.
 
 ### First run
 
@@ -96,7 +99,17 @@ The agent can write an editable score, sync hits to named moments and mix a loca
 
 ## Offline voice
 
-The standalone build includes **US English**, **British English**, **Spanish from Spain** and **Italian**. Narration works offline without a chat model or an account. It writes a **48 kHz, 24-bit stereo WAV**.
+The optional data packs provide **US English**, **British English**, **Spanish from Spain** and **Italian**. Narration works offline without a chat model or an account. It writes a **48 kHz, 24-bit stereo WAV**.
+
+Install the packs once with Python 3 and curl. Skip this step for coding and chat.
+The setup script checks the published data against pinned digests. It needs a network connection during setup.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/v1.5.1/scripts/prepare-voices.py -o prepare-voices.py
+python3 prepare-voices.py "$HOME/.hashgentic/voices"
+```
+
+On Windows, run `py prepare-voices.py "$HOME/.hashgentic/voices"` after downloading the script. If you set `HASHGENTIC_HOME`, use its `voices` subfolder.
 
 Save a few lines as `script.txt` and choose a new filename for the audition.
 

@@ -1,7 +1,7 @@
 name: release
 
 # A signed tag like v0.1.0 builds HashGentic for every system and attaches the
-# three OS archives to the release of that tag.
+# processor archives to the release of that tag.
 on:
   push:
     tags: ["v*"]
@@ -37,17 +37,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: Verify the four narrator data sets
-        shell: bash
-        run: python3 scripts/prepare-voices.py target/narrators
-      - name: Build the standalone executable
-        env:
-          HASHGENTIC_BUNDLE_VOICES: target/narrators
+      - name: Build the core executable
         run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Test speech with empty settings
-        if: matrix.target != 'x86_64-apple-darwin'
-        shell: bash
-        run: python3 scripts/check-voices.py "target/${{ matrix.target }}/release/hashgentic${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - name: Test optional offline voices
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          python3 scripts/prepare-voices.py target/narrators
+          python3 scripts/check-voices.py "target/${{ matrix.target }}/release/hashgentic" target/narrators
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
@@ -66,7 +62,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-      - name: Bundle the three OS archives
+      - name: Bundle the processor archives
         run: python3 scripts/bundle-release.py "$TAG" dist bundles
       - name: Create the release with its notes and downloads
         env:

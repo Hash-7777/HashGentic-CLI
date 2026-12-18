@@ -24,7 +24,7 @@ pub fn credits() -> String {
     }
     #[cfg(not(bundled_voices))]
     {
-        "No embedded narration data in this build.".to_string()
+        "Optional voices include SOURCE.md and MODEL_CARD in each installed pack. See the offline voice section of the guide.".to_string()
     }
 }
 
@@ -54,7 +54,7 @@ fn verified_file(
         std::fs::File::open(folder.join(name))
             .map_err(|err| {
                 bad(format!(
-                    "Cannot open narrator pack file {}: {err}",
+                    "Install optional voice data as described in the README. Cannot open narrator pack file {}: {err}",
                     folder.join(name).display()
                 ))
             })?

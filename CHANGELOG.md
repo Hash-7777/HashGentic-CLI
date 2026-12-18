@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1 — 18 December 2026
+
+- Choose the download for your processor. Offline voice data is optional and installed separately.
+- Approve project access once per chat before opening a tracker. Use `/web QUERY` to search in a separate conversation and `/project` to return.
+- Pass `-C PATH` for local headless work. Project shell commands require the macOS sandbox or Linux bubblewrap. Windows supports file tools without project shell commands.
+- Review the pinned checklist and use `/resume` to continue saved work. The agent rechecks earlier results when resuming.
+
 ## 1.5.0 — 18 December 2026
 
 - **Choose a model.** Start with a single eligible local model or choose a provider. Small models receive a narrower set of tools for the task.
