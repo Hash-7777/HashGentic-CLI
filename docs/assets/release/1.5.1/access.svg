@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 456" width="1200" height="456" role="img" aria-labelledby="title desc" font-family="Arial, Helvetica, sans-serif" fill="#fff9ed">
+<title id="title">You choose when files open</title>
+<desc id="desc">Web search uses separate history. Review a project before opening it and choose when to share its plan.</desc>
+<defs>
+  <radialGradient id="night" cx="80%" cy="45%" r="80%"><stop stop-color="#25322f"/><stop offset=".64" stop-color="#121817"/><stop offset="1" stop-color="#101211"/></radialGradient>
+  <linearGradient id="foil" x1="0" x2="1" y1=".25" y2=".8"><stop stop-color="#fff6bc"/><stop offset=".35" stop-color="#ffce75"/><stop offset=".7" stop-color="#f89538"/><stop offset="1" stop-color="#ffd888"/></linearGradient>
+  <linearGradient id="edge"><stop stop-color="#995020"/><stop offset=".45" stop-color="#ffb354"/><stop offset=".7" stop-color="#cc622d"/><stop offset="1" stop-color="#69341a"/></linearGradient>
+  <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#96bea9" opacity=".28"/></pattern>
+  <path id="mark" fill-rule="evenodd" d="M-113 -160H-51V-101H51V-160H113V-101H172V-40H113V40H172V101H113V160H51V101H-51V160H-113V101H-172V40H-113V-40H-172V-101H-113Z M-51 -40V40H51V-40Z"/>
+</defs>
+<rect width="1200" height="456" rx="26" fill="url(#night)"/>
+<text x="55" y="60" font-size="18" font-family="Menlo, Consolas, monospace" letter-spacing="2" fill="#ffd17c">HASHGENTIC    /    PROJECT ACCESS</text>
+<text x="52" y="132" font-size="54" font-weight="bold" letter-spacing="-2">You choose when files open.</text>
+<rect x="54" y="176" width="535" height="229" rx="17" fill="#0e1110" stroke="#414943" stroke-width="2"/>
+<circle cx="88" cy="214" r="6" fill="#8fe1bd"/>
+<text x="108" y="220" font-size="18" font-family="Menlo, Consolas, monospace" letter-spacing="2" fill="#8fe1bd">WEB ONLY</text>
+<text x="82" y="278" font-size="25" font-family="Menlo, Consolas, monospace">› /web Rust release notes</text>
+<text x="82" y="332" font-size="23" fill="#c8d0ca">Web search and public pages</text>
+<text x="82" y="367" font-size="23" fill="#c8d0ca">Separate from project history</text>
+<rect x="611" y="176" width="535" height="229" rx="17" fill="#0e1110" stroke="#414943" stroke-width="2"/>
+<circle cx="645" cy="214" r="6" fill="#ffce79"/>
+<text x="665" y="220" font-size="18" font-family="Menlo, Consolas, monospace" letter-spacing="2" fill="#ffce79">PROJECT</text>
+<text x="639" y="278" font-size="25" font-family="Menlo, Consolas, monospace">› /project ./checkout</text>
+<text x="639" y="332" font-size="23" fill="#c8d0ca">Review the folder and type yes</text>
+<text x="639" y="367" font-size="23" fill="#c8d0ca">Use /resume to share a saved plan</text>
+
+</svg>
