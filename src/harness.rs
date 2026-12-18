@@ -121,6 +121,7 @@ struct Work {
     prompted: bool,
     failed_check: Option<[u8; 32]>,
     same_failure: bool,
+    passed_check: bool,
     last_progress: Option<String>,
 }
 
@@ -1003,6 +1004,10 @@ pub fn test_command(root: &Path) -> Option<String> {
     None
 }
 
+fn counted_check(project_test: bool, code: i32, count: Option<&str>) -> bool {
+    project_test && code == 0 && count.is_some_and(|n| n != "0 passed")
+}
+
 fn is_project_test(root: &Path, command: &str, output: &str) -> bool {
     if command.contains(['\n', '\r', ';', '&', '|', '<', '>', '`', '$', '#']) {
         return false;
@@ -1490,6 +1495,7 @@ impl Run {
                 directed = false;
             }
             if self.work.large && !directed && !self.helper && self.cfg.permission != Permission::PlanOnly {
+                system.push_str("\nRun the project tests directly, without pipes or chained commands that mask the exit code. Run the full suite after the last edit.");
                 system.push_str(crate::fit::milestone_rules(size, self.model_window().await));
                 if self.cfg.interactive && self.cfg.plan_first != "never" {
                     system.push_str("\nKeep the complete checklist current with update_plan before work and after each milestone. The terminal maintains the tracker. Never open or edit the tracker yourself.");
@@ -2085,7 +2091,7 @@ impl Run {
             .then(|| Self::arg(c, "path").to_string())
             .filter(|p| !p.is_empty())
             .or_else(|| (wrote && c.name == "move_file").then(|| Self::arg(c, "to").to_string()));
-        let passed = c.name == "run_command" && ok && passed_count(out).is_some_and(|n| n != "0 passed");
+        let passed = c.name == "run_command" && ok && self.work.passed_check;
         let progress = ok && c.name != "update_plan" && self.watch.progress(&signature, wrote, passed);
         crate::policy::Seen {
             label: crate::context::describe(c),
@@ -2689,8 +2695,12 @@ impl Run {
                 ),
             }
         }
-        let detail = match (code, passed_count(&out)) {
-            (0, Some(p)) => p,
+        let project_test = is_proof || (from_project_root && is_project_test(&root, cmd, &out));
+        let count = passed_count(&out);
+        self.work.passed_check = counted_check(project_test, code, count.as_deref());
+        let detail = match (code, count) {
+            (0, Some(p)) if self.work.passed_check => p,
+            (0, Some(_)) => "done, test result unverified".into(),
             (0, None) => "done".into(),
             (c, Some(p)) => format!("failed (code {c}), {p}"),
             (c, None) => format!("failed (code {c})"),
@@ -2699,7 +2709,7 @@ impl Run {
         if code == 0 && !read && !is_proof {
             self.acted = true;
         }
-        if is_proof || (self.cfg.prove && from_project_root && is_project_test(&root, cmd, &out)) {
+        if is_proof || (self.cfg.prove && project_test) {
             self.work.check(&out, code);
             self.last_test = Some((cmd.to_string(), code));
         } else if !read && self.proof_change {
@@ -3178,6 +3188,7 @@ impl Run {
                 r
             }
             "run_command" => {
+                self.work.passed_check = false;
                 let cmd = Self::arg(c, "command").to_string();
                 // A plain cat, type, ls or dir is answered by the file tools.
                 if Self::arg(c, "cwd").is_empty() {
@@ -4203,6 +4214,26 @@ mod tests {
         }
         assert!(is_project_test(root, "cargo test --lib parser::tests", "1 passed"));
         assert!(!is_project_test(root, "cargo test --lib parser::tests", "0 passed"));
+    }
+
+    #[test]
+    fn test_credit_requires_a_direct_runner_and_positive_count() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (cmd, code, text, expected) in [
+            ("cargo test", 0, "1 passed", true),
+            ("cargo test", 1, "1 passed", false),
+            ("cargo test", 0, "0 passed", false),
+            ("cargo test | tail", 0, "1 passed", false),
+            ("echo 2 passed", 0, "2 passed", false),
+            ("cargo test", 0, "finished", false),
+        ] {
+            let count = passed_count(text);
+            assert_eq!(
+                counted_check(is_project_test(root, cmd, text), code, count.as_deref()),
+                expected,
+                "{cmd}"
+            );
+        }
     }
 
     #[test]

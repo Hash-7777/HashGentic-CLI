@@ -102,8 +102,8 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
    or keeps changing one file without a passing check, and stops a run that goes on
    repeating or whose last six steps all failed. At 60 tool steps it checks for recent
    progress and continues up to 100 while progress lasts. For a detected change request
-   or after a tracked edit, a file change or the first positive test count with a successful
-   exit per revision counts. New successful calls can also extend exploration. Plan updates
+   or after a tracked edit, a file change or the first positive count from a successful direct
+   project test per revision counts. Output from a pipeline earns no test credit. New successful calls can also extend exploration. Plan updates
    alone never extend a run. A tracked change starts a fresh repeat count for commands.
    A stopped run is asked once more, without tools, to say what is done.
    Cloud requests across the program are capped at 60 a minute and 6 at once.
