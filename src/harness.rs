@@ -37,6 +37,7 @@ impl Config {
             keys: keys.clone(),
             permission: s.permission(),
             effort: s.word("thinking.effort").to_string(),
+            interactive: false,
             prove: s.on("harness.prove"),
             notes: s.index("harness.notes") == 0,
             fit: s.word("harness.fit").to_string(),
@@ -86,6 +87,7 @@ pub struct Config {
     pub keys: Keys,
     pub permission: Permission,
     pub effort: String,
+    pub interactive: bool,
     pub prove: bool,
     pub notes: bool,
     pub fit: String,
@@ -1489,6 +1491,9 @@ impl Run {
             }
             if self.work.large && !directed && !self.helper && self.cfg.permission != Permission::PlanOnly {
                 system.push_str(crate::fit::milestone_rules(size, self.model_window().await));
+                if self.cfg.interactive && self.cfg.plan_first != "never" {
+                    system.push_str("\nKeep the complete checklist current with update_plan before work and after each milestone. The terminal maintains the tracker. Never open or edit the tracker yourself.");
+                }
                 directed = true;
             }
             let progress = self.work.progress(self.last_test.as_ref().map(|(_, code)| *code));
@@ -2459,6 +2464,12 @@ impl Run {
     fn record_file_change(&mut self, path: &Path) {
         self.watch.file_changed();
         self.work.edit(path);
+        if self.cfg.interactive && !self.helper {
+            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            if let Ok(relative) = path.strip_prefix(&ws.root) {
+                self.send(AgentEvent::TrackedPath(relative.to_string_lossy().into_owned()));
+            }
+        }
         self.changed = true;
         let needs_tests = {
             let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());

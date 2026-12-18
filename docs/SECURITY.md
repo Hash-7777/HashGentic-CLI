@@ -4,11 +4,22 @@ HashGentic runs on your machine with your files, your shell and, if you choose, 
 API keys. This page says what protects you and what does not exist yet. Every line points
 at the code that makes it true.
 
+## Project tracker
+
+Interactive chat maintains `HashGentic tracker.md` automatically, including during plan
+mode. This local bookkeeping is separate from agent edit permissions. In a standard Git
+checkout the terminal checks for tracked files and adds a private ignore rule under
+`.git/info/exclude` if needed. It skips unsupported repository layouts, protected locations
+and conflicting files. The tracker is plain text. Recognized key shapes are omitted but
+checklists and filenames can still contain private information. Review them before
+`/resume`, which shares current progress with the selected model. Ordinary agent file
+tools exclude the tracker. Shell commands and other programs can still access project files.
+
 ## What protects you
 
 | What | Where |
 |---|---|
-| **Permission levels.** By default (manual) every file change and every command that does more than read waits for an answer: yes, yes for the rest of the session, or no with what to do instead. Plan only changes nothing and runs only commands that read. Auto changes files and runs commands inside the workspace without asking, and still asks before a new folder, an unknown web address or a change outside; without a working sandbox it asks before every command that does more than read. God mode still asks before helper installs and recognized system package changes. Otherwise new folders join the workspace, commands run with the network on and any public address is fetched. The blocklist holds at every level, and with the sandbox on, god mode's commands are still fenced to the workspace folders. | `src/harness.rs` (`may_write`, `command`), `src/settings.rs` |
+| **Permission levels.** By default (manual) every agent file change and every command that does more than read waits for an answer: yes, yes for the rest of the session, or no with what to do instead. Plan only blocks agent edits and permits only read commands. Auto changes files and runs commands inside the workspace without asking, and still asks before a new folder, an unknown web address or a change outside; without a working sandbox it asks before every command that does more than read. God mode still asks before helper installs and recognized system package changes. Otherwise new folders join the workspace, commands run with the network on and any public address is fetched. The blocklist holds at every level, and with the sandbox on, god mode's commands are still fenced to the workspace folders. | `src/harness.rs` (`may_write`, `command`), `src/settings.rs` |
 | **Other folders.** Paths outside the folder HashGentic started in are refused until the person allows the folder they are in, once ("Work in this folder?"). An allowed folder is part of the workspace for the session: read, written and fenced like the project. Private and system places can never be added. | `src/tools.rs` (`add_root`), `src/harness.rs` (`allow_folder`) |
 | **The web.** Pages are fetched only from public addresses: the host is looked up first and refused when it leads to this computer, the local network or a link-local address, and every redirect is checked again. An address the person wrote or a search returned is fetched freely; any other is asked about first, because an address can carry data out, and one holding something shaped like a key is refused. | `src/web.rs` (`check_public`), `src/harness.rs` (`may_fetch`) |
 | **Device checks read only.** The computer checks (system facts, storage, logs, network, devices on the local network) are fixed sets of the system's own commands that HashGentic runs itself; the model picks a check, never a command line, so the blocklist stays closed to the free shell. Log filters take plain names only. Output has the account name, email addresses, serial numbers and the last half of each hardware address hidden, and is passed to the model as data written by others. | `src/device.rs` |

@@ -158,6 +158,7 @@ pub const BLOCKED_PATH_SUBSTRINGS: &[&str] = &[
 /// where people export their API keys. Matched against whole path parts, so
 /// `.profile` is refused and a folder called `.profiler` is not.
 pub const BLOCKED_FILE_NAMES: &[&str] = &[
+    "hashgentic tracker.md",
     ".zshrc",
     ".zshenv",
     ".zprofile",
@@ -179,6 +180,7 @@ pub const BLOCKED_FILE_NAMES: &[&str] = &[
 /// are a secret store in their own right live in `BLOCKED_COMMAND_DIR_MARKERS`
 /// and are matched differently.
 pub const BLOCKED_COMMAND_PATH_MARKERS: &[&str] = &[
+    "hashgentic tracker.md",
     "id_rsa",
     "id_dsa",
     "id_ecdsa",

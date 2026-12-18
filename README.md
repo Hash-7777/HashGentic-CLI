@@ -51,6 +51,11 @@ On small local models, HashGentic limits how much file content it loads up front
 
 ## Code you can review
 
+Interactive chats keep a checklist above the prompt and save progress in
+`HashGentic tracker.md` in the project folder. Review the saved plan locally and use
+`/resume` to share it with the selected model. See [tracker behavior](docs/GUIDE.md#project-checklist)
+and [privacy limits](docs/SECURITY.md#project-tracker).
+
 > Find out why the cart total changes after a refresh. Reproduce it with a test, show me the patch and run the checkout tests.
 
 HashGentic reads the relevant files and shows the proposed edits. With **Prove with tests** enabled, it checks test-relevant changes using the project runner. Review the command and its result, use `/undo` to reverse an edit, or press `Shift+Tab` to change permissions.

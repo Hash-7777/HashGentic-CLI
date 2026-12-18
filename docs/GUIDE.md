@@ -13,7 +13,7 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   do instead. Shift+Tab moves between four levels: manual asks before every change and
   command; auto works on its own inside your folders and asks for anything new, and every
   time before deleting files for good or installing software on the computer; god mode still asks for
-  helpers and recognized system package changes; plan only changes nothing.
+  helpers and recognized system package changes; plan only prevents agent edits. Interactive chats still maintain the local checklist.
 - **Thinking you can read.** Its thinking streams live in quiet italics with a timer, then
   folds to one line among the steps; a moment's thought takes no line at all. `ctrl+o`
   opens all of it, any time.
@@ -60,6 +60,21 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   each frame to the terminal in one piece, so a fast stream never flickers.
 - **Yours, on your computer.** No account, no telemetry. Settings and past messages live in
   `~/.hashgentic/`, readable by you only.
+
+## Project checklist
+
+On opening an interactive chat, HashGentic announces and opens or creates
+`HashGentic tracker.md` in the working folder. The pinned checklist shows completed
+`[x]`, active `[>]` and waiting `[ ]` items. It follows the active item in a short window.
+As the model updates its checklist the terminal saves the new state. Without a plan,
+tracked edits can supply a list of changed files. A check mark for an edit means the
+write succeeded. Look for the separate project test result.
+
+After reopening, use `/tracker` to inspect the full current plan locally. Type `/resume` to send its current items,
+recorded project paths and check status to the selected model with a request to recheck
+the work. Previous plans remain in the file. A new task can start a fresh section.
+A tracker is a local note, not a backup of files, shell actions, approvals or chat history.
+Headless runs skip it. Resume accepts up to 16,000 bytes of current progress. The local file limit is 512 KiB. If another chat changes the file, updates pause until you reopen.
 
 ## How coding runs scale
 
@@ -214,8 +229,8 @@ icon, never what you or the model wrote.
 
 ## Security, stated plainly
 
-- **You approve changes.** By default (manual) every file change and every command that
-  does more than read waits for your yes. Plan only changes nothing. Auto works on its own
+- **You approve changes.** By default (manual) every agent file change and every command that
+  does more than read waits for your yes. Plan only prevents agent edits. Local tracker updates still run. Auto works on its own
   inside your folders and asks before a new folder, an unknown web address or a change
   outside, and every time before a command deletes files for good or installs or removes
   software on the computer (installs inside the project, like npm install, do not ask). A

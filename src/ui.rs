@@ -291,38 +291,63 @@ fn draw_body(f: &mut Frame, app: &mut App, area: Rect, header_h: u16, from: usiz
     let box_h = rows.len().clamp(1, 8) as u16;
     let bottom_h = box_h + 4;
     let available = area.height.saturating_sub(header_h + bottom_h);
-    let plan = app.active_plan().filter(|_| available >= 3);
-    if let Some(items) = plan {
-        use crate::agent::PlanState;
-        let complete = items.iter().filter(|item| item.state == PlanState::Done).count();
-        let current = items.iter().find(|item| item.state == PlanState::Working);
-        let count = format!("  Plan {complete}/{}  ", items.len());
-        let detail = current.map_or_else(String::new, |item| {
-            wrap::truncate(&item.text, (area.width as usize).saturating_sub(w(&count) + 2))
-        });
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(count, t.gold()),
-                Span::styled(detail, t.text()),
-            ])),
-            Rect {
-                y: area.y + header_h,
-                height: 1,
-                ..area
-            },
-        );
-    }
-    let plan_h = u16::from(plan.is_some());
+    let plan_h = app.active_plan().map_or(0, |items| {
+        let max = (available / 2).min(7);
+        (items.len().saturating_add(1).min(max as usize)) as u16
+    });
     let mid = Rect {
-        y: area.y + header_h + plan_h,
+        y: area.y + header_h,
         height: available.saturating_sub(plan_h),
         ..area
     };
     let bottom = Rect {
-        y: mid.y + mid.height,
+        y: mid.y + mid.height + plan_h,
         height: bottom_h,
         ..area
     };
+    if let Some(items) = app.active_plan().filter(|_| plan_h > 0) {
+        use crate::agent::PlanState;
+        let done = items.iter().filter(|i| i.state == PlanState::Done).count();
+        let focus = items
+            .iter()
+            .position(|i| i.state == PlanState::Working)
+            .or_else(|| items.iter().position(|i| i.state == PlanState::Waiting))
+            .unwrap_or(items.len() - 1);
+        let visible = plan_h.saturating_sub(1) as usize;
+        let first = focus
+            .saturating_sub(visible / 2)
+            .min(items.len().saturating_sub(visible));
+        let mut title = format!("  Plan  {done}/{}", items.len());
+        if visible == 0 {
+            title.push_str(&format!("  {}", items[focus].text));
+        } else if visible < items.len() {
+            title.push_str(&format!("    {}-{} of {}", first + 1, first + visible, items.len()));
+        }
+        let width = area.width as usize;
+        let mut lines = vec![Line::from(Span::styled(wrap::truncate(&title, width), t.gold_bright()))];
+        for item in items.iter().skip(first).take(visible) {
+            let (mark, color, text) = match item.state {
+                PlanState::Done => ("[x]", t.ok(), t.dim()),
+                PlanState::Working => ("[>]", t.gold_bright(), t.strong()),
+                PlanState::Waiting => ("[ ]", t.faint(), t.text()),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {mark}  "), color),
+                Span::styled(
+                    wrap::truncate(&crate::tracker::clean(&item.text), width.saturating_sub(8)),
+                    text,
+                ),
+            ]));
+        }
+        f.render_widget(
+            Paragraph::new(lines),
+            Rect {
+                y: mid.y + mid.height,
+                height: plan_h,
+                ..area
+            },
+        );
+    }
 
     draw_conversation(f, app, mid, from);
     let caret_pos = draw_bottom(f, app, bottom, &rows, caret, box_h);

@@ -86,6 +86,7 @@ pub enum AgentEvent {
     TextDelta(String),
     TextEnd,
     Plan(Vec<PlanItem>),
+    TrackedPath(String),
     StepStart {
         id: u64,
         kind: StepKind,

@@ -537,3 +537,39 @@ fn render_progress() {
     a.theme = hashgentic::theme::Theme::new("gold", "plain ascii");
     insta::assert_snapshot!("film_progress_plain", shot(&mut a, 38, 18));
 }
+
+#[test]
+fn checklist_stays_above_input_when_the_conversation_scrolls() {
+    let mut a = app();
+    a.checklist = plan();
+    for i in 0..60 {
+        a.notice(format!("Earlier step {i}"));
+    }
+    for width in [38, 100] {
+        for scroll in [0, 20] {
+            a.scroll = scroll;
+            let screen = shot(&mut a, width, 24);
+            let lines: Vec<_> = screen.lines().collect();
+            let at = lines.iter().position(|s| s.contains("Plan  1/3")).unwrap();
+            assert!(lines[at + 1].contains("[x]  Read"));
+            assert!(lines[at + 2].contains("[>]  Add"));
+            assert!(lines[at + 3].contains("[ ]  Run"));
+            assert_eq!(lines.len() - at, 9);
+        }
+    }
+    a.checklist[1].state = PlanState::Done;
+    a.checklist[2].state = PlanState::Done;
+    assert!(shot(&mut a, 38, 24).contains("Plan  3/3"));
+}
+
+#[test]
+fn inline_checklist_keeps_the_working_item_in_view() {
+    let mut a = app();
+    a.checklist = vec![plan()[0].clone(); 20];
+    a.checklist[17] = plan()[1].clone();
+    let mut t = Terminal::new(TestBackend::new(38, 16)).unwrap();
+    t.draw(|f| ui::draw_inline(f, &mut a)).unwrap();
+    let picture = t.backend().to_string();
+    assert!(picture.contains("[>]  Add"));
+    assert!(picture.contains("Plan  19/20"));
+}

@@ -40,6 +40,7 @@ fn event_json(e: &AgentEvent) -> serde_json::Value {
         AgentEvent::ThinkingEnd => json!({ "type": "thinking_end" }),
         AgentEvent::TextDelta(t) => json!({ "type": "text", "text": t }),
         AgentEvent::TextEnd => json!({ "type": "text_end" }),
+        AgentEvent::TrackedPath(_) => unreachable!("tracking is interactive only"),
         AgentEvent::Plan(items) => {
             json!({ "type": "plan", "items": items.iter().map(|i| json!({ "text": i.text, "state": format!("{:?}", i.state).to_lowercase() })).collect::<Vec<_>>() })
         }

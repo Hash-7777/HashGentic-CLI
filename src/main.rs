@@ -289,6 +289,9 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         let header = ui::header_lines(&app, term.size()?.width);
         insert_lines(&mut term, header)?;
     }
+    app.announce_tracker();
+    frame(&mut term, &mut app, full)?;
+    app.open_tracker();
     if app.model.is_empty() && args.prompt.is_none() {
         app.startup_models();
     }

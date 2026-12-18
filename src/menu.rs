@@ -42,7 +42,15 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "plan",
-        help: "plan only: it plans and changes nothing",
+        help: "plan only: block agent edits",
+    },
+    Command {
+        name: "tracker",
+        help: "inspect the current plan locally",
+    },
+    Command {
+        name: "resume",
+        help: "send the saved project plan to the selected model and continue",
     },
     Command {
         name: "context",

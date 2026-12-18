@@ -39,6 +39,7 @@ pub mod shell;
 pub mod store;
 pub mod theme;
 pub mod tools;
+mod tracker;
 pub mod transcript;
 pub mod ui;
 pub mod web;
