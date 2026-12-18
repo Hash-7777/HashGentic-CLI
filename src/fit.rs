@@ -143,6 +143,7 @@ pub fn milestone_rules(size: Size, window: u64) -> &'static str {
 
 /// The tools every coding request may need.
 const CORE: &[&str] = &[
+    "request_access",
     "read_file",
     "list_dir",
     "find_files",
@@ -298,7 +299,7 @@ pub const DEVICE_TOOLS: &[&str] = &[
 pub const MOTION_TOOLS: &[&str] = &["film_render", "film_voice", "film_score", "motion_guide"];
 
 // A WAV audition needs the narrator, without scene schemas or a movie encoder.
-fn media_needs(request: &str) -> (bool, bool) {
+pub(crate) fn media_needs(request: &str) -> (bool, bool) {
     let text = request.to_ascii_lowercase();
     let mut film = text.contains("motion graphic") || text.contains("motion design");
     let mut voice = text.contains("read aloud") || text.contains("text to speech");
@@ -508,7 +509,8 @@ mod tests {
             crate::harness::tool_specs(),
         );
         assert!(names(&office).contains(&"write_excel") && !names(&office).contains(&"web_search"));
-        assert_eq!(coding.len(), 26);
+        assert!(names(&coding).contains(&"request_access"));
+        assert_eq!(coding.len(), 27);
         for size in [Size::Large, Size::Small, Size::Tiny] {
             let film = tools_for(
                 size,

@@ -1,22 +1,29 @@
 # HashGentic project access and web search
 
+## Name the work
+
+Start `hashgentic` and describe what you want to do. A chat can use files from several places. The first project folder becomes the base for relative paths and project checks.
+
+| Your request | What it allows |
+| --- | --- |
+| Read `~/Documents/brief.txt` | The named file. Its parent and neighboring files stay outside the grant. |
+| Review the "Shop" folder on my Desktop | The folder and its contents. Use straight quotes around names with spaces. |
+| Compare `~/Shop/cart.rs` with `~/Archive/cart.rs` | Both named files in the same chat. |
+| Run the tests in this project | The current project folder, subject to command permissions. |
+
+Use full paths for a second location. For an exact selection, use `hashgentic -C PATH` or `/project PATH`. The agent may ask about a location it cannot match confidently. Review the path before allowing a broader search. Declining leaves the existing scope in place. Use `/new` to clear the conversation and grants.
+
+A folder grant can expose project instructions and requested file contents to the selected model. Searches can examine files throughout the named folder. Choose the smallest useful folder. Disk roots, the home directory and the private checkout at `~/Desktop/HashGentic` remain protected. The selected permission level controls edits and commands. See [security limits](SECURITY.md).
+
+For motion graphics, name a dedicated scene folder and any audio file you want to use. Rendering into a separate folder keeps the current project in place. The render itself grants no command access and starts no tracker. When working in a project, keep the scene in a subfolder.
+
 ## Search without sharing project context
 
-Start `hashgentic` and enter `/web Rust release notes`. The search uses separate conversation history and exposes web search, public page fetching and questions to the model. Follow-up messages stay in that context. Use `/web` with a query to make the choice explicit, especially when a request could also mean searching code.
+Use `/web QUERY` for a search with separate conversation history and no local tools. Recognized web requests use this mode too. Name a local file or folder to return to work, or use `/project` to return to the current project. Your provider receives your query. Leave private details out.
 
-Your model provider receives the message you type. Leave private filenames and secrets out of the query. A web search requires an internet connection.
+## Choose whether to save progress
 
-## Approve one project
-
-1. Start `hashgentic -C .` from the project or enter `/project PATH` inside a chat.
-2. Review the folder shown. Type `yes` to approve it for this chat. Typing `no` leaves files closed.
-3. Use `/project` after a web search to return to the approved project. Use `/new` to clear the conversation and folder approval.
-
-Choose a dedicated project directory. The home directory and the private development checkout at `~/Desktop/HashGentic` cannot be selected. A different folder requires its own approval. Project approval can expose project notes, filenames and requested content to the chosen model. Review [what is stored locally](SECURITY.md) before using a cloud provider.
-
-## Where the plan goes
-
-After approval, the terminal looks for `HashGentic tracker.md`. In a supported Git checkout it excludes the tracker through the private Git exclude file. A conflicting or tracked file can prevent tracking. The checklist is plain text. Review it with `/tracker` before choosing `/resume`.
+Opening a folder leaves the tracker alone. When the agent offers to save a multi-step project plan, choose **Save progress** or **Keep in memory**. Saving opens or creates `HashGentic tracker.md` in the first project folder. A supported Git checkout may gain a private ignore rule. The file is plain text. Use `/tracker` to open or create it locally and `/resume` to share the current plan and recorded paths with the model.
 
 Continue to [coding and recovery](CODING.md).
 

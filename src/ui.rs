@@ -559,7 +559,7 @@ fn welcome(app: &App, width: u16) -> Vec<Line<'static>> {
         ]));
     } else {
         out.extend(para(vec![Span::styled(
-            "Tell me what to build or fix in this folder.",
+            "Name a file or folder. I'll ask before looking elsewhere.",
             t.text(),
         )]));
     }

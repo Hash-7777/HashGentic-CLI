@@ -638,6 +638,7 @@ pub fn line_starts_call(line: &str, complete: bool, names: &[&str]) -> Option<bo
     const MARKS: &[&str] = &[
         "{",
         "<tool_call",
+        "<tool_response>",
         "<|",
         "<function=",
         "<invoke",

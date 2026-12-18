@@ -54,7 +54,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "tracker",
-        help: "inspect the current plan locally",
+        help: "open or create the local tracker",
     },
     Command {
         name: "resume",

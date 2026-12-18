@@ -75,11 +75,14 @@ impl Undo {
 }
 
 pub struct Workspace {
-    /// The folder HashGentic started in.
+    /// Base for relative paths. This alone grants no access.
     pub root: PathBuf,
-    /// Every folder the agent may work in: the start folder, and each one the
-    /// person allowed during the session.
+    /// Approved folders available to the command sandbox.
     pub roots: Vec<PathBuf>,
+    /// Exact files never grant their parent folder or a shell root.
+    files: Vec<PathBuf>,
+    /// Dedicated scene and mix directories are never implicit shell roots.
+    media: Vec<PathBuf>,
     /// Files read in this conversation: size and time last changed when read.
     reads: HashMap<PathBuf, (u64, Option<SystemTime>)>,
     pub undo: Arc<Mutex<Undo>>,
@@ -124,14 +127,53 @@ impl Workspace {
         let root = root.canonicalize().unwrap_or(root);
         Workspace {
             roots: vec![root.clone()],
+            files: Vec::new(),
+            media: Vec::new(),
             root,
             reads: HashMap::new(),
             undo,
         }
     }
 
-    /// The absolute path for `p` and whether it is inside the project, or why it may not be used.
-    pub fn resolve(&self, p: &str) -> Result<(PathBuf, Place), String> {
+    pub fn closed(root: PathBuf, undo: Arc<Mutex<Undo>>) -> Self {
+        Self {
+            root,
+            roots: Vec::new(),
+            files: Vec::new(),
+            media: Vec::new(),
+            reads: HashMap::new(),
+            undo,
+        }
+    }
+
+    pub fn includes(&self, path: &Path) -> bool {
+        self.roots.iter().chain(&self.media).any(|r| path.starts_with(r)) || self.files.iter().any(|f| f == path)
+    }
+
+    pub fn grant_media(&mut self, path: &Path) -> Result<(), String> {
+        let (real, _) = self.resolve(path.to_str().ok_or("invalid path")?)?;
+        if real != path
+            || !crate::harness::project_allowed(&real)
+            || self.files.contains(&real)
+            || (real.exists() && !real.is_dir())
+        {
+            return Err("Choose a dedicated film or mix directory without links.".into());
+        }
+        if !self.includes(&real) {
+            self.media.push(real);
+        }
+        Ok(())
+    }
+
+    pub fn media_folder(&self, path: &Path) -> bool {
+        self.media.iter().any(|p| path.starts_with(p))
+    }
+
+    /// Compute the path shown in the access question without probing the filesystem.
+    pub fn candidate(&self, p: &str) -> Result<PathBuf, String> {
+        if p.chars().any(char::is_control) {
+            return Err("invalid path".into());
+        }
         let p = p.trim();
         if p.is_empty() {
             return Err("no path given".into());
@@ -143,6 +185,53 @@ impl Workspace {
         } else {
             self.root.join(raw)
         });
+        #[cfg(windows)]
+        let abs = if let Some(std::path::Component::Prefix(prefix)) = abs.components().next() {
+            match prefix.kind() {
+                std::path::Prefix::Disk(_) => PathBuf::from(format!(r"\\?\{}", abs.display())),
+                std::path::Prefix::VerbatimDisk(_) => abs,
+                _ => return Err("Choose a local drive path.".into()),
+            }
+        } else {
+            abs
+        };
+        if !abs.is_absolute() || denylist::is_path_denied(&abs.to_string_lossy()) {
+            return Err("private or system location".into());
+        }
+        Ok(abs)
+    }
+
+    /// Recheck the exact target after consent. A file grant cannot become a directory grant.
+    pub fn grant(&mut self, path: &Path, folder: bool) -> Result<bool, String> {
+        let (real, _) = self.resolve(path.to_str().ok_or("invalid path")?)?;
+        if real != path || !crate::harness::project_allowed(&real) {
+            return Err("Use the direct, allowed path. Linked locations cannot be approved.".into());
+        }
+        if folder {
+            if !real.is_dir() {
+                return Err("Select an existing folder.".into());
+            }
+            let first = self.roots.is_empty();
+            if !self.roots.iter().any(|root| real.starts_with(root)) {
+                self.roots.push(real.clone());
+            }
+            if first {
+                self.root = real;
+            }
+            return Ok(first);
+        }
+        if real.exists() && !real.is_file() {
+            return Err("Select a regular file or request a folder separately.".into());
+        }
+        if !self.includes(&real) {
+            self.files.push(real);
+        }
+        Ok(false)
+    }
+
+    /// The absolute path for `p` and whether it is inside the project, or why it may not be used.
+    pub fn resolve(&self, p: &str) -> Result<(PathBuf, Place), String> {
+        let abs = self.candidate(p)?;
         // Judge where links lead, not what they are called.
         let mut existing = abs.as_path();
         let real = loop {
@@ -166,7 +255,10 @@ impl Workspace {
                 return Err(format!("{p} is a private or system location, which is never opened"));
             }
         }
-        let place = if self.roots.iter().any(|r| real.starts_with(r)) {
+        if self.files.contains(&real) && real.exists() && !real.is_file() {
+            return Err("a file approval cannot open a folder".into());
+        }
+        let place = if self.includes(&real) {
             Place::Inside
         } else {
             Place::Outside
@@ -290,14 +382,15 @@ impl Workspace {
             Some(u) => (u.to_path_buf(), None),
             None => (self.root.clone(), None),
         };
-        let files = crate::menu::list_files(&base);
+        let files = if let Some(file) = only {
+            vec![file.file_name().unwrap_or_default().to_string_lossy().into_owned()]
+        } else {
+            crate::menu::list_files(&base)
+        };
         let q = if case { query.to_string() } else { query.to_lowercase() };
         let mut out = Vec::new();
         for f in files {
             let full = base.join(&f);
-            if only.as_ref().is_some_and(|o| *o != full) {
-                continue;
-            }
             let Ok(meta) = std::fs::metadata(&full) else { continue };
             if meta.len() > 2 * 1024 * 1024 {
                 continue;
@@ -393,7 +486,15 @@ impl Workspace {
         }
         let (enc, crlf) = match before.as_deref().and_then(decode) {
             Some((old, enc)) => (enc, old.contains("\r\n")),
-            None => (Encoding::Utf8, before.is_none() && wants_crlf(&self.root, path)),
+            None => (
+                Encoding::Utf8,
+                before.is_none()
+                    && self
+                        .roots
+                        .iter()
+                        .find(|r| path.starts_with(r))
+                        .is_some_and(|r| wants_crlf(r, path)),
+            ),
         };
         let after = with_endings(content, crlf);
         Ok(self.pending_text(path, before, after, enc))
@@ -447,7 +548,14 @@ impl Workspace {
                 .map(|e| format!("{}.", e.to_string_lossy()))
                 .unwrap_or_default()
         ));
-        std::fs::write(&tmp, &p.after).map_err(|e| io_said(&e, "write", &p.shown))?;
+        use std::io::Write;
+        let mut file = std::fs::File::create_new(&tmp).map_err(|e| io_said(&e, "write", &p.shown))?;
+        if let Err(e) = file.write_all(&p.after) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(io_said(&e, "write", &p.shown));
+        }
+        drop(file);
         if let Err(e) = std::fs::rename(&tmp, &p.path) {
             let _ = std::fs::remove_file(&tmp);
             return Err(io_said(&e, "write", &p.shown));
@@ -666,13 +774,20 @@ pub fn encode(text: &str, enc: Encoding) -> Vec<u8> {
 }
 
 /// Whether a new file in `dir` should have Windows line endings: the
-/// project's .gitattributes or .editorconfig say so, or files like it there use them.
+/// project's .gitattributes or .editorconfig say so, otherwise use the system default.
 pub fn wants_crlf(root: &Path, path: &Path) -> bool {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if let Ok(g) = std::fs::read_to_string(root.join(".gitattributes")) {
+    let config = |name: &str| {
+        let file = root.join(name);
+        if file.is_symlink() {
+            return None;
+        }
+        std::fs::read_to_string(file).ok()
+    };
+    if let Some(g) = config(".gitattributes") {
         for line in g.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
             let mut parts = line.split_whitespace();
             let pattern = parts.next().unwrap_or("");
@@ -687,7 +802,7 @@ pub fn wants_crlf(root: &Path, path: &Path) -> bool {
             }
         }
     }
-    if let Ok(e) = std::fs::read_to_string(root.join(".editorconfig")) {
+    if let Some(e) = config(".editorconfig") {
         let e = e.to_lowercase().replace(' ', "");
         if e.contains("end_of_line=crlf") {
             return true;
@@ -696,24 +811,7 @@ pub fn wants_crlf(root: &Path, path: &Path) -> bool {
             return false;
         }
     }
-    // Otherwise as most files of the same kind beside it.
-    let dir = path.parent().unwrap_or(root);
-    let (mut crlf, mut lf) = (0, 0);
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().take(40) {
-        let p = e.path();
-        if p.extension().map(|x| x.to_string_lossy().to_lowercase()) != Some(ext.clone()) {
-            continue;
-        }
-        if let Ok(t) = std::fs::read(&p) {
-            let t = &t[..t.len().min(16_000)];
-            if t.windows(2).any(|w| w == b"\r\n") {
-                crlf += 1;
-            } else if t.contains(&b'\n') {
-                lf += 1;
-            }
-        }
-    }
-    crlf > lf
+    cfg!(windows)
 }
 
 /// `text` with every line ending as `\r\n` (or `\n`).

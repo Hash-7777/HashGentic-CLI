@@ -51,8 +51,8 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
   formula shown; makes workbooks with real formulas, number formats and charts; edits a
   workbook's cells while keeping its formatting; checks every formula's result with
   LibreOffice when it is installed; and writes documents and decks.
-- **Works anywhere you say.** Name any folder and it works there too: the first time, it
-  asks once; after that the folder is part of the workspace, sandbox included.
+- **Work across locations.** Name the files or folders needed for your task.
+  The agent asks before expanding access beyond those locations.
 - **Careful with your files.** It changes a file only after reading it, refuses one that
   changed since, never touches private or system places, and `/undo` puts the last run's
   changes back.
@@ -63,17 +63,21 @@ Everything the [README](../README.md) leaves out: what it does in full, models, 
 
 ## Project checklist
 
-Each chat starts with files closed. Launch inside a project, pass `-C PATH` or
-type `/project PATH`. Type `yes` to open it for this chat. Any other request
-leaves files closed. Use `/new` to reset access. The home directory and the
-private `~/Desktop/HashGentic` checkout cannot be selected.
+Start with a task. Name a file to use it individually or a folder to include its contents.
+The agent can ask for additional access as it works. Use `-C PATH` or `/project PATH` to
+select a folder directly. The first folder stays the base for relative paths. Use `/new`
+to reset access. The home directory and private development checkout stay closed.
+See [project access](PROJECTS.md) for examples.
 
-Use `/web QUERY` for a search with separate history and no project tools.
-Recognized web searches switch to this mode automatically. Use `/project`
-to return to the approved project. After approval, the terminal opens or creates
-`HashGentic tracker.md` in the working folder. The pinned checklist shows completed
+Use `/web QUERY` to search with separate history and no local tools. Recognized web
+searches switch to this mode automatically. Name a local file or use `/project` to
+return to project work.
+
+When the agent offers to save a multi-step checklist, choose **Save progress** to open
+or create `HashGentic tracker.md` in the first project folder. **Keep in memory** skips
+saving. You can also open or create the tracker with `/tracker`. The pinned checklist shows completed
 `[x]`, active `[>]` and waiting `[ ]` items. It follows the active item in a short window.
-As the model updates its checklist the terminal saves the new state. Without a plan,
+With tracking enabled the terminal saves checklist updates. Without a plan,
 tracked edits can supply a list of changed files. A check mark for an edit means the
 write succeeded. Look for the separate project test result.
 
@@ -104,8 +108,7 @@ on the next repair prompt. The comparison stays in memory for this run.
 **Fit to the model** selects light, focused or full tool sets. Auto uses available size
 information, including size labels on hosted models. Below 4B it uses light, from 4B to
 below 15B focused, and from 15B full. Unknown local sizes default to focused and unknown
-hosted sizes to full. A backup model gets its own fit. Named-file preloading and automatic
-conversion of written answers to edits stay local.
+hosted sizes to full. A backup model gets its own fit. Interactive chat reads task files on demand. Small local models in headless project runs can preload named files.
 
 **Second look** requests one final review after tracked edits. By default it applies to
 larger tasks. Choose always or off to override it. This is a request to the same model,
@@ -244,11 +247,11 @@ icon, never what you or the model wrote.
 ## Security, stated plainly
 
 - **You approve changes.** By default (manual) every agent file change and every command that
-  does more than read waits for your yes. Plan only prevents agent edits. Local tracker updates still run. Auto works on its own
-  inside your folders and asks before a new folder, an unknown web address or a change
+  does more than read waits for your yes. Plan only prevents agent edits. Opted-in tracker updates still run. Auto works on its own
+  inside your folders and asks before expanding beyond named locations, an unknown web address or a change
   outside, and every time before a command deletes files for good or installs or removes
   software on the computer (installs inside the project, like npm install, do not ask). A
-  command that downloads a file and runs it is refused at every level. God mode still asks for helpers and recognized system package changes. It asks before adding folders, runs commands with the internet open and
+  command that downloads a file and runs it is refused at every level. God mode still asks for helpers and recognized system package changes. It asks before expanding access, runs commands with the internet open and
   fetches pages on its own; the sandbox still fences commands to your folders, and the
   blocklist still holds.
 - **A blocklist compiled into the binary** refuses keys, credentials, environment files

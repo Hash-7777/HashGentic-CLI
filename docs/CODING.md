@@ -17,7 +17,7 @@ The harness adjusts initial file context and tool choice to the model. For large
 
 ## Resume after closing the terminal
 
-Reopen the same project, approve it for this chat and inspect `/tracker`. Look for paths marked stale. Type `/resume` to share the current checklist and recorded paths with the model. Ask it to read changed files again and rerun checks. A saved plan does not restore permissions, shell state or undo history.
+Select the same project with `/project PATH` and inspect `/tracker`. Look for paths marked stale. Type `/resume` to share the current checklist and recorded paths with the model. Ask it to read changed files again and rerun checks. A saved plan does not restore permissions, shell state or undo history.
 
 For code modified by external tools, review `git status -sb` and `git diff` yourself. The tracker only knows the changes it recorded. See [how coding runs scale](GUIDE.md#how-coding-runs-scale).
 

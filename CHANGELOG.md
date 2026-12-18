@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0 — 19 December 2026
+
+- Name a file or folder in chat to work with it directly. The agent asks before opening an additional location. Edit and command permissions still apply.
+- Choose whether to save a multi-step project checklist or keep it in memory. Use `/resume` to continue saved work.
+- Render a scene in a dedicated folder and use a named narration file without switching projects.
+
 ## 1.5.1 — 18 December 2026
 
 - One install command selects your processor. All four offline neural voices are built in.

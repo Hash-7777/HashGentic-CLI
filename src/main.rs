@@ -256,6 +256,9 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
 
     let (tx, mut rx) = unbounded_channel::<Msg>();
     let mut app = App::new(settings, cwd, tx);
+    if args.folder.is_some() {
+        app.select_project(".");
+    }
     let mut full = full;
     let mut term = if full {
         Terminal::new(CrosstermBackend::new(stdout()))?
@@ -286,14 +289,13 @@ async fn run(args: Args, settings: Settings, cwd: PathBuf, full: bool) -> std::i
         let header = ui::header_lines(&app, term.size()?.width);
         insert_lines(&mut term, header)?;
     }
-    app.ask_project();
     frame(&mut term, &mut app, full)?;
 
     if app.model.is_empty() && args.prompt.is_none() {
         app.startup_models();
     }
     if let Some(p) = args.prompt {
-        app.initial_request(p);
+        app.submit_text(p);
     }
 
     let mut events = EventStream::new();

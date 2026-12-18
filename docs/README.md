@@ -1,6 +1,6 @@
 # HashGentic documentation
 
-HashGentic is an open-source Rust coding agent for the terminal on macOS, Linux and Windows. Connect a local model or a cloud provider, approve a project, review an edit and check the result with your own tests. The release binary also includes offline narration.
+HashGentic is an open-source Rust coding agent for the terminal on macOS, Linux and Windows. Connect a local model or a cloud provider, name a file or project, review an edit and check the result with your own tests. The release binary also includes offline narration.
 
 ## Start here
 
@@ -21,4 +21,4 @@ HashGentic is an open-source Rust coding agent for the terminal on macOS, Linux 
 - [Release history](../CHANGELOG.md)
 - [Report an issue](https://github.com/Hash-7777/HashGentic-CLI/issues)
 
-These guides describe the 1.5.1 command line. Check your installed version with `hashgentic --version`.
+These guides describe the 1.6.0 command line. Check your installed version with `hashgentic --version`.

@@ -93,8 +93,11 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
 
 ## A run of the real agent
 
-1. The model gets the system prompt (how to work, the project's `AGENTS.md`), the
-   conversation so far, and the tools.
+1. Interactive runs start with the conversation and task tools. `access.rs` matches
+   named paths in the user's request without listing files. The harness checks each
+   new location and requests any extra access in chat. The first project folder
+   enables project instructions when configured. Interactive runs skip the automatic
+   file inventory. Web-only turns have separate history and no local tools.
 2. It streams its thinking, its answer and its tool calls. Each call goes through the
    permission level and the blocklist; a change is prepared, shown as a diff, approved,
    then written with its old bytes kept for undo.

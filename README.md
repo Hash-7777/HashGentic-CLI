@@ -38,7 +38,7 @@ If the target is already on your path and reports the same or a newer stable ver
 
 **One processor, four [offline voices](#offline-voice).** The Apple silicon archive measured **81.63 MB** in a local 1.5.1 build, down **84.4%** from 522.69 MB. The older Mac and Linux archives each bundled two executables and two copies of the voice data. Version 1.5.1 ships one executable with compressed neural weights.
 
-| System | Processor | 1.5.0 download | 1.5.1 archive limit |
+| System | Processor | 1.5.0 download | Current archive limit |
 | --- | --- | ---: | ---: |
 | macOS | Apple silicon | 522.69 MB | < 100.67 MB |
 | macOS | Intel | 522.69 MB | < 100.67 MB |
@@ -50,7 +50,7 @@ The [packaging check](scripts/bundle-release.py) caps each archive at 96 MiB. Si
 
 Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
 
-The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.5.1.md) for manual installation.
+The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.6.0.md) for manual installation.
 
 ### First chat
 
@@ -59,13 +59,13 @@ Run `hashgentic` for chat or `hashgentic -C .` in a project folder. Choose a mod
 | To do this | In the terminal |
 | --- | --- |
 | Search without project context | `/web QUERY` |
-| Open a folder | `/project PATH`, then type `yes` at the prompt |
+| Work on a file or folder | Name it in chat, or select a folder with `/project PATH` |
 | Return from web search | `/project` |
-| Inspect a saved plan locally | `/tracker` |
+| Open or create a local tracker | `/tracker` |
 | Send the plan and recorded paths to the model | `/resume` |
 | Start fresh and clear folder access | `/new` |
 
-Files stay closed until you approve a project for the chat. The terminal then opens or creates `HashGentic tracker.md` in that folder. Review the [tracker behavior](docs/GUIDE.md#project-checklist) and [privacy limits](docs/SECURITY.md#project-tracker).
+Try “Read ~/Documents/brief.txt” or “Review the checkout folder on my Desktop.” Naming a file gives the agent access to that file. Naming a folder includes its contents. The agent can ask for additional access in the same chat. For a multi-step project, you can keep the checklist in memory or save it to `HashGentic tracker.md` separately. Review the [tracker behavior](docs/GUIDE.md#project-checklist) and [privacy limits](docs/SECURITY.md#project-tracker).
 
 ## Code you can review
 
@@ -73,7 +73,7 @@ Files stay closed until you approve a project for the chat. The terminal then op
 
 Review the proposed diff before accepting an edit in manual mode. With **Prove with tests** enabled, HashGentic runs the project checks after test-relevant edits. Read the result in the terminal and use `/undo` to reverse a file edit.
 
-For longer jobs, follow the checklist above the prompt. The agent adjusts its tools and planning guidance to the task and model. Small models receive less file content up front.
+For longer jobs, follow the checklist above the prompt. The agent adjusts its tools and planning guidance to the task and model. Interactive chat reads task files on demand.
 
 **Project commands** require the macOS sandbox or Linux bubblewrap. On Windows you can read and edit approved files, but project shell commands are unavailable. Headless project work requires `-C PATH`.
 

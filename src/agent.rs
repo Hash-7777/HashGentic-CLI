@@ -87,6 +87,9 @@ pub enum AgentEvent {
     TextEnd,
     Plan(Vec<PlanItem>),
     TrackedPath(String),
+    /// First approved folder becomes the base for relative paths in this chat.
+    ProjectOpened(std::path::PathBuf),
+    EnableTracker,
     StepStart {
         id: u64,
         kind: StepKind,
