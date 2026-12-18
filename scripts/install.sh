@@ -42,6 +42,26 @@ tag=$(printf '%s\n' "$meta" | awk -F '"' '/"tag_name"[[:space:]]*:/ { print $4; 
 case "$tag" in
   ""|*[!a-zA-Z0-9.+-]*) echo "No valid release found." >&2; exit 1 ;;
 esac
+# Only query the existing CLI that this shell already resolves at the target.
+# A stale release response must not silently downgrade a working installation.
+if [ "$(command -v hashgentic || true)" = "$dir/hashgentic" ] && [ -x "$dir/hashgentic" ]; then
+  current=$("$dir/hashgentic" --version 2>/dev/null | awk '$1=="hashgentic" {print $2; exit}')
+  if awk -v current="$current" -v latest="${tag#v}" '
+    BEGIN {
+      stable = "^[0-9]+[.][0-9]+[.][0-9]+$"
+      if (current !~ stable || latest !~ stable) exit 1
+      split(current, a, "[.]")
+      split(latest, b, "[.]")
+      for (i=1; i<=3; i++) {
+        if (a[i]+0 > b[i]+0) exit 0
+        if (a[i]+0 < b[i]+0) exit 1
+      }
+    }
+  '; then
+    echo "HashGentic $current is installed (published $tag). Skipping download."
+    exit 0
+  fi
+fi
 base="https://github.com/$repo/releases/download/$tag"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -64,7 +84,7 @@ want=$(printf '%s\n' "$meta" | awk -F '"' -v asset="$archive" '
 ')
 [ "${#want}" -eq 64 ] || { echo "No published SHA-256 for $archive." >&2; exit 1; }
 echo "Downloading HashGentic $tag for $os $arch"
-curl -fSL --progress-bar --retry 2 "$base/$archive" -o "$tmp/$archive"
+curl -fSL --retry 2 "$base/$archive" -o "$tmp/$archive"
 if command -v sha256sum >/dev/null; then
   have=$(sha256sum "$tmp/$archive")
 else

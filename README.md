@@ -32,6 +32,8 @@ irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/inst
 
 Then type `hashgentic` in the same terminal.
 
+If the target is already on your path and reports the same or a newer stable version, the installer skips the archive transfer.
+
 ### Downloads
 
 **Version 1.5.1** · Each download contains one executable, the README and the license. Every build includes [four neural voices](#offline-voice).

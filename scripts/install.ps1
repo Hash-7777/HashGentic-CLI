@@ -22,6 +22,15 @@ if (-not $tag) {
   $tag = $meta.tag_name
 }
 if (-not $tag) { throw "No release found." }
+$installed = Join-Path $dir "hashgentic.exe"
+$resolved = Get-Command hashgentic.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($resolved.Source -eq $installed -and $tag -match '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+  $current = & $installed --version
+  if ($current -match '^hashgentic ([0-9]+\.[0-9]+\.[0-9]+)$' -and [version]$Matches[1] -ge [version]$tag.Substring(1)) {
+    Write-Host "$current is installed (published $tag). Skipping download."
+    return
+  }
+}
 $name = "hashgentic-$tag-windows"
 $base = "https://github.com/$repo/releases/download/$tag"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid())
