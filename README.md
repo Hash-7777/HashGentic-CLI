@@ -2,7 +2,9 @@
 
 # HashGentic
 
-**A terminal coding agent written in Rust. Work with a local model or a cloud provider.**
+**Review the patch and run your tests in one terminal. Choose a local model or a cloud provider.**
+
+[**New in 1.6.5 · Windows project commands and tests**](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.6.5)
 
 <a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hash-7777/HashGentic-CLI?style=flat-square&amp;color=2d333b&amp;labelColor=373e47&amp;label=release"></a>
 <a href="https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Hash-7777/HashGentic-CLI/ci.yml?style=flat-square&amp;labelColor=373e47&amp;logo=githubactions&amp;logoColor=ffffff&amp;branch=main&amp;label=CI"></a>
@@ -30,25 +32,25 @@ curl -fsSL https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scrip
 irm https://raw.githubusercontent.com/Hash-7777/HashGentic-CLI/main/scripts/install.ps1 | iex
 ```
 
-Then type `hashgentic` in the same terminal.
+Run `hashgentic --version` to check the installation. Then type `hashgentic` in the same terminal.
 
 If the target is already on your path and reports the same or a newer stable version, the installer skips the archive transfer.
 
 ### Downloads
 
-**One processor, four [offline voices](#offline-voice).** The Apple silicon archive measured **81.63 MB** in a local 1.5.1 build, down **84.4%** from 522.69 MB. The older Mac and Linux archives each bundled two executables and two copies of the voice data. Version 1.5.1 ships one executable with compressed neural weights.
+Each [release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest) includes one executable per download with all four [offline voices](#offline-voice) built in. The installers select the archive for your system and check its SHA-256 digest.
 
-| System | Processor | 1.5.0 download | Current archive limit |
-| --- | --- | ---: | ---: |
-| macOS | Apple silicon | 522.69 MB | < 100.67 MB |
-| macOS | Intel | 522.69 MB | < 100.67 MB |
-| Linux | x86-64 | 521.22 MB | < 100.67 MB |
-| Linux | ARM64 | 521.22 MB | < 100.67 MB |
-| Windows | x86-64 | 261.30 MB | < 100.67 MB |
+<!-- release-downloads -->
+| System | Processor | 1.6.5 archive | Size |
+| --- | --- | --- | ---: |
+| Windows | x86-64 | [ZIP](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-windows.zip) | 82.64 MB |
+| macOS | Apple silicon | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-macos-arm64.tar.gz) | 81.63 MB |
+| macOS | Intel | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-macos-x86_64.tar.gz) | 81.94 MB |
+| Linux | x86-64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-linux-x86_64.tar.gz) | 82.27 MB |
+| Linux | ARM64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-linux-arm64.tar.gz) | 81.34 MB |
+<!-- /release-downloads -->
 
-The [packaging check](scripts/bundle-release.py) caps each archive at 96 MiB. Sizes above use decimal MB. The installer follows the [latest published release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest). If it prints `v1.5.0`, the larger download still applies.
-
-Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
+Sizes use decimal MB. Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
 
 The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.6.5.md) for manual installation.
 
@@ -71,11 +73,13 @@ Try “Read ~/Documents/brief.txt” or “Review the checkout folder on my Desk
 
 > Find out why the cart total changes after a refresh. Reproduce it with a test, show me the patch and run the checkout tests.
 
-Review the proposed diff before accepting an edit in manual mode. With **Prove with tests** enabled, HashGentic runs the project checks after test-relevant edits. Read the result in the terminal and use `/undo` to reverse a file edit.
+Review the proposed diff before accepting an edit in manual mode. With **Prove with tests** enabled, HashGentic runs the project checks after test-relevant edits. Read the result in the terminal. Use `/undo` for edits made by the file tools. Shell commands manage their own changes.
 
 For longer jobs, follow the checklist above the prompt. The agent adjusts its tools and planning guidance to the task and model. Interactive chat reads task files on demand.
 
-**Project commands** require the macOS sandbox, Linux bubblewrap or Windows AppContainer. On [Windows](docs/PROJECTS.md#work-on-windows), use relative paths in the isolated project copy. Headless project work requires `-C PATH`.
+**Project commands** require the macOS sandbox, Linux bubblewrap or Windows AppContainer. Agent commands follow your permission and network settings. Commands you enter with `!` have network access enabled.
+
+**On Windows**, try `/project "D:\Film Studio"` with your own project path, then type `!dir`. Use relative paths in shell commands. HashGentic runs `cmd.exe` on a temporary copy, checks for conflicting edits and applies file changes even when a command exits with an error. The copy needs a free drive letter and disk space. [Windows sandbox details](docs/PROJECTS.md#work-on-windows)
 
 <details>
 <summary>See a file change and its test result</summary>
@@ -88,7 +92,7 @@ The screenshots use sample project data drawn by [the screen renderer](tests/rea
 
 </details>
 
-For scripts, pass the folder explicitly. This example requests a read-only review.
+For headless project work, pass the folder explicitly with `-C PATH`. This example requests a read-only review.
 
 ```sh
 hashgentic -C . -p "Review the checkout tests and list missing edge cases."
@@ -122,7 +126,7 @@ hashgentic --voice en-us --voice-sample script.txt --voice-output narration.wav
 
 Use `en-gb`, `es-es` or `it-it` to switch narrators. Try `--voice-pace 0.95` for a slower read. Mastering targets −14 LUFS with a −1 dBTP ceiling.
 
-Run `hashgentic --capabilities` to check local media support and `hashgentic --voice-credits` for attribution.
+Run `hashgentic --capabilities` to check local media support and, on Windows, AppContainer profile creation. Use `hashgentic --voice-credits` for attribution.
 
 <details>
 <summary><b>Direct the performance with delivery cues</b></summary>
