@@ -1,6 +1,6 @@
 # Offline narration in HashGentic
 
-The 1.6.0 release executable contains a Rust speech engine and four neural voices. Narration runs on the CPU and works without a chat model, API key or network connection. Development builds can differ.
+The 1.6.5 release executable contains a Rust speech engine and four neural voices. Narration runs on the CPU and works without a chat model, API key or network connection. Development builds can differ.
 
 ## Make a first recording
 

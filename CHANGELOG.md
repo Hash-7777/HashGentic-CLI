@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.6.5 — 19 December 2026
 
-- Run project commands and tests on Windows with cmd.exe in an AppContainer. Use relative paths in the temporary project copy.
-
-- New text files default to LF on Windows unless the project requests CRLF. Existing files keep their line endings.
-- Use quoted project paths with spaces and return to local work with Windows paths after a web search. Narrow terminals wrap edit choices and give confirmations priority over shortcuts.
+- Run shell commands and tests in Windows AppContainer. Agent commands follow your permission and network settings. Type `!dir` to try the shell in a selected project.
+- Keep project folder permissions intact. Commands run in temporary copies on a mapped drive. HashGentic checks changed files before applying them and protects Git metadata.
+- Open quoted paths with spaces, see ordinary drive paths in chat and return to local tools after a web search with a Windows path or media filename.
+- New text files default to LF unless the project requests CRLF. Existing files keep their line endings.
+- Narrow terminals wrap edit choices and give confirmations priority over shortcuts.
 
 ## 1.6.0 — 19 December 2026
 

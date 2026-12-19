@@ -50,7 +50,7 @@ The [packaging check](scripts/bundle-release.py) caps each archive at 96 MiB. Si
 
 Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
 
-The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.6.0.md) for manual installation.
+The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.6.5.md) for manual installation.
 
 ### First chat
 
