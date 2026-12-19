@@ -10,6 +10,13 @@ async fn main() {
     use std::{fs, time::Duration};
 
     broker_if_requested();
+    let mappings = || {
+        let tool = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\subst.exe");
+        let output = std::process::Command::new(tool).output().unwrap();
+        assert!(output.status.success());
+        output.stdout
+    };
+    let original = mappings();
     let temp = tempfile::tempdir().unwrap();
     let parent = temp.path().canonicalize().unwrap();
     let project = parent.join("Project folder");
@@ -68,13 +75,13 @@ async fn main() {
     }
     assert_eq!(fs::read_to_string(project.join(".git/config")).unwrap(), "original");
     assert!(!project.join(".git/hooks/pre-commit").exists());
-    let fetch = "curl.exe -sS --max-time 10 -o NUL https://example.com";
+    let fetch = "curl.exe -sS --max-time 10 https://example.com";
     let (out, code) = run(fetch, Net::Off).await;
-    assert_ne!(code, 0, "{out}");
-    assert!(!matches!(code, -1 | 126 | 9009), "{out}");
+    assert!(matches!(code, 6 | 7 | 28), "{out}");
     if std::env::var_os("GITHUB_ACTIONS").is_some() {
         let (out, code) = run(fetch, Net::On).await;
         assert_eq!(code, 0, "{out}");
+        assert!(!out.is_empty());
     }
     let wait = command(
         "echo pending>early.txt & for /L %i in (1,1,2147483647) do @rem wait",
@@ -86,7 +93,11 @@ async fn main() {
     let (out, code) = run_prepared(wait, Duration::from_secs(2)).await;
     assert!(code == -1 && out.contains("ended after"), "{out}");
     assert!(!cwd.join("early.txt").exists());
+    assert!(mappings() == original, "a temporary drive mapping remained");
     assert_eq!(status, 0, "{deletion}");
     assert!(deleted && deletion.contains("done"));
+    let (out, code) = run("dir /b", Net::Off).await;
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("new file.txt"));
     println!("Windows AppContainer command checks passed");
 }

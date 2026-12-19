@@ -26,6 +26,57 @@ pub(super) fn shell() -> Option<PathBuf> {
 
 struct Profile(AppContainerProfile);
 
+// Some cmd built-ins query the volume root before working on a file.
+// Give them a root inside the disposable tree, without opening the host drive.
+struct Drive {
+    tool: PathBuf,
+    letter: String,
+    base: PathBuf,
+}
+
+impl Drive {
+    fn map(work: &Workspace) -> Result<Self> {
+        let tool = shell().ok_or("cmd.exe missing")?.with_file_name("subst.exe");
+        let path = work.temp.path().canonicalize()?;
+        let base = crate::tools::display_path(&path).to_owned();
+        // subst refuses occupied letters. Only keep a successful mapping.
+        for letter in ('D'..='Z').rev() {
+            let letter = format!("{letter}:");
+            let mapped = std::process::Command::new(&tool)
+                .current_dir(tool.parent().unwrap())
+                .arg(&letter)
+                .arg(&base)
+                .output()?;
+            if mapped.status.success() {
+                return Ok(Self { tool, letter, base });
+            }
+        }
+        Err("a free drive letter is required for the temporary project".into())
+    }
+
+    fn path(&self, path: &Path) -> Result<PathBuf> {
+        Ok(PathBuf::from(format!("{}\\", self.letter)).join(path.strip_prefix(&self.base)?))
+    }
+}
+
+impl Drop for Drive {
+    fn drop(&mut self) {
+        fn identity(path: &Path) -> io::Result<(u64, u64)> {
+            let info = winapi_util::file::information(winapi_util::Handle::from_path_any(path)?)?;
+            Ok((info.volume_serial_number(), info.file_index()))
+        }
+        let root = PathBuf::from(format!("{}\\", self.letter));
+        if let (Ok(expected), Ok(actual)) = (identity(&self.base), identity(&root)) {
+            if expected == actual {
+                let _ = std::process::Command::new(&self.tool)
+                    .current_dir(self.tool.parent().unwrap())
+                    .args([&self.letter, "/D"])
+                    .output();
+            }
+        }
+    }
+}
+
 impl Drop for Profile {
     fn drop(&mut self) {
         let _ = self.0.clone().delete();
@@ -74,7 +125,7 @@ impl Request {
         self
     }
 
-    fn prepare(self) -> Result<(Profile, Workspace, Command)> {
+    fn prepare(self) -> Result<(Profile, Drive, Workspace, Command)> {
         let profile = Profile::create()?;
         let work = Workspace::new(&self.roots, &self.cwd)?;
         // Commands can resolve the parents of the mirrored folders. Give
@@ -93,17 +144,18 @@ impl Request {
                 acl::AccessMask(MODIFY | FILE_DELETE_CHILD),
             )?;
         }
+        let drive = Drive::map(&work)?;
         let mut launcher = Command::new(std::env::current_exe()?);
         launcher
             .current_dir(shell().ok_or("cmd.exe missing")?.parent().unwrap())
             .arg(BROKER)
             .arg(&profile.0.name)
             .arg(if self.net == Net::On { "internet" } else { "offline" })
-            .arg(&work.cwd)
-            .arg(&work.scratch)
+            .arg(drive.path(&work.cwd)?)
+            .arg(drive.path(&work.scratch)?)
             .arg(self.line)
             .env_remove("RAPPCT_TEST_NO_CWD");
-        Ok((profile, work, launcher))
+        Ok((profile, drive, work, launcher))
     }
 
     pub(crate) async fn run(
@@ -119,12 +171,13 @@ impl Request {
             result = tokio::time::timeout(limit, preparation) => result,
             _ = stop.wait() => return ("stopped by the person".into(), -1),
         };
-        let (_profile, work, mut cmd) = match prepared {
+        let (_profile, drive, work, mut cmd) = match prepared {
             Ok(Ok(Ok(ready))) => ready,
             Ok(Ok(Err(e))) => return (format!("Windows sandbox preparation failed: {e}"), -1),
             _ => return ("Windows sandbox preparation interrupted.".into(), -1),
         };
         let (out, code) = run_process(&mut cmd, limit.saturating_sub(start.elapsed()), last, stop).await;
+        drop(drive);
         if code == -1 || read_only {
             return (out, code);
         }
