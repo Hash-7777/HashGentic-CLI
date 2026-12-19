@@ -63,6 +63,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
+          # Check the exact SVG bytes in the artwork commit linked from the notes.
+          fetch-depth: 0
+      - name: Check the release artwork, notes and README
+        if: github.event_name == 'push' || hashFiles('scripts/check-release.py') != ''
+        run: python3 scripts/check-release.py "$TAG"
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -80,4 +85,14 @@ jobs:
             # A tag with a dash (v1.1.0-rc.1) is a pre-release; a plain one is the latest release.
             pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
             gh release create "$TAG" bundles/*.tar.gz bundles/*.zip --verify-tag --title "HashGentic ${TAG#v}" --notes-file "$notes" $pre
+          fi
+      - name: Verify published notes and prepare the measured README update
+        if: hashFiles('scripts/check-release.py') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/check-release.py "$TAG" --refresh-readme
+          if ! git diff --quiet -- README.md; then
+            echo 'Review the measured downloads and commit the README refresh on the release branch.' >> "$GITHUB_STEP_SUMMARY"
+            git diff -- README.md
           fi
