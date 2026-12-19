@@ -25,7 +25,11 @@ Use `/web QUERY` for a search with separate conversation history and no local to
 
 Try `/project "D:\Film Studio"` or ask to read `~\Documents\brief.txt`. Drive paths also accept forward slashes. After a web search, naming a local path returns you to local tools.
 
-Use `hashgentic --capabilities` to check the browser, encoder, and voice support in your build. Project shell commands, including `!` commands and shell-based test runs, are disabled on Windows because there is no filesystem sandbox. File tools and the built-in document and media tools remain available with their usual permissions.
+Select a local project with `/project`, then try `!dir`. Agent commands, shell-based tests and your own `!` commands use cmd.exe in Windows AppContainer. Use relative paths such as `src` and quote names with spaces. `hashgentic --capabilities` checks profile creation and reports media support. Building from source on Windows requires Rust 1.90 or newer.
+
+Each command gets a temporary copy of the approved project folders. Large projects need additional disk space and startup time. Regular file changes and deletions are applied after the command exits, even if it returns a nonzero code. Commands classified as reads by the agent discard changes. Keep Git metadata changes outside this shell. Private files and directory links are omitted. Hard links, unusual file names and conflicting edits can prevent setup or writeback. Updates are per file, so review the project after an interrupted update.
+
+Programs requiring absolute paths to your original project, user-only toolchains, credentials, persistent caches or local services may not work. File, document and media tools retain their own permissions.
 
 ## Choose whether to save progress
 

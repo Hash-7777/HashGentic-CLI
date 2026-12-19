@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run project commands and tests on Windows with cmd.exe in an AppContainer. Use relative paths in the temporary project copy.
+
 - New text files default to LF on Windows unless the project requests CRLF. Existing files keep their line endings.
 - Use quoted project paths with spaces and return to local work with Windows paths after a web search. Narrow terminals wrap edit choices and give confirmations priority over shortcuts.
 

@@ -31,7 +31,7 @@ diff.rs        line diffs of a change
 office.rs      Word, Excel and PowerPoint: read, write, edit cells, check formulas
 motion/        timed film frames, video encoding, audio mastering and local narration
 denylist.rs    the blocklist of private places and destructive commands
-sandbox.rs     the fence around the agent's commands: macOS sandbox, Linux bubblewrap
+sandbox.rs     the fence around the agent's commands: macOS sandbox, Linux bubblewrap, Windows AppContainer
 shell.rs       your own ! commands
 store.rs       past messages on disk
 secrets.rs     key shapes, so a key is never kept

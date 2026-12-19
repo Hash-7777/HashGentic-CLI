@@ -75,7 +75,7 @@ Review the proposed diff before accepting an edit in manual mode. With **Prove w
 
 For longer jobs, follow the checklist above the prompt. The agent adjusts its tools and planning guidance to the task and model. Interactive chat reads task files on demand.
 
-**Project commands** require the macOS sandbox or Linux bubblewrap. On Windows you can read and edit approved files, but project shell commands are unavailable. Headless project work requires `-C PATH`.
+**Project commands** require the macOS sandbox, Linux bubblewrap or Windows AppContainer. On [Windows](docs/PROJECTS.md#work-on-windows), use relative paths in the isolated project copy. Headless project work requires `-C PATH`.
 
 <details>
 <summary>See a file change and its test result</summary>

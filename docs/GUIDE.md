@@ -264,15 +264,16 @@ icon, never what you or the model wrote.
   (bubblewrap, when installed) they can write only inside the project, temporary folders and
   build caches; `.git/hooks` and `.git/config` stay closed; private places cannot be read;
   and the internet is closed unless you allow it (Network: off, ask or on). Project commands require a working sandbox,
-  including commands you enter with `!`. On Windows or without bubblewrap on Linux,
-  file tools remain available and shell commands are disabled.
+  including commands you enter with `!`. [Windows](PROJECTS.md#work-on-windows) runs
+  cmd.exe in an AppContainer with an isolated project copy. If a sandbox is unavailable,
+  the built-in file tools remain available.
 - **Audit log.** Every permission question and its answer, every command and every
   written file is a line in
   `~/.hashgentic/audit.log` on your computer. An unexpected failure is caught where it
   happens, shown as a notice, and noted in `~/.hashgentic/crash.log`.
 - **What it is not, yet:** keys saved with `/key` are plain text in
-  `~/.hashgentic/keys.toml`, readable by you only, not encrypted; there is no sandbox on
-  Windows; the build is not signed.
+  `~/.hashgentic/keys.toml`, with your profile permissions on Windows and owner-only permissions on macOS and Linux.
+  The build is unsigned.
 
 Every line above points at code in [SECURITY.md](SECURITY.md).
 

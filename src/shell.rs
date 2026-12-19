@@ -27,7 +27,7 @@ impl StopSignal {
         Self(STOP_GENERATION.load(std::sync::atomic::Ordering::Relaxed))
     }
 
-    pub(crate) async fn wait(self) {
+    pub(crate) async fn wait(&self) {
         while STOP_GENERATION.load(std::sync::atomic::Ordering::Relaxed) == self.0 {
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
@@ -54,23 +54,55 @@ pub async fn run(line: &str, cwd: &Path, limit: Duration) -> (String, i32) {
     run_prepared(cmd, limit).await
 }
 
+pub enum Prepared {
+    Process(Command),
+    #[cfg(windows)]
+    Container(crate::sandbox::windows::Request),
+}
+
+impl From<Command> for Prepared {
+    fn from(cmd: Command) -> Self {
+        Self::Process(cmd)
+    }
+}
+
+#[cfg(windows)]
+impl From<crate::sandbox::windows::Request> for Prepared {
+    fn from(request: crate::sandbox::windows::Request) -> Self {
+        Self::Container(request)
+    }
+}
+
 /// Runs a prepared command (the sandbox's, for one) the same way.
-pub async fn run_prepared(cmd: Command, limit: Duration) -> (String, i32) {
+pub async fn run_prepared(cmd: impl Into<Prepared>, limit: Duration) -> (String, i32) {
     run_watched(cmd, limit, None).await
 }
 
 /// The same, keeping the last line the command printed in `last` as it runs,
 /// for a live view of a long command.
 pub async fn run_watched(
-    mut cmd: Command,
+    cmd: impl Into<Prepared>,
     limit: Duration,
     last: Option<std::sync::Arc<std::sync::Mutex<String>>>,
+) -> (String, i32) {
+    let stop = StopSignal::current();
+    match cmd.into() {
+        Prepared::Process(mut cmd) => run_process(&mut cmd, limit, last, stop).await,
+        #[cfg(windows)]
+        Prepared::Container(request) => request.run(limit, last, stop).await,
+    }
+}
+
+pub(crate) async fn run_process(
+    cmd: &mut Command,
+    limit: Duration,
+    last: Option<std::sync::Arc<std::sync::Mutex<String>>>,
+    stop: StopSignal,
 ) -> (String, i32) {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let stop = StopSignal::current();
     let started = std::time::Instant::now();
     let mut child = match cmd.spawn() {
         Ok(c) => c,

@@ -2,7 +2,7 @@ name: checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, "sandbox/**"]
   pull_request:
 
 permissions:
@@ -33,6 +33,8 @@ jobs:
           sudo apt-get install -y -q bubblewrap ffmpeg
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: cargo test --locked
+        env:
+          HASHGENTIC_TEST_PARENT: "parent only"
       - uses: actions/setup-python@v5
         if: runner.os == 'Windows'
         with:

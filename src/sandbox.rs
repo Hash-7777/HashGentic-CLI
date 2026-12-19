@@ -12,12 +12,13 @@
 //! - **the network** is closed unless the person allowed it.
 //!
 //! macOS: the system sandbox (`sandbox-exec`). Linux: bubblewrap (`bwrap`) when
-//! it is installed. Windows, and Linux without bubblewrap: no sandbox, and the
-//! harness asks before every command instead.
-//!
-//! The commands a person types after `!` are theirs and are not fenced.
+//! it is installed. Windows uses an AppContainer and a disposable project copy.
+//! Commands typed after ! use the same filesystem boundary.
 
 use std::path::{Path, PathBuf};
+
+#[cfg(windows)]
+pub mod windows;
 
 /// Folders under home that are neither read nor written.
 pub const PRIVATE_DIRS: &[&str] = &[
@@ -100,6 +101,12 @@ pub fn available() -> bool {
     tool().is_some()
 }
 
+#[cfg(windows)]
+fn tool() -> Option<PathBuf> {
+    windows::shell()
+}
+
+#[cfg(not(windows))]
 fn tool() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         let p = PathBuf::from("/usr/bin/sandbox-exec");
@@ -135,6 +142,8 @@ pub fn name() -> &'static str {
         "the macOS sandbox"
     } else if cfg!(target_os = "linux") {
         "bubblewrap"
+    } else if cfg!(windows) {
+        "Windows AppContainer"
     } else {
         "no sandbox"
     }
@@ -271,6 +280,7 @@ pub fn bwrap_args(home: &Path, roots: &[PathBuf], cwd: &Path, net: Net) -> Vec<S
 
 /// A command that runs `line` in `root` inside the sandbox, or `None` when
 /// this system has none.
+#[cfg(not(windows))]
 pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<tokio::process::Command> {
     let tool = tool()?;
     let home = PathBuf::from(std::env::var_os("HOME")?);
@@ -290,6 +300,11 @@ pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<to
     }
     c.current_dir(&cwd);
     Some(c)
+}
+
+#[cfg(windows)]
+pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<windows::Request> {
+    windows::Request::new(line, roots, cwd, net)
 }
 
 /// Whether a command looks like it needs the internet: installing packages,

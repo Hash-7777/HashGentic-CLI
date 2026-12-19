@@ -111,6 +111,8 @@ fn restore(full: bool) {
 
 #[tokio::main]
 async fn main() {
+    #[cfg(windows)]
+    hashgentic::sandbox::windows::broker_if_requested();
     let args = Args::parse();
     hashgentic::denylist::protect_source();
     if args.capabilities {
@@ -139,7 +141,7 @@ async fn main() {
         );
         println!("Chat and coding    use /model to choose a provider");
         #[cfg(windows)]
-        println!("Project commands   unavailable on Windows (no filesystem sandbox)");
+        println!("Project commands   {}", hashgentic::sandbox::windows::probe());
         return;
     }
     if args.voice_credits {

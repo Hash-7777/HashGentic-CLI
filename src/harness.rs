@@ -556,7 +556,7 @@ const SCOPED_TOOLS: &[&str] = &[
 
 fn system_prompt(cfg: &Config, root: &Path) -> String {
     let platform = if cfg!(windows) {
-        "Windows. Use the built-in file, document and media tools directly. Project shell commands are disabled because there is no filesystem sandbox. Report any checks that require a shell as unverified."
+        "Windows. Project shell commands run in cmd.exe in an isolated copy of approved project folders. Use relative paths and cmd syntax. Git metadata is read-only. Use built-in file, document and media tools for individual file grants."
     } else {
         std::env::consts::OS
     };
@@ -2917,7 +2917,7 @@ impl Run {
         let deletes = !read && deletes_files(cmd);
         let installs = !read && installs_software(cmd);
         let first = cmd.split_whitespace().next().unwrap_or("").to_string();
-        let protected = crate::denylist::source().is_some();
+        let protected = cfg!(windows) || crate::denylist::source().is_some();
         let fenced = (protected || self.cfg.sandbox) && crate::sandbox::available();
         if protected && !fenced {
             return Err("Project commands require a filesystem sandbox.".into());
@@ -3009,13 +3009,17 @@ impl Run {
             }
             _ => crate::sandbox::Net::Off,
         };
-        let mut prepared = if fenced {
-            crate::sandbox::command(cmd, &roots, &root, net)
-                .ok_or_else(|| "The sandbox could not be prepared. The command was not started.".to_string())?
+        let prepared = if fenced {
+            let command = crate::sandbox::command(cmd, &roots, &root, net)
+                .ok_or_else(|| "The sandbox could not be prepared. The command was not started.".to_string())?;
+            #[cfg(windows)]
+            let command = command.agent(read);
+            crate::shell::Prepared::from(command)
         } else {
-            crate::shell::command_for(cmd)
+            let mut command = crate::shell::command_for(cmd);
+            command.current_dir(&root);
+            command.into()
         };
-        prepared.current_dir(&root);
         let id = self.step_start(StepKind::Run, cmd);
         let (mut out, mut code) = self.run_with_progress(prepared, id).await;
         self.audit(&format!(
@@ -3058,7 +3062,7 @@ impl Run {
                     }
                     let mut c = crate::shell::command_for(cmd);
                     c.current_dir(&root);
-                    (out, code) = self.run_with_progress(c, id).await;
+                    (out, code) = self.run_with_progress(c.into(), id).await;
                     self.audit(&format!("ran {cmd} -> exit {code} (outside the sandbox, with a yes)"));
                 }
                 Some(Decision::No(why)) => {
@@ -3097,7 +3101,7 @@ impl Run {
         Ok((out, code))
     }
 
-    async fn run_with_progress(&self, command: tokio::process::Command, id: u64) -> (String, i32) {
+    async fn run_with_progress(&self, command: crate::shell::Prepared, id: u64) -> (String, i32) {
         let last = Arc::new(Mutex::new(String::new()));
         let started = Instant::now();
         let run = crate::shell::run_watched(command, COMMAND_TIME, Some(last.clone()));

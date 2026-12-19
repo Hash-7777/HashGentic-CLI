@@ -21,7 +21,7 @@ Exit codes are `0` for completion, `1` for a run error and `2` for startup failu
 
 ## Permissions in scripts
 
-Unanswered approvals are declined. Use `--auto` only when the job may edit the selected project and run commands. `--allow-edits` selects the same mode. Project shell commands require the macOS sandbox or Linux bubblewrap. Windows file tools can still inspect and edit approved files.
+Unanswered approvals are declined. Use `--auto` only when the job may edit the selected project and run commands. `--allow-edits` selects the same mode. Project shell commands require the macOS sandbox, Linux bubblewrap or Windows AppContainer. Windows commands use cmd.exe and relative paths in an [isolated copy](PROJECTS.md#work-on-windows).
 
 Read the [security guide](SECURITY.md) before automating work.
 

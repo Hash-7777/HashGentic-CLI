@@ -49,6 +49,10 @@ def check(binary: Path, columns: int) -> None:
             wait_for(lambda: "folder available" in frame, "project selection")
             if tracker.exists():
                 raise RuntimeError("Selecting a project created a tracker")
+            if os.name == "nt":
+                marker = project / "shell result.txt"
+                child.write('!echo ready>"shell result.txt"\r')
+                wait_for(lambda: marker.exists() and marker.read_text().strip() == "ready", "sandbox command")
             child.write("/tracker\r")
             wait_for(tracker.is_file, "tracker creation")
             child.write("/new\r")
