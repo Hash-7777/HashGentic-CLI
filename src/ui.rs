@@ -131,13 +131,18 @@ pub fn header_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     if !fits(&right) {
         right.clear();
     }
-    let folder = app.cwd.display().to_string();
-    let home = home_dir().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
-    let folder = if !home.is_empty() && folder.starts_with(&home) {
-        format!("~{}", &folder[home.len()..])
-    } else {
-        folder
-    };
+    let cwd = crate::tools::display_path(&app.cwd);
+    let folder = home_dir()
+        .filter(|home| !home.as_os_str().is_empty())
+        .and_then(|home| cwd.strip_prefix(crate::tools::display_path(&home)).ok())
+        .map(|rest| {
+            if rest.as_os_str().is_empty() {
+                "~".to_owned()
+            } else {
+                std::path::Path::new("~").join(rest).display().to_string()
+            }
+        })
+        .unwrap_or_else(|| cwd.display().to_string());
     let perm = app.active_permission();
     let perm_style = if perm == settings::Permission::God {
         t.bad()
@@ -675,8 +680,16 @@ fn keys_line(app: &App, width: u16) -> Line<'static> {
             t.faint(),
         )
     };
-    // Scrolled up, where the reader is matters more than the key hints:
-    // the hints give way when both do not fit.
+    // Keep confirmations visible even when there is no room for shortcuts.
+    if app.current_note().is_some() && w(&left) + w(&right.content) + 11 > width as usize {
+        return Line::from(vec![
+            Span::raw("  "),
+            Span::styled(
+                wrap::truncate(&right.content, (width as usize).saturating_sub(4)),
+                t.gold(),
+            ),
+        ]);
+    }
     let left = if app.scroll_goal > 0 && left.len() + right.content.len() + 12 > width as usize {
         String::new()
     } else {

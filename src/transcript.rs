@@ -405,7 +405,12 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
             ..
         } => match answer {
             None => {
-                let mut out = vec![Line::from(vec![pad(), Span::styled(action.clone(), t.gold_bright())])];
+                let mut out = wrap::wrap_spans(
+                    &[Span::styled(action.clone(), t.gold_bright())],
+                    width.saturating_sub(2),
+                    None,
+                    ind,
+                );
                 out.extend(wrap::wrap_spans(
                     &[Span::styled(target.clone(), t.text())],
                     width.saturating_sub(2),
@@ -420,14 +425,19 @@ fn draw(kind: &Kind, v: &View) -> Vec<Line<'static>> {
                 ];
                 for (i, o) in options.iter().enumerate() {
                     let on = i == *selected;
-                    out.push(Line::from(vec![
+                    let lead = vec![
                         pad(),
                         Span::styled(
                             format!("{} {}  ", if on { t.marks.prompt } else { ' ' }, i + 1),
                             if on { t.gold_bright() } else { t.dim() },
                         ),
-                        Span::styled(o.to_string(), if on { t.gold_bright() } else { t.text() }),
-                    ]));
+                    ];
+                    out.extend(wrap::wrap_spans(
+                        &[Span::styled(o.to_string(), if on { t.gold_bright() } else { t.text() })],
+                        width.saturating_sub(2),
+                        Some(lead),
+                        ind + 5,
+                    ));
                 }
                 out
             }

@@ -1048,7 +1048,15 @@ impl App {
             "endpoint" => self.set_endpoint(arg),
             "thinking" => self.overlay = Overlay::Settings(settings::Screen::open_at("Thinking")),
             "permissions" => self.overlay = Overlay::Settings(settings::Screen::open_at("Permissions")),
-            "project" => self.select_project(arg.trim()),
+            "project" => {
+                let arg = arg.trim();
+                let path = arg.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(arg);
+                if !arg.is_empty() && path.trim().is_empty() {
+                    self.say("Choose a specific project folder");
+                } else {
+                    self.select_project(path);
+                }
+            }
             "web" if !arg.is_empty() && !self.is_running() => {
                 self.set_local(false);
                 self.submit_text(format!("Search the web for {arg}"));

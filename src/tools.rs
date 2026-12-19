@@ -19,6 +19,19 @@ pub const MOST_READ_BYTES: usize = 200 * 1024;
 const MOST_LINES: usize = 2000;
 const MOST_HITS: usize = 200;
 
+/// Show ordinary drive paths in chat. Keep canonical paths for all file checks and I/O.
+pub(crate) fn display_path(path: &Path) -> &Path {
+    #[cfg(windows)]
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        if matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_)) {
+            if let Some(drive_path) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+                return Path::new(drive_path);
+            }
+        }
+    }
+    path
+}
+
 /// Where a path lies, after it is resolved.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Place {
@@ -293,7 +306,7 @@ impl Workspace {
     pub fn shown(&self, path: &Path) -> String {
         path.strip_prefix(&self.root)
             .map(|r| r.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| path.to_string_lossy().to_string())
+            .unwrap_or_else(|_| display_path(path).to_string_lossy().into_owned())
     }
 
     /// Reads a text file with line numbers, from `offset` (1-based) for `limit` lines.
@@ -773,8 +786,7 @@ pub fn encode(text: &str, enc: Encoding) -> Vec<u8> {
     }
 }
 
-/// Whether a new file in `dir` should have Windows line endings: the
-/// project's .gitattributes or .editorconfig say so, otherwise use the system default.
+/// Use LF for new files unless the project requests CRLF.
 pub fn wants_crlf(root: &Path, path: &Path) -> bool {
     let ext = path
         .extension()
@@ -811,7 +823,7 @@ pub fn wants_crlf(root: &Path, path: &Path) -> bool {
             return false;
         }
     }
-    cfg!(windows)
+    false
 }
 
 /// `text` with every line ending as `\r\n` (or `\n`).
@@ -986,6 +998,17 @@ mod tests {
             Some(("x".to_string(), Encoding::Utf16Be))
         );
         assert_eq!(decode(&[0, 1, 2, 3, 255, 0, 7]), None, "binary stays binary");
+    }
+
+    #[test]
+    fn new_files_default_to_lf_without_project_rules() {
+        let root = scratch("eol-default");
+        std::fs::write(root.join("existing.md"), "one\r\ntwo\r\n").unwrap();
+        let mut ws = Workspace::new(root, Default::default());
+        let (path, _) = ws.resolve("new.md").unwrap();
+        let change = ws.prepare_write(&path, "a\r\nb\r\n").unwrap();
+        ws.commit(&change).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"a\nb\n");
     }
 
     #[test]

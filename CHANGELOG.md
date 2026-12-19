@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New text files default to LF on Windows unless the project requests CRLF. Existing files keep their line endings.
+- Use quoted project paths with spaces and return to local work with Windows paths after a web search. Narrow terminals wrap edit choices and give confirmations priority over shortcuts.
+
 ## 1.6.0 — 19 December 2026
 
 - Name a file or folder in chat to work with it directly. The agent asks before opening an additional location. Edit and command permissions still apply.

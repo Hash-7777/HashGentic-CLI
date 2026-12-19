@@ -495,6 +495,64 @@ fn compacting_shows_three_steps_then_before_and_after() {
 }
 
 #[test]
+fn long_windows_paths_and_all_edit_choices_fit_before_answering() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+    let path = r"C:\Work\Film Projects\International\Narration\opening scene.txt";
+    for width in [32, 38, 80, 120] {
+        let mut a = app();
+        a.transcript.push(Kind::Permission {
+            id: 9,
+            action: "Change this file?".into(),
+            target: path.into(),
+            selected: 0,
+            answer: None,
+        });
+        let screen = shot(&mut a, width, 32);
+        let compact: String = screen
+            .lines()
+            .flat_map(|s| s.trim_matches('"').split_whitespace())
+            .collect();
+        for part in [
+            path,
+            "Yes, and don't ask again for this",
+            "No, and tell it what to do instead",
+        ] {
+            assert!(compact.contains(&part.replace(' ', "")), "{screen}");
+        }
+        a.on_key(KeyEvent::new_with_kind(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        ));
+        assert!(a.waiting_permission().is_some());
+        a.on_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE));
+        assert!(a.placeholder().contains("why not"));
+        a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(shot(&mut a, width, 32).contains("not allowed"));
+    }
+}
+
+#[test]
+fn quoted_project_paths_enable_file_completion_until_reset() {
+    let mut a = app();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("Film Studio");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("scene.txt"), "Scene").unwrap();
+    a.composer.set("@scene");
+    assert!(a.popup().is_none());
+    a.submit_text(format!(r#"/project "{}""#, root.display()));
+    assert_eq!(a.cwd, root.canonicalize().unwrap());
+    assert!(shot(&mut a, 38, 24).contains("folder available"));
+    assert!(a.popup().unwrap().1.iter().any(|(path, _)| path == "scene.txt"));
+    assert!(!root.join("HashGentic tracker.md").exists());
+    a.submit_text("/new".into());
+    a.composer.set("@scene");
+    assert!(a.popup().is_none());
+}
+
+#[test]
 fn long_answer_choices_wrap_instead_of_being_cut() {
     let hint = "write the file fresh with write_file, add the function, and run a quick check of all six tests";
     for width in [100u16, 56] {

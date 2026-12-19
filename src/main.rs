@@ -138,6 +138,8 @@ async fn main() {
             }
         );
         println!("Chat and coding    use /model to choose a provider");
+        #[cfg(windows)]
+        println!("Project commands   unavailable on Windows (no filesystem sandbox)");
         return;
     }
     if args.voice_credits {

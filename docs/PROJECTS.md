@@ -21,6 +21,12 @@ For motion graphics, name a dedicated scene folder and any audio file you want t
 
 Use `/web QUERY` for a search with separate conversation history and no local tools. Recognized web requests use this mode too. Name a local file or folder to return to work, or use `/project` to return to the current project. Your provider receives your query. Leave private details out.
 
+## Work on Windows
+
+Try `/project "D:\Film Studio"` or ask to read `~\Documents\brief.txt`. Drive paths also accept forward slashes. After a web search, naming a local path returns you to local tools.
+
+Use `hashgentic --capabilities` to check the browser, encoder, and voice support in your build. Project shell commands, including `!` commands and shell-based test runs, are disabled on Windows because there is no filesystem sandbox. File tools and the built-in document and media tools remain available with their usual permissions.
+
 ## Choose whether to save progress
 
 Opening a folder leaves the tracker alone. When the agent offers to save a multi-step project plan, choose **Save progress** or **Keep in memory**. Saving opens or creates `HashGentic tracker.md` in the first project folder. A supported Git checkout may gain a private ignore rule. The file is plain text. Use `/tracker` to open or create it locally and `/resume` to share the current plan and recorded paths with the model.

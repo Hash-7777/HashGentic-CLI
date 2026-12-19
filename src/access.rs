@@ -6,10 +6,13 @@ use std::path::{Component, Path, PathBuf};
 pub fn local_request(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("~/")
+        || lower.contains(r"~\")
         || lower.contains("./")
+        || lower.contains(r".\")
         || lower.split_whitespace().any(|word| {
+            let word = word.trim_start_matches(['"', '\'', '`']);
             word.starts_with(['@', '/'])
-                || word.contains(":\\")
+                || matches!(word.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
                 || word
                     .trim_end_matches(['.', ',', '?'])
                     .rsplit_once('.')
@@ -32,6 +35,8 @@ pub fn local_request(text: &str) -> bool {
                                     | "toml"
                                     | "png"
                                     | "jpg"
+                                    | "wav"
+                                    | "mp4"
                             )
                     })
                 || matches!(
@@ -257,6 +262,20 @@ pub fn named(ws: &Workspace, text: &str) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_paths_return_to_local_tools_after_web_search() {
+        for text in [
+            r"Check ~\Videos\scene",
+            r"Check .\notes",
+            r#"Check "C:\Film Files\stills""#,
+            r#"Check "D:/Film Files/scene""#,
+            "Play the intro.wav",
+        ] {
+            assert!(local_request(text), "{text}");
+        }
+        assert!(!local_request("look up https://example.org"));
+    }
 
     #[test]
     fn correct_home_shorthand_only_for_explicit_targets() {

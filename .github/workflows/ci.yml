@@ -33,6 +33,26 @@ jobs:
           sudo apt-get install -y -q bubblewrap ffmpeg
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - run: cargo test --locked
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+      - name: Check the Windows terminal at two widths
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          python -m pip install --only-binary=:all: --no-deps pywinpty==2.0.15 pyte==0.8.2 wcwidth==0.2.13
+          python scripts/check-windows-terminal.py target/debug/hashgentic.exe
+      - name: Check Windows motion rendering and audio
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            choco install ffmpeg -y --no-progress
+          fi
+          target/debug/hashgentic.exe --capabilities
+          cargo test --locked --lib motion::live::browser_page -- --ignored --exact
+          cargo test --locked --lib motion::live::renders_a_two_second_film -- --ignored --exact
       - name: Run Linux sandbox and film integration checks
         if: runner.os == 'Linux'
         env:
@@ -73,3 +93,4 @@ jobs:
         run: |
           ./scripts/install.ps1
           & "$env:LOCALAPPDATA\HashGentic\hashgentic.exe" --version
+          python scripts/check-voices.py "$env:LOCALAPPDATA\HashGentic\hashgentic.exe"
