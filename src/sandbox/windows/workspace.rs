@@ -25,7 +25,7 @@ struct Root {
 }
 
 pub(super) struct Workspace {
-    _temp: TempDir,
+    pub temp: TempDir,
     pub scratch: PathBuf,
     pub cwd: PathBuf,
     roots: Vec<Root>,
@@ -183,7 +183,7 @@ impl Workspace {
             });
         }
         Ok(Self {
-            _temp: temp,
+            temp,
             scratch,
             cwd: selected.ok_or("unapproved working directory")?,
             roots: copies,

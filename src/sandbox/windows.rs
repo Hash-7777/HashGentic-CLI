@@ -77,12 +77,20 @@ impl Request {
     fn prepare(self) -> Result<(Profile, Workspace, Command)> {
         let profile = Profile::create()?;
         let work = Workspace::new(&self.roots, &self.cwd)?;
-        // Modify, without changing ownership or granting access to others.
+        // Commands can resolve the parents of the mirrored folders. Give
+        // delete-child rights only inside those copies and scratch space.
+        acl::grant_to_package(
+            acl::ResourcePath::Directory(work.temp.path().into()),
+            &profile.0.sid,
+            acl::AccessMask(0x0012_00a9),
+        )?;
+        const MODIFY: u32 = 0x0013_01bf;
+        const FILE_DELETE_CHILD: u32 = 0x40;
         for path in work.writable() {
             acl::grant_to_package(
                 acl::ResourcePath::Directory(path.into()),
                 &profile.0.sid,
-                acl::AccessMask(0x0013_01bf),
+                acl::AccessMask(MODIFY | FILE_DELETE_CHILD),
             )?;
         }
         let mut launcher = Command::new(std::env::current_exe()?);

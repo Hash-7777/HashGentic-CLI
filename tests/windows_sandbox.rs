@@ -35,9 +35,20 @@ async fn main() {
     assert_eq!(fs::read_to_string(cwd.join("new file.txt")).unwrap().trim(), "result");
     assert_eq!(fs::read_to_string(cwd.join("old.txt")).unwrap().trim(), "updated");
 
-    let (out, code) = run("del old.txt && echo done", Net::On).await;
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("done") && !cwd.join("old.txt").exists());
+    let (deletion, status) = run("del old.txt && echo done", Net::On).await;
+    let deleted = !cwd.join("old.txt").exists();
+    if !deleted || status != 0 {
+        eprintln!("Delete exited with {status}: {deletion}");
+        for line in [
+            "dir /b",
+            "type old.txt",
+            "echo test>local.txt && del local.txt",
+            "del old.txt",
+        ] {
+            let (out, code) = run(line, Net::Off).await;
+            eprintln!("{line} returned {code}: {out}");
+        }
+    }
     let (out, code) = run("if defined HASHGENTIC_TEST_PARENT exit /b 3", Net::Off).await;
     assert_eq!(code, 0, "{out}");
     let outside = temp.path().join("outside.txt");
@@ -75,5 +86,7 @@ async fn main() {
     let (out, code) = run_prepared(wait, Duration::from_secs(2)).await;
     assert!(code == -1 && out.contains("ended after"), "{out}");
     assert!(!cwd.join("early.txt").exists());
+    assert_eq!(status, 0, "{deletion}");
+    assert!(deleted && deletion.contains("done"));
     println!("Windows AppContainer command checks passed");
 }
