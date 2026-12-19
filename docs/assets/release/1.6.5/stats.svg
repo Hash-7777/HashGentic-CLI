@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 146" width="1280" height="146" role="img" aria-labelledby="name desc" font-family="Arial, Helvetica, sans-serif">
+  <title id="name">HashGentic 1.6.5 in numbers</title>
+  <desc id="desc">Three operating systems, five downloads, four permission modes and four offline voices.</desc>
+  <defs>
+    <linearGradient id="foil" x2=".34" y2="1"><stop stop-color="#fff3cc"/><stop offset="1" stop-color="#d8a95d"/></linearGradient>
+  </defs>
+  <rect width="1280" height="146" rx="20" fill="#0c0e11"/>
+  <path d="M320 31v84m320-84v84m320-84v84" stroke="#453c2e"/>
+  <g text-anchor="middle">
+    <g font-size="58" font-weight="700" fill="url(#foil)">
+      <text x="160" y="75">3</text><text x="480" y="75">5</text>
+      <text x="800" y="75">4</text><text x="1120" y="75">4</text>
+    </g>
+    <g font-size="23" fill="#d0cabc">
+      <text x="160" y="115">Operating systems</text><text x="480" y="115">Builds</text>
+      <text x="800" y="115">Permission modes</text><text x="1120" y="115">Offline voices</text>
+    </g>
+  </g>
+</svg>
