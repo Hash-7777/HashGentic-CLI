@@ -1893,6 +1893,7 @@ impl App {
         let Some(id) = self.awaiting_reason.take() else {
             return;
         };
+        self.note = None;
         if let Some(i) = self
             .transcript
             .find_last(|k| matches!(k, Kind::Permission { id: pid, answer: None, .. } if *pid == id))

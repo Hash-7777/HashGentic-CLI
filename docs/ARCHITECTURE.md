@@ -114,13 +114,16 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
 4. When **Prove with tests** is on, test-relevant project changes and explicit test requests
    use the local project's runner. Document and media changes alone skip the suite. Test
    fixtures still count as test-relevant. The agent reuses a recognized project test result
-   after the latest relevant change. A failed automatic check can prompt a fix twice at most
-   and is retried after a new change.
+   after the latest relevant change, including a verbose or quiet Python unittest run.
+   A failed automatic check after a code edit can prompt a fix twice at most. A request
+   to run tests alone does not trigger that repair prompt. Declining a command suppresses
+   automatic proof for that run. An explicitly empty test result gives no passing proof.
 5. When the request (instructions, tools and conversation, counted at 3.2 characters a
    token) nears the **Tidy up at** point of the model's window (its provider's figure, or
    Context size when it gives none; a local model's never above Context size; never past
    the window less the answer's room), the conversation gives way around the instructions
-   and tools, which are never cut (`context.rs`): first, output the agent has acted on
+   and tools, which are never cut (`context.rs`). Tool results match calls within the same assistant
+   turn, even when local servers reuse IDs. First, output the agent has acted on
    (all but its newest two steps) becomes one line saying what it was, long text already
    written into files is not repeated, and old pictures are not sent again; then older
    turns become a record of what they left standing (every request, the plan, files

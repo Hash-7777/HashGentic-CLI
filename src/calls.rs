@@ -46,6 +46,12 @@ const ARG_KEYS: &[&str] = &[
 
 // ── Reading calls out of text ──────────────────────────────────────────────
 
+/// Only stop a stream at a complete, standalone call, never at an inner
+/// brace or a line in a multi-line file argument.
+pub(crate) fn single_json_call(line: &str, known: &[&str]) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|v| v.is_object() && from_value(&v, known).len() == 1)
+}
+
 /// Every tool call written in `text` that names one of `known`.
 pub fn text_calls(text: &str, known: &[&str]) -> Vec<ToolCall> {
     let mut out = marked_calls(text, known);

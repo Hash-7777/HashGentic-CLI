@@ -224,6 +224,13 @@ pub async fn stream(req: &Request<'_>, on: &mut impl FnMut(Piece)) -> Result<(),
     read_line(buf.trim(), estimate, &mut think, &mut n, on).map(|_| ())
 }
 
+pub(crate) fn invalid_tool_json(error: &str) -> bool {
+    error.strip_prefix("Ollama stopped: ").is_some_and(|detail| {
+        detail.starts_with("invalid character ") && detail.ends_with("in string literal")
+            || detail.starts_with("error parsing tool call")
+    })
+}
+
 /// One line of Ollama's stream. Returns true when the reply is over.
 pub fn read_line(
     line: &str,

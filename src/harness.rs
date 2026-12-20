@@ -120,6 +120,8 @@ pub struct Config {
 #[derive(Default)]
 struct Work {
     large: bool,
+    implementation: bool,
+    git_checks: HashSet<String>,
     paths: HashSet<PathBuf>,
     plan: Vec<PlanItem>,
     paths_at_update: usize,
@@ -130,11 +132,13 @@ struct Work {
     failed_check: Option<[u8; 32]>,
     same_failure: bool,
     passed_check: bool,
+    empty_suite: bool,
     last_progress: Option<String>,
 }
 
 impl Work {
     fn edit(&mut self, path: &Path) {
+        self.git_checks.clear();
         self.paths.insert(path.to_owned());
         self.large |= self.paths.len() >= 3;
     }
@@ -143,6 +147,41 @@ impl Work {
         self.large |= items.len() >= 3;
         self.plan = items.to_vec();
         self.paths_at_update = self.paths.len();
+    }
+
+    fn missing_git_check(&self, prompt: &str) -> Option<&'static str> {
+        let lower = prompt.to_ascii_lowercase();
+        let words: Vec<_> = lower
+            .split(|c: char| !c.is_alphanumeric() && c != '-')
+            .filter(|s| !s.is_empty())
+            .collect();
+        ["status", "diff"]
+            .into_iter()
+            .find(|&check| !self.git_checks.contains(check) && words.windows(2).any(|pair| pair == ["git", check]))
+    }
+
+    fn observed_files(&self, root: &Path, prompt: &str) -> String {
+        let mut changed: Vec<_> = self
+            .paths
+            .iter()
+            .filter_map(|p| p.strip_prefix(root).ok())
+            .map(|p| crate::tracker::clean(&p.to_string_lossy()))
+            .collect();
+        changed.sort();
+        let mentioned = crate::fit::code_paths(prompt);
+        let mut untouched: Vec<_> = mentioned
+            .into_iter()
+            .filter(|name| !changed.iter().any(|p| p.eq_ignore_ascii_case(name)))
+            .collect();
+        untouched.sort();
+        changed.truncate(24);
+        untouched.truncate(12);
+        let mut note = format!(" Observed file edits this run: {}.", changed.join(", "));
+        if !untouched.is_empty() {
+            note.push_str(&format!(" Mentioned but no recorded edit: {}. Check whether the person requested changes to these files. Complete only requested changes using tools.", untouched.join(", ")));
+        }
+        note.push_str(" Verify any requested Git checks with run_command. Never claim a commit without a successful commit result.");
+        note
     }
 
     fn plan_lagging(&self) -> bool {
@@ -158,6 +197,9 @@ impl Work {
             bytes.copy_from_slice(hash.as_ref());
             bytes
         });
+        self.empty_suite = code == 0
+            && (passed_count(output).as_deref() == Some("0 passed")
+                || output.lines().any(|line| line.trim() == "NO TESTS RAN"));
         self.same_failure = signature.is_some() && signature == self.failed_check;
         self.failed_check = signature;
     }
@@ -167,15 +209,18 @@ impl Work {
             return None;
         }
         let check = match test {
+            Some(0) if self.empty_suite => "no passing tests reported",
             Some(0) => "latest project check exited successfully",
             Some(_) if self.same_failure => "same project check failure output",
             Some(_) => "latest project check failed",
             None => "no current project check",
         };
-        let mut status = format!("{} tracked paths, {check}", self.paths.len());
+        let paths = if self.paths.len() == 1 { "path" } else { "paths" };
+        let mut status = format!("{} tracked {paths}, {check}", self.paths.len());
         if !self.plan.is_empty() {
             let open = self.plan.iter().filter(|item| item.state != PlanState::Done).count();
-            status.push_str(&format!(", {open} checklist items open"));
+            let items = if open == 1 { "item" } else { "items" };
+            status.push_str(&format!(", {open} checklist {items} open"));
         }
         Some(status)
     }
@@ -236,6 +281,7 @@ pub struct Run {
     named: Vec<PathBuf>,
     media_task: bool,
     declined: HashSet<PathBuf>,
+    declined_commands: HashSet<String>,
     declined_installs: HashSet<String>,
     declined_unfenced: HashSet<(PathBuf, String)>,
     /// Pictures opened in this turn, sent to the model after the tool results.
@@ -271,7 +317,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec { name: "request_access", description: "Use a task file or existing folder on this device. Named targets open directly. For extra access the person sees your reason and exact target here. Continue after approval.".into(),
             schema: obj(json!({"path":{"type":"string","description":"Absolute, ~/path or relative to the working directory. Use . for the current project."},"kind":{"type":"string","enum":["file","folder"]},"reason":{"type":"string","description":"Why this specific location is needed."}}), &["path","kind","reason"]) },
-        ToolSpec { name: "read_file", description: "Read any file. Text and code come with line numbers (offset and limit for long files). Word, Excel, PowerPoint, PDF and CSV are read as text: sheets with values and formulas, documents with headings and tables, slides in order. Pictures (png, jpg, gif, webp) are shown to you to look at. Videos show a frame overview or up to twelve requested times in seconds.".into(),
+        ToolSpec { name: "read_file", description: "Read any file. Use offset and limit for long text or code. Word, Excel, PowerPoint, PDF and CSV are read as text: sheets with values and formulas, documents with headings and tables, slides in order. Pictures (png, jpg, gif, webp) are shown to you to look at. Videos show a frame overview or up to twelve requested times in seconds.".into(),
             schema: obj(json!({ "path": { "type": "string" }, "offset": { "type": "integer", "description": "first line, from 1" }, "limit": { "type": "integer" }, "times":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"number","minimum":0}} }), &["path"]) },
         ToolSpec { name: "list_dir", description: "List a folder: names, sizes, folders end with /.".into(),
             schema: obj(json!({ "path": { "type": "string", "description": "folder, . for the project" } }), &["path"]) },
@@ -460,6 +506,8 @@ fn repository_request(prompt: &str) -> bool {
             word,
             "git"
                 | "github"
+                | "repo"
+                | "repository"
                 | "gh"
                 | "commit"
                 | "commits"
@@ -498,7 +546,9 @@ pub fn web_request(text: &str) -> bool {
         .collect::<Vec<_>>()
         .join(" ");
     lower.starts_with("/web ")
-        || (["search for", "look up", "browse"].iter().any(|q| words.contains(q))
+        || (["search for", "look up", "look it up", "browse"]
+            .iter()
+            .any(|q| words.contains(q))
             && !crate::access::local_request(text))
         || lower.contains("https://")
         || lower.contains("http://")
@@ -510,7 +560,6 @@ pub fn web_request(text: &str) -> bool {
             "search web",
             "search the web",
             "on the web",
-            "look it up",
             "web lookup",
             "use the web",
             "search on web",
@@ -680,6 +729,15 @@ pub fn command_program(cmd: &str) -> String {
 /// to install it.
 pub fn not_found_hint(cmd: &str, code: i32, out: &str) -> String {
     let lower = out.to_lowercase();
+    if code != 0
+        && cmd
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("cd"))
+        && (lower.contains("cd:") || lower.contains("cannot find the path specified"))
+    {
+        return "\n[The shell starts in the project folder unless cwd is supplied. For a project check, use the standalone command without cd. For a subfolder, set cwd to its relative path.]".into();
+    }
     if !(code == 127 || code == 9009 || lower.contains("command not found") || lower.contains("is not recognized")) {
         return String::new();
     }
@@ -719,27 +777,62 @@ pub fn files_named_like(query: &str, files: &[String]) -> Vec<String> {
 /// A request that asks for something to be changed or made.
 pub fn asks_for_change(request: &str) -> bool {
     let r = request.to_lowercase();
-    [
-        "fix",
-        "change",
-        "add ",
-        "make",
-        "create",
-        "update",
-        "write",
-        "implement",
-        "refactor",
-        "rename",
-        "delete",
-        "remove",
-        "edit",
-        "replace",
-        "move",
-        "convert",
-        "build",
+    if [
+        "read-only",
+        "read only",
+        "do not edit",
+        "don't edit",
+        "no changes",
+        "without changing",
     ]
     .iter()
-    .any(|w| r.contains(w))
+    .any(|s| r.contains(s))
+    {
+        return false;
+    }
+    r.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        matches!(
+            word,
+            "fix"
+                | "change"
+                | "add"
+                | "make"
+                | "create"
+                | "update"
+                | "write"
+                | "implement"
+                | "refactor"
+                | "rename"
+                | "delete"
+                | "remove"
+                | "edit"
+                | "replace"
+                | "move"
+                | "convert"
+                | "build"
+                | "extend"
+        )
+    })
+}
+
+// A test report is not a request to repair every failure.
+fn report_only(request: &str) -> bool {
+    let lower = request.to_ascii_lowercase();
+    let inspect = lower.contains("read-only") || lower.contains("read only");
+    let tests = requests_tests(&lower) || lower.contains("unittest") || lower.contains("pytest");
+    let report = ["tell me", "report", "show me", "summarize"]
+        .iter()
+        .any(|s| lower.contains(s));
+    let intent = lower.replace("read-only", "").replace("read only", "");
+    !asks_for_change(&intent)
+        && ((inspect && (tests || lower.contains("git "))) || (tests && report))
+        && !["save", "repair", "patch", "resolve", "correct", "export"]
+            .iter()
+            .any(|s| lower.contains(s))
+}
+
+fn file_mutation(tool: &str) -> bool {
+    matches!(tool, "edit_file" | "write_file" | "delete_file" | "move_file")
 }
 
 fn requests_tests(request: &str) -> bool {
@@ -1016,18 +1109,8 @@ pub fn reads_only(command: &str) -> bool {
         "more",
         "vol",
     ];
-    const GIT_READ: &[&str] = &[
-        "status",
-        "diff",
-        "log",
-        "show",
-        "branch",
-        "remote",
-        "blame",
-        "ls-files",
-        "rev-parse",
-    ];
-    if command.contains('>') || command.contains('`') || command.contains("$(") {
+    const GIT_READ: &[&str] = &["status", "diff", "log", "show", "blame", "ls-files", "rev-parse"];
+    if command.contains(['\n', '\r']) || command.contains('>') || command.contains('`') || command.contains("$(") {
         return false;
     }
     command
@@ -1041,7 +1124,29 @@ pub fn reads_only(command: &str) -> bool {
                 .next()
                 .map(|w| if cfg!(windows) { w.to_lowercase() } else { w.to_string() });
             match first.as_deref() {
-                Some("git") => words.next().is_some_and(|w| GIT_READ.contains(&w)),
+                Some("git") => match words.next() {
+                    // Branch and remote also have mutating forms. Only their
+                    // listing options are safe to assume read-only.
+                    Some("branch") => words.all(|arg| {
+                        matches!(
+                            arg,
+                            "-a" | "--all"
+                                | "-r"
+                                | "--remotes"
+                                | "-v"
+                                | "-vv"
+                                | "--verbose"
+                                | "--list"
+                                | "--show-current"
+                        )
+                    }),
+                    Some("remote") => words.all(|arg| matches!(arg, "-v" | "--verbose")),
+                    Some(subcommand) => {
+                        GIT_READ.contains(&subcommand)
+                            && !words.any(|arg| arg == "--output" || arg.starts_with("--output="))
+                    }
+                    None => false,
+                },
                 Some("ipconfig") if cfg!(windows) => matches!(words.next(), None | Some("/all")),
                 Some(w) if cfg!(windows) && WINDOWS_READERS.contains(&w) => true,
                 Some(w) => READERS.contains(&w) && !(w == "find" && (seg.contains("-delete") || seg.contains("-exec"))),
@@ -1160,6 +1265,13 @@ fn is_project_test(root: &Path, command: &str, output: &str) -> bool {
     if extra.is_empty() {
         return true;
     }
+    // Output verbosity does not narrow discovery. Test names, filters and
+    // discovery paths do, so a focused run still needs a full check.
+    if expected.ends_with(&["-m", "unittest"]) {
+        return extra
+            .iter()
+            .all(|w| matches!(*w, "-v" | "--verbose" | "-q" | "--quiet"));
+    }
     if expected != ["cargo", "test"] {
         return false;
     }
@@ -1196,7 +1308,7 @@ pub fn passed_count(output: &str) -> Option<String> {
                     .trim_start_matches(|c: char| !c.is_ascii_digit())
                     .parse::<u64>()
                 {
-                    total += n;
+                    total = total.saturating_add(n);
                     found = true;
                 }
             }
@@ -1220,16 +1332,25 @@ fn unittest_count(output: &str) -> Option<u64> {
             continue;
         }
         let Some(n) = ran else { continue };
-        if line == "OK" || line.starts_with("OK (") {
+        if line == "OK" {
             return Some(n);
         }
-        if let Some(inner) = line.strip_prefix("FAILED (").and_then(|r| r.strip_suffix(')')) {
+        if let Some(inner) = line
+            .strip_prefix("FAILED (")
+            .or_else(|| line.strip_prefix("OK ("))
+            .and_then(|r| r.strip_suffix(')'))
+        {
             let bad: u64 = inner
                 .split(',')
                 .filter_map(|kv| kv.trim().split_once('='))
-                .filter(|(k, _)| *k == "failures" || *k == "errors")
+                .filter(|(k, _)| {
+                    matches!(
+                        *k,
+                        "failures" | "errors" | "skipped" | "expected failures" | "unexpected successes"
+                    )
+                })
                 .filter_map(|(_, v)| v.parse::<u64>().ok())
-                .sum();
+                .fold(0u64, u64::saturating_add);
             return Some(n.saturating_sub(bad));
         }
     }
@@ -1299,6 +1420,7 @@ impl Run {
             named: Vec::new(),
             media_task: false,
             declined: HashSet::new(),
+            declined_commands: HashSet::new(),
             declined_installs: HashSet::new(),
             declined_unfenced: HashSet::new(),
             pictures: Vec::new(),
@@ -1506,7 +1628,7 @@ impl Run {
         let mut system = system_prompt(&self.cfg, root);
         let mut size = crate::fit::Size::Large;
         let mut attachment_limit = 0;
-        let specs: Vec<ToolSpec> = if !self.cfg.project && !self.can_request() {
+        let mut specs: Vec<ToolSpec> = if !self.cfg.project && !self.can_request() {
             tool_specs()
                 .into_iter()
                 .filter(|t| PUBLIC_TOOLS.contains(&t.name))
@@ -1538,9 +1660,28 @@ impl Run {
             if crate::fit::small_talk(prompt_text) {
                 Vec::new()
             } else {
-                crate::fit::tools_for(size, &self.topic(prompt_text), all)
+                // A new repository task should not carry tool families from
+                // unrelated earlier requests. Short follow-ups keep their context.
+                if repository_request(prompt_text) && crate::fit::multi_part(prompt_text) {
+                    crate::fit::tools_for(size, prompt_text, all)
+                } else {
+                    crate::fit::tools_for(size, &self.topic(prompt_text), all)
+                }
             }
         };
+        if self.small
+            && self.cfg.project
+            && !self.cfg.resume
+            && self.cfg.permission != Permission::PlanOnly
+            && asks_for_change(prompt_text)
+            && crate::fit::multi_part(prompt_text)
+        {
+            system.push_str("\nThe project is already open. Use relative paths. Before each requested change, read the file and use exact old text from the result. Never include line numbers in old_text. Only a successful tool result proves a change. Run the requested checks when the edits are complete.");
+        }
+        if self.small && !self.cfg.resume && report_only(prompt_text) {
+            specs.retain(|t| !file_mutation(t.name));
+            system.push_str("\nThis is an inspection. Run the requested checks and report the actual output, including failures. Do not fix anything or change files.");
+        }
         if specs.iter().any(|t| t.name == "write_excel") {
             system.push_str(OFFICE_RULES);
         }
@@ -1555,6 +1696,9 @@ impl Run {
             system.push_str(" For an existing scene use film_render directly with its dedicated folder. For a complete preview pass only mode=preview, folder, and audio if requested. Omit frames unless the person asks for a subrange.");
         } else if specs.iter().any(|t| t.name == "film_voice") {
             system.push_str("\nFor narration call film_voice immediately. The tool asks for the voice in the terminal. Do not ask in prose. Supply only voice, path and script when known. Copy the requested path and quoted script exactly. Never use a shell for speech.");
+        }
+        if self.small && self.cfg.project {
+            system.push_str("\nrun_command starts in the project. Omit cd. For Git status or diff, run the requested command directly. Only report actual output. Current status alone cannot prove when an edit was made.");
         }
         if self.can_request() {
             system.push_str("\nCopy paths literally including ~. Never invent a username. Base file answers only on successful reads. When a follow-up needs a file referenced in a previous result, call read_file on its full path now. This will ask for extra permission. Never invent a value or delegate the read to the user.");
@@ -1626,8 +1770,9 @@ impl Run {
         let prompt_at = self.history.len();
         self.narration = None;
         self.asked_tests = self.cfg.project && requests_tests(&prompt);
-        let coding =
-            self.cfg.project && !self.helper && self.cfg.permission != Permission::PlanOnly && asks_for_change(&prompt);
+        self.work.implementation =
+            !self.cfg.resume && !self.helper && self.cfg.permission != Permission::PlanOnly && asks_for_change(&prompt);
+        let coding = self.cfg.project && self.work.implementation;
         if coding {
             self.watch.expect_change();
         }
@@ -1650,6 +1795,9 @@ impl Run {
         }
         let mut result = Ok(());
         let mut pushes = 0;
+        let mut format_retries = 0;
+        let mut empty_retries = 0;
+        let mut reminded_git = false;
         if self.work.large {
             let _ = self.offer_tracker().await;
         }
@@ -1661,7 +1809,7 @@ impl Run {
                 fitted_project = true;
                 root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
                 self.asked_tests = requests_tests(&prompt_text);
-                if self.cfg.permission != Permission::PlanOnly && asks_for_change(&prompt_text) {
+                if self.work.implementation {
                     self.work.large |= crate::fit::multi_part(&prompt_text);
                     if self.work.large {
                         let _ = self.offer_tracker().await;
@@ -1702,6 +1850,28 @@ impl Run {
             match self.turn(instructions, &specs).await {
                 Ok(true) => continue,
                 Ok(false) => {
+                    // Some local models send only an end token after tool output.
+                    // Don't keep teaching them to answer with another empty turn.
+                    if self.small
+                        && self.stop_reason.is_none()
+                        && matches!(self.history.last(), Some(Msg::Assistant { text, calls, .. })
+                            if text.trim().is_empty() && calls.is_empty())
+                    {
+                        self.history.pop();
+                        if empty_retries >= 2 || self.work.blocked {
+                            self.report_proof();
+                            result = Err(
+                                "the model returned no answer. Review the recorded actions before continuing.".into(),
+                            );
+                            break;
+                        }
+                        empty_retries += 1;
+                        self.audit("retrying empty local reply");
+                        self.history.push(Msg::User(
+                            "[Your reply was empty. Use the last result. Continue the original request with one necessary tool call, or give a short answer reporting the actual result. Do not repeat completed or declined actions.]".into()
+                        ));
+                        continue;
+                    }
                     if self.stop_reason.is_none() && self.needs_proof() && self.prove(&root).await {
                         continue;
                     }
@@ -1711,16 +1881,21 @@ impl Run {
                         && !asks_person(&answer)
                         && self.cfg.permission != Permission::PlanOnly
                         && !self.work.blocked
-                        && self.proof_tries < 3
+                        && (self.proof_tries < 3 || self.last_test.as_ref().is_some_and(|(_, code)| *code == 0))
                     {
                         let failed = self.last_test.as_ref().is_some_and(|(_, code)| *code != 0);
                         if let Some(note) = self.work.follow_up(&self.cfg.review, failed) {
                             self.send(AgentEvent::Note(note.into()));
-                            self.history.push(Msg::User(format!("[Note from HashGentic: {note}]")));
+                            let evidence = if self.small {
+                                self.work.observed_files(&root, &prompt_text)
+                            } else {
+                                String::new()
+                            };
+                            self.history
+                                .push(Msg::User(format!("[Note from HashGentic: {note}{evidence}]")));
                             continue;
                         }
                     }
-                    self.report_proof();
                     // Asked to change something, nothing changed yet, and the
                     // answer only says what it will do: send it back to do it.
                     // Never when the work was done by a command, or when the answer
@@ -1734,7 +1909,7 @@ impl Run {
                         && !self.acted
                         && !asks_person(&answer)
                         && pushes < 2
-                        && asks_for_change(&prompt_text)
+                        && self.work.implementation
                     {
                         let wrote_code = shows_code(&answer);
                         if wrote_code || only_intends(&answer) || pushes == 0 {
@@ -1758,7 +1933,50 @@ impl Run {
                             continue;
                         }
                     }
+                    if self.small
+                        && self.cfg.project
+                        && self.work.implementation
+                        && !self.changed
+                        && !self.acted
+                        && self.stop_reason.is_none()
+                        && !asks_person(&answer)
+                    {
+                        self.send(AgentEvent::Note(
+                            "No file edits were recorded for this request. Check the diff before relying on the answer.".into(),
+                        ));
+                    }
+                    if self.small
+                        && self.cfg.project
+                        && (!self.work.implementation || self.changed || self.acted)
+                        && !self.helper
+                        && !self.cfg.resume
+                        && self.stop_reason.is_none()
+                        && !self.work.blocked
+                        && !asks_person(&answer)
+                    {
+                        if let Some(check) = self.work.missing_git_check(&prompt_text) {
+                            if !reminded_git {
+                                reminded_git = true;
+                                self.history.push(Msg::User(format!("[No successful standalone git {check} was observed after the last edit. If the person requested that inspection, call run_command with their exact read-only Git command now. Do not guess the output or change files.]")));
+                                continue;
+                            }
+                            self.send(AgentEvent::Note(format!("No successful standalone git {check} recorded since the last edit. Treat the repository report as unverified.")));
+                        }
+                    }
+                    self.report_proof();
                     break;
+                }
+                // Ollama can reject generated tool JSON before delivering
+                // the call. No tool runs on an interrupted stream.
+                Err(e) if self.small && format_retries < 2 && crate::ollama::invalid_tool_json(&e) => {
+                    format_retries += 1;
+                    self.audit("retrying malformed local tool response");
+                    self.send(AgentEvent::Note(
+                        "Invalid tool arguments. Retrying with a shorter call.".into(),
+                    ));
+                    self.history.push(Msg::User(
+                        r#"[The last response was invalid JSON. No tool ran. Retry one short tool call. Escape line breaks as \n inside strings and quote marks as \".]"#.into()
+                    ));
                 }
                 Err(e) => {
                     result = Err(e);
@@ -1813,6 +2031,7 @@ impl Run {
     fn needs_proof(&self) -> bool {
         self.cfg.project
             && self.cfg.prove
+            && !self.work.blocked
             && (self.proof_change || self.asked_tests)
             && self.last_test.is_none()
             && self.proof_tries < 3
@@ -1830,16 +2049,11 @@ impl Run {
             Ok(r) => r,
             Err(_) => return false,
         };
-        if code == 0 || self.proof_tries >= 3 {
+        if code == 0 || self.proof_tries >= 3 || !self.proof_change {
             return false;
         }
-        let what = if self.proof_change {
-            "failed after your change"
-        } else {
-            "fail, and no file has been changed yet"
-        };
         self.history.push(Msg::User(format!(
-            "The project's tests ({cmd}) {what}, exit code {code}. Fix the cause with edit_file, then say what you changed. Output:\n{}",
+            "The project's tests ({cmd}) failed after your change, exit code {code}. Fix the cause with edit_file, then say what you changed. Output:\n{}",
             cut(&out, 8000)
         )));
         true
@@ -1887,6 +2101,7 @@ impl Run {
         let mut lines_seen: std::collections::HashMap<String, (u32, usize)> = Default::default();
         let mut checked = 0usize;
         let mut repeated_from: Option<usize> = None;
+        let mut first_call_end = None;
         let tx = self.tx.clone();
         let mut counted = false;
         // For the speed: when the first and last words came, and how much was written.
@@ -1931,10 +2146,22 @@ impl Run {
                             let _ = tx.send(AgentEvent::ThinkingEnd);
                             thinking_open = false;
                         }
-                        if !text_open && t.trim().is_empty() {
+                        if text.is_empty() && t.trim().is_empty() {
+                            return;
+                        }
+                        if first_call_end.is_some() {
                             return;
                         }
                         text.push_str(&t);
+                        if self.small && text.starts_with('{') && t.contains('\n') {
+                            if let Some(end) = text.find('\n') {
+                                if crate::calls::single_json_call(&text[..end], &names) {
+                                    first_call_end = Some(end);
+                                    halt.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    return;
+                                }
+                            }
+                        }
                         if repeated_from.is_some() {
                             return;
                         }
@@ -1959,6 +2186,12 @@ impl Run {
                             if shown == 0 || text.as_bytes()[shown - 1] == b'\n' {
                                 let end = text[shown..].find('\n').map(|i| shown + i + 1);
                                 let line = &text[shown..end.unwrap_or(text.len())];
+                                // A small model may propose edits in fenced code and
+                                // narrate their outcome before any edit has run.
+                                if self.small && self.work.implementation && line.trim_start().starts_with("```") {
+                                    paused = true;
+                                    break;
+                                }
                                 // A code fence opening is hidden with the call it may hold.
                                 let decided = if end.is_some() && line.trim_start().starts_with("```") {
                                     let after = end.unwrap_or(text.len());
@@ -2015,6 +2248,12 @@ impl Run {
             })
             .await;
             if let Err(e) = r {
+                if thinking_open {
+                    self.send(AgentEvent::ThinkingEnd);
+                }
+                if text_open {
+                    self.send(AgentEvent::TextEnd);
+                }
                 // Nothing arrived and the main model is out of reach: go on with the backup.
                 if !got_any && !self.on_backup && unreachable_error(&e) {
                     if let Some((p, m)) = self.cfg.backup.as_deref().and_then(model::split) {
@@ -2032,6 +2271,9 @@ impl Run {
         }
         if thinking_open {
             self.send(AgentEvent::ThinkingEnd);
+        }
+        if let Some(end) = first_call_end {
+            text.truncate(end);
         }
         if let Some(at) = repeated_from {
             // Kept up to where the repeating began; the model is told why it stopped.
@@ -2084,7 +2326,17 @@ impl Run {
             self.history.push(Msg::User(RETRY.into()));
             return Ok(true);
         }
-        if calls.is_empty() && self.small && specs.iter().any(|s| s.name == "edit_file") {
+        if self.small {
+            // Never execute guesses about files or command results before the
+            // model has seen the preceding tool's reply.
+            calls.truncate(1);
+        }
+        if calls.is_empty()
+            && self.small
+            && self.work.implementation
+            && !self.work.blocked
+            && specs.iter().any(|s| s.name == "edit_file")
+        {
             // A small model that wrote the change in its answer: make it (src/merge.rs).
             let read = self.files_read();
             for (i, (path, old, new)) in crate::merge::edits(&text, &read).into_iter().enumerate() {
@@ -2095,11 +2347,24 @@ impl Run {
                 });
             }
             if !calls.is_empty() {
-                self.audit(&format!("made {} change(s) the model wrote in its answer", calls.len()));
+                // Keep the proposal in its tool call. Discard any speculative
+                // test output and summary that followed the code block.
+                text.truncate(shown);
+                self.audit(&format!("prepared {} proposed edit(s) from the answer", calls.len()));
             }
         }
         for c in calls.iter_mut() {
             let notes = crate::calls::repair(c, specs);
+            if self.small && self.work.implementation && c.name == "edit_file" && names.contains(&"read_file") {
+                let path = Self::arg(c, "path");
+                if self.ws.lock().unwrap_or_else(|e| e.into_inner()).needs_first_read(path) {
+                    // Discard the proposed replacement completely. A later edit
+                    // must be proposed from the real source and approved normally.
+                    c.args = json!({"path":path});
+                    c.name = "read_file".into();
+                    self.audit("requested a first read before a local edit");
+                }
+            }
             if !notes.is_empty() {
                 self.audit(&format!("put {}'s arguments right: {}", c.name, notes.join(", ")));
             }
@@ -2141,10 +2406,12 @@ impl Run {
         let mut seen = Vec::new();
         for c in calls {
             let before = self.watch.revision();
-            let out = if self.declined.is_empty() {
+            let out = if self.small && file_mutation(&c.name) && !names.contains(&c.name.as_str()) {
+                "Error: file changes are unavailable for this request. Report the observed results.".into()
+            } else if self.declined.is_empty() {
                 self.tool(&c).await
             } else {
-                "Skipped after access was declined.".into()
+                "Error: Skipped after access was declined.".into()
             };
             seen.push(self.seen(&c, &out, self.watch.revision() != before));
             self.history.push(Msg::Tool {
@@ -2285,6 +2552,8 @@ impl Run {
                 let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
                 self.named.extend(crate::access::named(&ws, &t));
             }
+            self.work.implementation |=
+                !self.helper && self.cfg.permission != Permission::PlanOnly && asks_for_change(&t);
             self.work.large |= asks_for_change(&t) && crate::fit::multi_part(&t);
             self.audit("the person added a message while the run worked");
             let note = format!("The person added this while you work; take it into account from here on:\n{t}");
@@ -2825,11 +3094,15 @@ impl Run {
     }
 
     fn report_proof(&self) {
-        if !self.cfg.prove || !(self.proof_change || self.asked_tests) {
+        if !self.cfg.prove || !(self.proof_change || self.asked_tests || self.cfg.resume) {
             return;
         }
         if let Some((cmd, code)) = &self.last_test {
-            if *code == 0 {
+            if self.work.empty_suite {
+                self.send(AgentEvent::Note(format!(
+                    "No passing tests reported by {cmd}. The changes remain unverified."
+                )));
+            } else if *code == 0 {
                 let after = if self.proof_change { " after the change" } else { "" };
                 self.send(AgentEvent::Proven(format!("{cmd} passed{after}")));
             } else {
@@ -2862,7 +3135,7 @@ impl Run {
     }
 
     /// Shows, asks about and writes a prepared change.
-    async fn apply(&mut self, pending: Pending, place: Place) -> String {
+    async fn apply(&mut self, pending: Pending, place: Place) -> Result<String, String> {
         let kind = if pending.before.is_none() {
             StepKind::Create
         } else {
@@ -2876,9 +3149,7 @@ impl Run {
                 lines: lines.clone(),
             });
         }
-        if let Err(e) = self.may_write(&pending, place).await {
-            return e;
-        }
+        self.may_write(&pending, place).await?;
         let id = self.step_start(kind, &pending.shown);
         let res = self.ws.lock().unwrap_or_else(|e| e.into_inner()).commit(&pending);
         match res {
@@ -2892,20 +3163,23 @@ impl Run {
                     None => crate::tools::human(pending.after.len() as u64),
                 };
                 self.step_end(id, &detail, true);
-                match &pending.summary {
+                Ok(match &pending.summary {
                     Some(s) => format!("Wrote {}: {s}.", pending.shown),
                     None => format!("Changed {} ({detail}).", pending.shown),
-                }
+                })
             }
             Err(e) => {
                 self.step_end(id, "not written", false);
-                e
+                Err(e)
             }
         }
     }
 
     /// Runs a command under the permission level. Returns output and exit code.
     async fn command(&mut self, cmd: &str, is_proof: bool) -> Result<(String, i32), String> {
+        if self.declined_commands.contains(cmd.trim()) {
+            return Err("The person declined this command. Do not retry it.".into());
+        }
         if denylist::is_command_denied(cmd) || denylist::command_touches_denied_path(cmd) {
             self.audit(&format!("refused by the blocklist: {cmd}"));
             return Err(
@@ -2962,7 +3236,10 @@ impl Run {
                         .insert(first.clone());
                 }
                 Decision::Always => {}
-                Decision::No(why) => return Err(format!("the person said no to running it{}", reason(&why))),
+                Decision::No(why) => {
+                    self.declined_commands.insert(cmd.trim().to_string());
+                    return Err(format!("the person said no to running it{}", reason(&why)));
+                }
             }
         }
         let (root, roots, from_project_root) = {
@@ -3077,7 +3354,22 @@ impl Run {
                 ),
             }
         }
-        let project_test = is_proof || (from_project_root && is_project_test(&root, cmd, &out));
+        // A redundant cd into the project does not mask the following
+        // command's exit status. Never strip a change to another directory.
+        #[cfg(not(windows))]
+        let check_cmd = std::env::var_os("HOME")
+            .and_then(|home| crate::sandbox::after_project_cd(cmd, Path::new(&home), &root))
+            .unwrap_or(cmd);
+        #[cfg(windows)]
+        let check_cmd = cmd;
+        let check_read = reads_only(check_cmd);
+        if code == 0 && from_project_root && check_read && !check_cmd.contains(['|', '&', ';']) {
+            let mut words = check_cmd.split_whitespace();
+            if let (Some("git"), Some(check @ ("status" | "diff"))) = (words.next(), words.next()) {
+                self.work.git_checks.insert(check.into());
+            }
+        }
+        let project_test = is_proof || (from_project_root && is_project_test(&root, check_cmd, &out));
         let count = passed_count(&out);
         self.work.passed_check = counted_check(project_test, code, count.as_deref());
         let detail = match (code, count) {
@@ -3088,14 +3380,15 @@ impl Run {
             (c, None) => format!("failed (code {c})"),
         };
         self.step_end(id, &detail, code == 0);
-        if code == 0 && !read && !is_proof {
+        if code == 0 && !check_read && !project_test {
             self.acted = true;
         }
         if is_proof || (self.cfg.prove && project_test) {
             self.work.check(&out, code);
             self.last_test = Some((cmd.to_string(), code));
-        } else if !read && self.proof_change {
+        } else if !check_read && !project_test {
             // A shell command can modify code outside the tracked file tools.
+            self.work.git_checks.clear();
             self.last_test = None;
         }
         Ok((out, code))
@@ -3493,7 +3786,7 @@ impl Run {
                     self.ws
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .read_file(&path, offset, limit)
+                        .read_text_lines(&path, offset, limit, !self.small)
                 };
                 match res {
                     Ok((text, n)) => {
@@ -3588,7 +3881,7 @@ impl Run {
                         ws.prepare_write(&path, Self::arg(c, "content"))?
                     }
                 };
-                Ok(self.apply(pending, place).await)
+                self.apply(pending, place).await
             }
             "write_excel" | "write_word" | "write_powerpoint" | "edit_excel" => {
                 let p = Self::arg(c, "path");
@@ -3616,7 +3909,7 @@ impl Run {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .prepare_bytes(&path, bytes, summary.clone())?;
-                Ok(self.apply(pending, place).await)
+                self.apply(pending, place).await
             }
             "recalculate_excel" => {
                 let p = Self::arg(c, "path");
@@ -3673,6 +3966,27 @@ impl Run {
                     })
                     .collect();
                 let n = items.len();
+                if items.is_empty() || items.iter().any(|i| i.text.trim().is_empty()) {
+                    return Err("Send the full checklist with text and state for each item.".into());
+                }
+                if items.iter().all(|i| i.state == PlanState::Done) {
+                    if self
+                        .last_test
+                        .as_ref()
+                        .is_some_and(|(_, code)| *code != 0 || self.work.empty_suite)
+                    {
+                        return Err(
+                            "The project check failed. Keep unfinished work open and address the failure within scope."
+                                .into(),
+                        );
+                    }
+                    if self.work.large
+                        && self.work.plan.len() > n
+                        && self.work.plan.iter().any(|i| i.state != PlanState::Done)
+                    {
+                        return Err("Keep the full checklist. Update each part using observed results.".into());
+                    }
+                }
                 if n > 1 && self.cfg.project {
                     self.offer_tracker().await?;
                 }
@@ -3825,7 +4139,7 @@ impl Run {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .prepare_bytes(&target, bytes, summary)?;
-                Ok(self.apply(pending, Place::Inside).await)
+                self.apply(pending, Place::Inside).await
             }
             "write_pdf" => {
                 let path = self.reachable(Self::arg(c, "path")).await?;
@@ -3838,7 +4152,7 @@ impl Run {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .prepare_bytes(&path, bytes, summary)?;
-                Ok(self.apply(pending, Place::Inside).await)
+                self.apply(pending, Place::Inside).await
             }
             "generate_image" => {
                 let path = self.reachable(Self::arg(c, "path")).await?;
@@ -3869,7 +4183,7 @@ impl Run {
                     bytes,
                     format!("picture, {size}"),
                 )?;
-                Ok(self.apply(pending, Place::Inside).await)
+                self.apply(pending, Place::Inside).await
             }
             "start_helpers" => {
                 if self.helper || !self.cfg.helpers {
@@ -4490,7 +4804,9 @@ mod tests {
             let task = async {
                 assert!(run.tool(&read).await.contains("blue"));
                 if permission == Permission::Manual {
-                    assert!(run.tool(&edit).await.contains("said no"));
+                    let refusal = run.tool(&edit).await;
+                    assert!(refusal.contains("said no"));
+                    assert!(!tool_succeeded("edit_file", &refusal));
                     assert_eq!(std::fs::read(&file).unwrap(), b"blue\r\n");
                 }
                 let result = run.tool(&edit).await;
@@ -4698,11 +5014,33 @@ mod tests {
         }
         assert!(!web_request("build a web app and run tests"));
         assert!(web_request("search for example.com"));
+        assert!(web_request("look it up"));
+        assert!(web_request("look it up online for the project"));
+        assert!(!web_request("Look it up in the file referenced there."));
+        assert!(!web_request("Look it up in ~/Desktop/H"));
         assert!(!web_request("search for totals in ~/reports.csv"));
         assert!(!web_request("browse the Notes folder on my desktop"));
         let cfg = Config::from_settings(&Default::default(), "local", &Keys::default());
         assert!(!system_prompt(&cfg, Path::new("private-folder")).contains("private-folder"));
         assert!(!PUBLIC_TOOLS.contains(&"run_command"));
+    }
+
+    #[test]
+    fn git_checks_expire_after_writes_and_review_is_not_an_edit_request() {
+        let mut work = Work::default();
+        let request = "Check git status --short and tell me what changed.";
+        assert!(!asks_for_change(request));
+        assert!(!asks_for_change("Suggest a fix, read-only"));
+        assert!(asks_for_change("Extend the cart and add tests"));
+        assert_eq!(work.missing_git_check(request), Some("status"));
+        assert_eq!(work.missing_git_check("explain a git difference"), None);
+        work.git_checks.insert("status".into());
+        assert!(work.missing_git_check(request).is_none());
+        work.edit(Path::new("repo/src/cart.rs"));
+        assert_eq!(work.missing_git_check(request), Some("status"));
+        let note = work.observed_files(Path::new("repo"), "Update src/cart.rs and README.md");
+        assert!(note.contains("no recorded edit: README.md."));
+        assert!(note.contains("this run: src/cart.rs."));
     }
 
     #[test]
@@ -4955,6 +5293,26 @@ mod tests {
     }
 
     #[test]
+    fn empty_test_runs_are_not_saved_as_proof() {
+        let (mut run, mut events, _answers, _) = access_run("empty-proof");
+        run.cfg.prove = true;
+        run.proof_change = true;
+        run.last_test = Some(("python -m unittest".into(), 0));
+        for output in [
+            "Ran 0 tests in 0.0s\nOK",
+            "Ran 2 tests in 0.01s\nOK (skipped=2)",
+            "Ran 0 tests in 0.0s\nNO TESTS RAN",
+        ] {
+            run.work.check(output, 0);
+            run.report_proof();
+            assert!(matches!(events.try_recv(), Ok(AgentEvent::Note(_))));
+        }
+        run.work.check("Ran 2 tests in 0.1s\nOK", 0);
+        run.report_proof();
+        assert!(matches!(events.try_recv(), Ok(AgentEvent::Proven(_))));
+    }
+
+    #[test]
     fn test_credit_requires_a_direct_runner_and_positive_count() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         for (cmd, code, text, expected) in [
@@ -4972,6 +5330,55 @@ mod tests {
                 "{cmd}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn declining_a_command_stops_repeat_prompts_and_automatic_proof() {
+        let (mut run, mut events, answers, _) = access_run("decline-command");
+        run.cfg.project = true;
+        run.cfg.permission = Permission::Manual;
+        run.cfg.prove = true;
+        run.proof_change = true;
+        assert!(run.needs_proof());
+        let task = async {
+            assert!(run.command("cargo test", false).await.unwrap_err().contains("said no"));
+            assert!(!run.needs_proof());
+            assert!(run
+                .command(" cargo test ", true)
+                .await
+                .unwrap_err()
+                .contains("declined"));
+        };
+        let respond = async {
+            let Some(AgentEvent::AskPermission { id, .. }) = events.recv().await else {
+                panic!()
+            };
+            answers
+                .send(Reply::Permission(id, Decision::No(String::new())))
+                .unwrap();
+            drop(answers);
+        };
+        tokio::join!(task, respond);
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_cannot_be_replaced_with_a_completed_checklist() {
+        let (mut run, _events, _answers, _) = access_run("plan-failure");
+        run.work.update(&[PlanItem {
+            text: "Repair".into(),
+            state: PlanState::Working,
+        }]);
+        run.last_test = Some(("cargo test".into(), 1));
+        let plan = ToolCall {
+            id: "p".into(),
+            name: "update_plan".into(),
+            args: json!({"items":[{"text":"All done","state":"done"}]}),
+        };
+        assert!(run.tool(&plan).await.starts_with("Error:"));
+        assert_eq!(run.work.plan[0].text, "Repair");
+        run.last_test = Some(("cargo test".into(), 0));
+        assert!(run.tool(&plan).await.starts_with("Plan shown"));
     }
 
     #[test]
@@ -5123,6 +5530,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_complete_call_can_end_a_local_tool_stream_early() {
+        let valid = r#"{"name":"read_file","arguments":{"path":"docs/a.md"}}"#;
+        assert!(crate::calls::single_json_call(valid, &["read_file"]));
+        assert!(!crate::calls::single_json_call(valid, &["edit_file"]));
+        assert!(!crate::calls::single_json_call(
+            &valid[..valid.len() - 1],
+            &["read_file"]
+        ));
+        assert!(!crate::calls::single_json_call(
+            &format!("Example {valid}"),
+            &["read_file"]
+        ));
+        assert!(crate::ollama::invalid_tool_json(
+            r#"Ollama stopped: invalid character '\n' in string literal"#
+        ));
+        assert!(!crate::ollama::invalid_tool_json("Ollama stopped: model unavailable"));
+    }
+
+    #[test]
+    fn reporting_a_failure_does_not_request_a_fix() {
+        assert!(report_only(
+            "Run python3 -m unittest here and tell me the actual test count and result."
+        ));
+        assert!(report_only("Check git status --short. Keep it read-only."));
+        assert!(report_only("Run tests and report the failures"));
+        assert!(!report_only("Fix the cart and report the unittest results"));
+        assert!(!report_only("Run tests, repair failures and report back"));
+        assert!(!report_only("Run tests and save a report"));
+        assert!(!report_only("Edit price.py then run a read-only git diff"));
+        assert!(!report_only("Show me how to write a test"));
+    }
+
+    #[test]
+    fn failed_directory_changes_point_back_to_the_project() {
+        let message = "/bin/sh: line 0: cd: ~/Desktop/H: Not a directory";
+        let cmd = "cd ~/Desktop/H && git status --short";
+        assert!(not_found_hint(cmd, 1, message).contains("without cd"));
+        assert!(not_found_hint("CD project", 1, "The system cannot find the path specified.").contains("cwd"));
+        assert!(not_found_hint(cmd, 0, message).is_empty());
+        assert!(not_found_hint(cmd, 1, "FAILED (failures=1)").is_empty());
+        assert!(not_found_hint("git diff", 1, message).is_empty());
+    }
+
+    #[test]
     fn takes_tool_calls_written_as_text() {
         let known = ["read_file", "edit_file"];
         let t = "```json\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"settings.js\"}}\n```";
@@ -5151,9 +5602,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(test_command(&dir), None);
         std::fs::write(dir.join("test_calc.py"), "").unwrap();
-        let cmd = test_command(&dir);
+        let cmd = test_command(&dir).unwrap();
+        assert!(cmd.ends_with("-m unittest"));
+        for option in ["-v", "-q", "--verbose", "--quiet"] {
+            assert!(is_project_test(&dir, &format!("{cmd} {option}"), ""));
+        }
+        for option in ["test_cart", "-v test_cart", "-k price", "|| echo ok"] {
+            assert!(!is_project_test(&dir, &format!("{cmd} {option}"), ""));
+        }
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(cmd.is_some_and(|c| c.ends_with("-m unittest")));
     }
 
     #[test]
@@ -5213,7 +5670,23 @@ mod tests {
 
     #[test]
     fn knows_commands_that_only_read() {
-        assert!(reads_only("git status"));
+        for cmd in [
+            "git status",
+            "git branch -vv",
+            "git branch --show-current",
+            "git remote -v",
+            "git diff --stat",
+        ] {
+            assert!(reads_only(cmd), "{cmd}");
+        }
+        for cmd in [
+            "git branch feature",
+            "git remote remove origin",
+            "git diff --output=patch",
+            "git status\ngit add file",
+        ] {
+            assert!(!reads_only(cmd), "{cmd}");
+        }
         assert!(reads_only("ls -la | grep src"));
         assert!(!reads_only("git push"));
         assert!(!reads_only("cat a > b"));
@@ -5239,7 +5712,11 @@ mod tests {
         );
         assert_eq!(
             passed_count("Ran 5 tests in 0.2s\n\nFAILED (failures=1, errors=1, skipped=1)\n"),
-            Some("3 passed".into())
+            Some("2 passed".into())
+        );
+        assert_eq!(
+            passed_count("Ran 2 tests in 0.01s\nOK (skipped=2)"),
+            Some("0 passed".into())
         );
         assert_eq!(passed_count("Ran 0 tests in 0.000s\n\nNO TESTS RAN"), None);
     }

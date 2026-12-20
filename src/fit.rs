@@ -101,24 +101,28 @@ pub fn profile(setting: &str, local: bool, billions: Option<f64>) -> Size {
     }
 }
 
-/// Start direct unless the request already describes several deliverables.
-/// Tool results and the live checklist can expand the scope later.
-pub fn multi_part(request: &str) -> bool {
-    let lower = request.to_lowercase();
-    let names: std::collections::HashSet<_> = lower
+/// Mentions for progress reminders only. Never grants file access.
+pub(crate) fn code_paths(request: &str) -> std::collections::HashSet<&str> {
+    request
         .split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | '/' | '_' | '-'))
         .map(|s| s.trim_end_matches('.'))
         .filter(|s| {
             s.rsplit_once('.').is_some_and(|(stem, ext)| {
                 !stem.is_empty()
                     && matches!(
-                        ext,
+                        ext.to_ascii_lowercase().as_str(),
                         "rs" | "py" | "js" | "ts" | "tsx" | "go" | "java" | "c" | "cpp" | "md" | "toml" | "json"
                     )
             })
         })
-        .collect();
-    names.len() >= 3
+        .collect()
+}
+
+/// Start direct unless the request already describes several deliverables.
+/// Tool results and the live checklist can expand the scope later.
+pub fn multi_part(request: &str) -> bool {
+    let lower = request.to_lowercase();
+    code_paths(&lower).len() >= 3
         || lower.lines().filter(|line| line.trim_start().starts_with("- ")).count() >= 3
         || [
             "across the project",
@@ -358,6 +362,9 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
             .collect();
     }
     let r = request.to_lowercase();
+    let coding = r
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| matches!(word, "git" | "repo" | "repository" | "unittest" | "pytest" | "readme"));
     let mut keep: Vec<&str> = CORE.to_vec();
     if size == Size::Tiny {
         keep.retain(|n| !matches!(*n, "uses_of" | "move_file" | "delete_file" | "ask_user"));
@@ -366,7 +373,14 @@ pub fn tools_for(size: Size, request: &str, specs: Vec<ToolSpec>) -> Vec<ToolSpe
         let hit = if words.as_ptr() == DEVICE_WORDS.as_ptr() {
             about_devices(request)
         } else {
-            words.iter().any(|w| r.contains(w))
+            words.iter().any(|w| {
+                // "Document the code" and "report the test result" are
+                // ordinary coding requests. Explicit formats still win.
+                if coding && matches!(*w, "document" | "report") {
+                    return false;
+                }
+                r.contains(w)
+            })
         };
         if hit {
             keep.extend_from_slice(tools);
@@ -527,6 +541,18 @@ mod tests {
                     <= 2_400
             );
         }
+        let repo = tools_for(
+            Size::Tiny,
+            "Document the repo in README.md and report test results",
+            crate::harness::tool_specs(),
+        );
+        assert!(!names(&repo).contains(&"write_excel"));
+        let report = tools_for(
+            Size::Tiny,
+            "Write a PDF report about this repo",
+            crate::harness::tool_specs(),
+        );
+        assert!(names(&report).contains(&"write_pdf"));
         let tiny = tools_for(Size::Tiny, "fix it", crate::harness::tool_specs());
         assert!(tiny.len() < small.len());
     }

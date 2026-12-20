@@ -309,8 +309,31 @@ impl Workspace {
             .unwrap_or_else(|_| display_path(path).to_string_lossy().into_owned())
     }
 
+    /// An early edit proposal can be replaced with a read only for a direct
+    /// file inside an existing grant. The read tool will recheck the path.
+    pub(crate) fn needs_first_read(&self, raw: &str) -> bool {
+        let Ok(path) = self.candidate(raw) else { return false };
+        self.includes(&path)
+            && !self.reads.contains_key(&path)
+            && self
+                .resolve(raw)
+                .is_ok_and(|(real, place)| place == Place::Inside && real == path && real.is_file())
+    }
+
     /// Reads a text file with line numbers, from `offset` (1-based) for `limit` lines.
     pub fn read_file(&mut self, path: &Path, offset: usize, limit: usize) -> Result<(String, usize), String> {
+        self.read_text_lines(path, offset, limit, true)
+    }
+
+    // A small model can copy the gap after the number into its patch.
+    // Omit the margin at the source, keeping the exact-match edit guard.
+    pub(crate) fn read_text_lines(
+        &mut self,
+        path: &Path,
+        offset: usize,
+        limit: usize,
+        numbered: bool,
+    ) -> Result<(String, usize), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", self.shown(path)))?;
         self.reads.insert(path.to_path_buf(), stamp(path));
         let Some((text, _)) = decode(&bytes) else {
@@ -330,7 +353,11 @@ impl Workspace {
                 out.push_str("... (cut: read further with offset)\n");
                 break;
             }
-            out.push_str(&format!("{:>6}  {l}\n", i + 1));
+            if numbered {
+                out.push_str(&format!("{:>6}  ", i + 1));
+            }
+            out.push_str(l);
+            out.push('\n');
             shown += 1;
         }
         if start + shown < total {
@@ -472,7 +499,7 @@ impl Workspace {
         let after = match (count, all) {
             (0, _) => {
                 return Err(format!(
-                    "old_text was not found in {}. Read the file again and copy the text exactly, spaces included.",
+                    "old_text was not found in {}. Read the file again. Use a shorter unique fragment from the latest result, spaces included.",
                     self.shown(path)
                 ))
             }
@@ -937,6 +964,26 @@ mod tests {
         // Undo puts it back.
         ws.undo.lock().unwrap().undo_last().unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "one\ntwo\n");
+    }
+
+    #[test]
+    fn plain_source_preserves_indentation_and_paging() {
+        let root = scratch("plain-read");
+        let p = root.join("sample.py");
+        std::fs::write(&p, "def sample():\n    return 12\n\n# End\n").unwrap();
+        let mut ws = Workspace::new(root, Default::default());
+        assert!(ws.needs_first_read("sample.py"));
+        assert!(!ws.needs_first_read("../outside.py"));
+        assert!(!ws.needs_first_read("new.py"));
+        assert!(
+            !Workspace::closed(p.parent().unwrap().to_path_buf(), Default::default()).needs_first_read("sample.py")
+        );
+        let (text, n) = ws.read_text_lines(&p, 2, 2, false).unwrap();
+        assert!(!ws.needs_first_read("sample.py"));
+        assert_eq!(n, 4);
+        assert_eq!(text, "    return 12\n\n... 1 more lines; read on with offset 4\n");
+        assert!(ws.prepare_edit(&p, "      return 12", "    return 15", false).is_err());
+        assert!(ws.prepare_edit(&p, "    return 12", "    return 15", false).is_ok());
     }
 
     #[test]

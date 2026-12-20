@@ -78,8 +78,10 @@ or create `HashGentic tracker.md` in the first project folder. **Keep in memory*
 saving. You can also open or create the tracker with `/tracker`. The pinned checklist shows completed
 `[x]`, active `[>]` and waiting `[ ]` items. It follows the active item in a short window.
 With tracking enabled the terminal saves checklist updates. Without a plan,
-tracked edits can supply a list of changed files. A check mark for an edit means the
-write succeeded. Look for the separate project test result.
+tracked edits can supply a list of changed files. An automatic **Changed** item records a successful write.
+Model-written checklists describe the model's assessment. The terminal rejects an
+all-done update while the latest recorded project check is failing or reports zero
+passes. Look for the separate project test result and review the diff.
 
 After reopening, use `/tracker` to inspect the full current plan locally. Type `/resume` to send its current items,
 recorded project paths and check status to the selected model with a request to recheck
@@ -109,6 +111,17 @@ on the next repair prompt. The comparison stays in memory for this run.
 information, including size labels on hosted models. Below 4B it uses light, from 4B to
 below 15B focused, and from 15B full. Unknown local sizes default to focused and unknown
 hosted sizes to full. A backup model gets its own fit. Interactive chat reads task files on demand. Small local models in headless project runs can preload named files.
+
+Small local models make one tool call at a time so they can use the actual result
+before planning the next call. They see source lines without a line-number margin.
+If a small model proposes changing an unread file in an approved project, the
+harness can discard the proposal and read the file first. The next edit still
+requires an exact match and follows the usual approval settings.
+For multi-file tasks the review prompt distinguishes
+files edited by the file tools from filenames merely mentioned in the request.
+When an explicit Git status or diff check is missing, the terminal can remind the
+model once. A warning means a standalone check remains unverified. Check the command
+output before relying on a model's summary.
 
 **Second look** requests one final review after tracked edits. By default it applies to
 larger tasks. Choose always or off to override it. This is a request to the same model,
@@ -264,7 +277,10 @@ icon, never what you or the model wrote.
   (bubblewrap, when installed) they can write only inside the project, temporary folders and
   build caches; `.git/hooks` and `.git/config` stay closed; private places cannot be read;
   and the internet is closed unless you allow it (Network: off, ask or on). Project commands require a working sandbox,
-  including commands you enter with `!`. [Windows](PROJECTS.md#work-on-windows) runs
+  including commands you enter with `!`. Shell commands start in the project by default.
+  On macOS, a simple `cd` back to the current folder before `&&` can use `cd -P`
+  so the shell does not need to inspect the parent folder.
+  [Windows](PROJECTS.md#work-on-windows) runs
   cmd.exe in an AppContainer with an isolated project copy. If a sandbox is unavailable,
   the built-in file tools remain available.
 - **Audit log.** Every permission question and its answer, every command and every

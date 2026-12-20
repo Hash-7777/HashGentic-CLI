@@ -278,6 +278,34 @@ pub fn bwrap_args(home: &Path, roots: &[PathBuf], cwd: &Path, net: Net) -> Vec<S
     a
 }
 
+/// Recognize only a literal return to the current directory. This does not
+/// authorize anything. Approval and sandbox checks use the original line.
+#[cfg(not(windows))]
+pub(crate) fn after_project_cd<'a>(line: &'a str, home: &Path, cwd: &Path) -> Option<&'a str> {
+    let (target, command) = line.strip_prefix("cd ")?.split_once(" && ")?;
+    if !target
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"/~._-".contains(&b))
+    {
+        return None;
+    }
+    let path = match target.strip_prefix("~/") {
+        Some(relative) if !relative.starts_with('/') => home.join(relative),
+        _ => PathBuf::from(target),
+    };
+    (target == "." || path == cwd).then_some(command)
+}
+
+// On macOS a logical cd probes parent directories, which the profile
+// intentionally hides. Keep the operand, shell condition and command intact.
+#[cfg(not(windows))]
+fn macos_line(line: &str, home: &Path, cwd: &Path) -> String {
+    if after_project_cd(line, home, cwd).is_some() {
+        return format!("cd -P {}", &line[3..]);
+    }
+    line.to_owned()
+}
+
 /// A command that runs `line` in `root` inside the sandbox, or `None` when
 /// this system has none.
 #[cfg(not(windows))]
@@ -293,7 +321,8 @@ pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<to
     if cfg!(target_os = "macos") {
         c.arg("-p")
             .arg(macos_profile(&home, &roots, net))
-            .args(["/bin/sh", "-c", line]);
+            .args(["/bin/sh", "-c"])
+            .arg(macos_line(line, &home, &cwd));
     } else {
         c.args(bwrap_args(&home, &roots, &cwd, net))
             .args(["/bin/sh", "-c", line]);
@@ -451,6 +480,40 @@ mod tests {
     }
 
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn only_a_literal_cd_back_to_the_project_uses_physical_paths() {
+        let line = |s| macos_line(s, Path::new("/Users/me"), Path::new("/Users/me/Desktop/H"));
+        assert_eq!(line("cd ~/Desktop/H && git status"), "cd -P ~/Desktop/H && git status");
+        assert_eq!(
+            line("cd /Users/me/Desktop/H && pwd"),
+            "cd -P /Users/me/Desktop/H && pwd"
+        );
+        assert_eq!(line("cd . && pwd"), "cd -P . && pwd");
+        let check = |s| after_project_cd(s, Path::new("/Users/me"), Path::new("/Users/me/Desktop/H"));
+        assert_eq!(
+            check("cd ~/Desktop/H && git status --short"),
+            Some("git status --short")
+        );
+        assert_eq!(
+            check("cd ~/Desktop/H && python3 -m unittest"),
+            Some("python3 -m unittest")
+        );
+        assert_eq!(check("cd ~/Desktop/H && git diff | cat"), Some("git diff | cat"));
+        assert_eq!(check("cd ~/Desktop/H2 && git status"), None);
+        assert_eq!(check("cd ~//Users/me/Desktop/H && git status"), None);
+        for cmd in [
+            "cd ~/Desktop && ls",
+            "cd ../H && pwd",
+            "cd ~/Desktop/H2 && pwd",
+            "cd $HOME/Desktop/H && pwd",
+            "cd .; echo ok",
+            "git status",
+        ] {
+            assert_eq!(line(cmd), cmd);
+        }
+    }
 
     #[test]
     fn a_path_cannot_break_out_of_its_string() {

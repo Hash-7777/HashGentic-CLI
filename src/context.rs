@@ -22,7 +22,6 @@
 
 use crate::model::{Msg, ToolCall};
 use serde_json::Value;
-use std::collections::HashMap;
 
 /// The first line of the record that stands for older turns.
 pub const RECORD_HEAD: &str = "Record of the earlier part of this conversation";
@@ -58,18 +57,6 @@ pub fn describe(c: &ToolCall) -> String {
     format!("{}({main})", c.name)
 }
 
-fn calls_by_id(msgs: &[Msg]) -> HashMap<String, ToolCall> {
-    let mut m = HashMap::new();
-    for msg in msgs {
-        if let Msg::Assistant { calls, .. } = msg {
-            for c in calls {
-                m.insert(c.id.clone(), c.clone());
-            }
-        }
-    }
-    m
-}
-
 /// Long strings inside old call arguments, replaced by their length.
 fn shorten_args(v: &mut Value) -> usize {
     match v {
@@ -89,21 +76,27 @@ fn stand_in(call: Option<&ToolCall>, content: &str) -> String {
     let what = call.map(describe).unwrap_or_else(|| "a tool".into());
     let lines = content.lines().count();
     let first = content.lines().next().unwrap_or("");
-    let gist = if first.starts_with("exit code") || first.starts_with("Error:") {
+    if first.starts_with("Error:") {
+        // Preserve failure status for any later roll-up.
+        return first.chars().take(200).collect();
+    }
+    if first.starts_with("exit code") {
         let tail = crate::harness::passed_count(content)
             .map(|p| format!(", {p}"))
             .unwrap_or_default();
-        format!("{}{tail}", first.chars().take(160).collect::<String>())
-    } else {
-        format!("{lines} lines")
-    };
-    format!("[Earlier result of {what}: {gist}. Left out to make room; run the tool again to see it.]")
+        return format!(
+            "{}{tail}\n[Earlier result of {what}. Output omitted.]",
+            first.chars().take(160).collect::<String>()
+        );
+    }
+    format!("[Earlier result of {what}: {lines} lines. Left out to make room; run the tool again to see it.]")
 }
 
 /// Step 1: older output gives way, oldest first, until `over` characters are
 /// saved or nothing before `keep_from` is left to shorten. Returns what was saved.
 pub fn shrink_old(history: &mut [Msg], keep_from: usize, over: usize) -> usize {
-    let calls = calls_by_id(&history[..keep_from.min(history.len())]);
+    // Local servers often restart call IDs at zero on every assistant turn.
+    let mut pending: &[ToolCall] = &[];
     let mut saved = 0usize;
     for m in history.iter_mut().take(keep_from) {
         if saved >= over {
@@ -111,7 +104,7 @@ pub fn shrink_old(history: &mut [Msg], keep_from: usize, over: usize) -> usize {
         }
         match m {
             Msg::Tool { id, content, .. } if content.len() > OLD_RESULT && !content.starts_with("[Earlier result") => {
-                let line = stand_in(calls.get(id.as_str()), content);
+                let line = stand_in(pending.iter().find(|c| c.id == *id), content);
                 saved += content.len().saturating_sub(line.len());
                 *content = line;
             }
@@ -119,6 +112,7 @@ pub fn shrink_old(history: &mut [Msg], keep_from: usize, over: usize) -> usize {
                 for c in calls.iter_mut() {
                     saved += shorten_args(&mut c.args);
                 }
+                pending = calls;
             }
             Msg::Images(pics) => {
                 let notes: Vec<&str> = pics.iter().map(|p| p.note.as_str()).collect();
@@ -157,7 +151,7 @@ pub fn hard_fit(history: &mut [Msg], fixed: usize, budget: usize) -> bool {
 
 /// Step 2: the record of `msgs`, about `most` characters at most.
 pub fn ledger(msgs: &[Msg], most: usize) -> String {
-    let calls = calls_by_id(msgs);
+    let mut pending: &[ToolCall] = &[];
     let mut before = Vec::new();
     let mut requests = Vec::new();
     let mut changed: Vec<String> = Vec::new();
@@ -176,35 +170,33 @@ pub fn ledger(msgs: &[Msg], most: usize) -> String {
             Msg::User(t) if !t.starts_with('[') => {
                 requests.push(t.chars().take(400).collect::<String>().replace('\n', " "));
             }
-            Msg::Assistant { calls: cs, .. } => {
-                for c in cs {
-                    if c.name == "update_plan" {
-                        plan = Some(
-                            c.args["items"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .map(|i| {
-                                    format!(
-                                        "[{}] {}",
-                                        i["state"].as_str().unwrap_or("waiting"),
-                                        i["text"].as_str().unwrap_or("")
-                                    )
-                                })
-                                .collect(),
-                        );
-                    }
-                }
-            }
-            Msg::Tool { id, content, .. } => {
-                let Some(c) = calls.get(id.as_str()) else { continue };
+            Msg::Assistant { calls, .. } => pending = calls,
+            Msg::Tool { id, content, name } => {
+                let Some(c) = pending.iter().find(|c| c.id == *id && c.name == *name) else {
+                    continue;
+                };
                 let path = c.args["path"].as_str().unwrap_or("").to_string();
                 if content.starts_with("Error:") {
                     let e: String = content.lines().next().unwrap_or("").chars().take(160).collect();
                     failed.push(format!("{} -> {e}", describe(c)));
                     continue;
                 }
-                if let Some((_, word)) = CHANGES.iter().find(|(n, _)| *n == c.name) {
+                if c.name == "update_plan" {
+                    plan = Some(
+                        c.args["items"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|i| {
+                                format!(
+                                    "[{}] {}",
+                                    i["state"].as_str().unwrap_or("waiting"),
+                                    i["text"].as_str().unwrap_or("")
+                                )
+                            })
+                            .collect(),
+                    );
+                } else if let Some((_, word)) = CHANGES.iter().find(|(n, _)| *n == c.name) {
                     let target = match c.name.as_str() {
                         "move_file" => format!(
                             "{} -> {}",
@@ -217,9 +209,13 @@ pub fn ledger(msgs: &[Msg], most: usize) -> String {
                     push_once(&mut changed, format!("{target} ({word})"));
                 } else if c.name == "run_command" {
                     let first = content.lines().next().unwrap_or("");
-                    let passed = crate::harness::passed_count(content)
-                        .map(|p| format!(", {p}"))
-                        .unwrap_or_default();
+                    let passed = if first.contains(" passed") {
+                        None
+                    } else {
+                        crate::harness::passed_count(content)
+                    }
+                    .map(|p| format!(", {p}"))
+                    .unwrap_or_default();
                     let cmd: String = c.args["command"]
                         .as_str()
                         .unwrap_or("")
@@ -367,6 +363,67 @@ mod tests {
         // After keep_from: untouched.
         let Msg::Tool { content, .. } = &h[9] else { panic!() };
         assert_eq!(content.len(), 5000);
+    }
+
+    #[test]
+    fn long_local_runs_reuse_ids_without_reassigning_results() {
+        let mut history = Vec::new();
+        let mut step = |name: &str, args, content: String| {
+            history.push(Msg::Assistant {
+                text: String::new(),
+                calls: vec![call("call_0", name, args)],
+                thinking: vec![],
+            });
+            history.push(Msg::Tool {
+                id: "call_0".into(),
+                name: name.into(),
+                content,
+            });
+        };
+        step(
+            "update_plan",
+            json!({"items":[{"text":"Run checks","state":"working"}]}),
+            "Plan shown".into(),
+        );
+        for i in 0..80 {
+            step(
+                "read_file",
+                json!({"path":format!("src/{i}.rs")}),
+                "source\n".repeat(300),
+            );
+        }
+        step("edit_file", json!({"path":"keep.rs"}), "Error: declined".repeat(80));
+        step("edit_file", json!({"path":"fix.rs"}), "Changed fix.rs".into());
+        step(
+            "update_plan",
+            json!({"items":[{"text":"False success","state":"done"}]}),
+            "Error: check failed".into(),
+        );
+        step(
+            "run_command",
+            json!({"command":"cargo test"}),
+            format!("exit code 1\n{}2 passed", "output\n".repeat(400)),
+        );
+        for compact in [false, true] {
+            if compact {
+                shrink_old(&mut history, usize::MAX, usize::MAX);
+                let Msg::Tool { content, .. } = &history[3] else {
+                    panic!()
+                };
+                assert!(content.contains("read_file(src/0.rs)"));
+            }
+            let record = ledger(&history, 6000);
+            for text in [
+                "[working] Run checks",
+                "keep.rs) -> Error:",
+                "fix.rs (edited)",
+                "cargo test -> exit code 1, 2 passed",
+                "src/79.rs",
+            ] {
+                assert!(record.contains(text), "{text} missing in {record}");
+            }
+            assert!(!record.contains("keep.rs (edited)") && !record.contains("False success"));
+        }
     }
 
     #[test]
