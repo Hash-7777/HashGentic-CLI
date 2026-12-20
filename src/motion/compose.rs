@@ -36,7 +36,12 @@ fn dialogue(path: &Path) -> Result<Vec<Frame>> {
     let mut data = vec![0; bytes];
     file.read_exact(&mut data)?;
     let sample = |b: &[u8]| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8388607.;
-    Ok(data.chunks_exact(6).map(|b| [sample(b), sample(&b[3..])]).collect())
+    Ok(data
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|b| [sample(b), sample(&b[3..])])
+        .collect())
 }
 
 fn validate(doc: &Value) -> Result<()> {

@@ -32,9 +32,7 @@ fn list(v: &Value) -> Result<&[Value]> {
 }
 
 fn read_values(raw: &[u8]) -> Vec<f32> {
-    raw.chunks_exact(4)
-        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-        .collect()
+    raw.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
 }
 
 /// Decode directly into one tensor, avoiding a second copy of the full voice.

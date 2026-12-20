@@ -234,7 +234,9 @@ mod tests {
         assert_eq!(u16::from_le_bytes(audio[22..24].try_into().unwrap()), 2);
         assert_eq!(u16::from_le_bytes(audio[34..36].try_into().unwrap()), 24);
         assert!(audio[44..]
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .any(|sample| sample[2] > 5 && sample[2] < 250));
         assert!(write_sample(&pack, &output, "A different sentence.", || false).is_err());
         assert_eq!(std::fs::read(&output).unwrap(), audio);

@@ -47,7 +47,7 @@ pub fn integrated(track: &[Frame]) -> f64 {
     let mut filters = [[Filter::default(); 2]; 2];
     let mut powers = Vec::new();
     let mut hops = [0.; 4];
-    for (n, chunk) in track.chunks_exact(RATE / 10).enumerate() {
+    for (n, chunk) in track.as_chunks::<{ RATE / 10 }>().0.iter().enumerate() {
         let mut power = 0.;
         for sample in chunk {
             for (pair, x) in filters.iter_mut().zip(sample) {
@@ -365,7 +365,9 @@ pub async fn recording(path: &Path) -> Result<Track> {
     }
     Ok(output
         .stdout
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|bytes| {
             [
                 f32::from_le_bytes(bytes[..4].try_into().unwrap()),
