@@ -80,7 +80,11 @@ fn list_zip(path: &Path) -> Result<String, String> {
     let mut out = format!("{} entries:\n", z.len());
     for i in 0..z.len().min(2000) {
         if let Ok(e) = z.by_index(i) {
-            out.push_str(&format!("{}  ({})\n", e.name(), crate::tools::human(e.size())));
+            let name = e
+                .name()
+                .map(|n| n.into_owned())
+                .unwrap_or_else(|_| String::from_utf8_lossy(e.name_raw()).into_owned());
+            out.push_str(&format!("{name}  ({})\n", crate::tools::human(e.size())));
         }
     }
     Ok(out)
@@ -91,7 +95,7 @@ fn read_epub(path: &Path) -> Result<String, String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|_| "not a valid EPUB file".to_string())?;
     let mut names: Vec<String> = (0..z.len())
-        .filter_map(|i| z.by_index(i).ok().map(|e| e.name().to_string()))
+        .filter_map(|i| z.by_index(i).ok().and_then(|e| e.name().ok().map(|n| n.into_owned())))
         .filter(|n| n.ends_with(".xhtml") || n.ends_with(".html") || n.ends_with(".htm"))
         .collect();
     names.sort();
@@ -164,7 +168,8 @@ fn zip_part(path: &Path, name: &str) -> Result<String, String> {
     Ok(s)
 }
 
-fn local(name: &[u8]) -> &[u8] {
+fn local<N: AsRef<[u8]> + ?Sized>(name: &N) -> &[u8] {
+    let name = name.as_ref();
     match name.iter().position(|b| *b == b':') {
         Some(i) => &name[i + 1..],
         None => name,
@@ -172,13 +177,13 @@ fn local(name: &[u8]) -> &[u8] {
 }
 
 fn text_of(t: &quick_xml::events::BytesText) -> String {
-    let raw = String::from_utf8_lossy(t.as_ref()).to_string();
+    let raw = AsRef::<str>::as_ref(t).to_string();
     quick_xml::escape::unescape(&raw).map(|c| c.to_string()).unwrap_or(raw)
 }
 
 /// The character an entity like `amp` or `#8226` stands for.
 fn entity(r: &quick_xml::events::BytesRef) -> String {
-    let name = String::from_utf8_lossy(r.as_ref()).to_string();
+    let name = AsRef::<str>::as_ref(r).to_string();
     match name.as_str() {
         "amp" => "&".into(),
         "lt" => "<".into(),
@@ -199,7 +204,7 @@ fn attr(e: &quick_xml::events::BytesStart, key: &[u8]) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| local(a.key.as_ref()) == key)
-        .map(|a| String::from_utf8_lossy(&a.value).to_string())
+        .map(|a| a.value.to_string())
 }
 
 // ── Word ──────────────────────────────────────────────────────────────────
@@ -951,7 +956,7 @@ fn read_pptx(path: &Path) -> Result<String, String> {
     let mut z = zip::ZipArchive::new(f).map_err(|_| "not a valid PowerPoint file".to_string())?;
     let mut slides: Vec<(usize, String)> = (0..z.len())
         .filter_map(|i| {
-            let n = z.by_index(i).ok()?.name().to_string();
+            let n = z.by_index(i).ok()?.name().ok()?.into_owned();
             let num = n.strip_prefix("ppt/slides/slide")?.strip_suffix(".xml")?.parse().ok()?;
             Some((num, n))
         })

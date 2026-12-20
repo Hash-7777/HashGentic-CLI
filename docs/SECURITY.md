@@ -53,6 +53,14 @@ On Windows, the files in `~/.hashgentic/` take the permissions of your user fold
   account.
 - **Signed builds.**
 
+## Dependencies
+
+Office files are opened with ZIP and XML libraries. HashGentic's own reader uses releases
+without known advisories. The Word and Excel libraries still carry an older ZIP release
+built with Deflate only; they read entries by name and never extract to disk, which is
+where its published advisories apply. `cargo audit` reports them until those libraries
+update.
+
 ## Reporting a problem
 
 Open a private security advisory on the repository rather than a public issue.

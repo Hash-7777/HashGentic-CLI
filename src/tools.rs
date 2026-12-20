@@ -786,7 +786,7 @@ pub fn decode(bytes: &[u8]) -> Option<(String, Encoding)> {
     }
     // UTF-16 without a mark: text in every other byte, nothing in the rest.
     let pairs = head.len() / 2;
-    if pairs > 4 && bytes.len() % 2 == 0 {
+    if pairs > 4 && bytes.len().is_multiple_of(2) {
         let zero_odd = head.chunks_exact(2).filter(|c| c[1] == 0 && c[0] != 0).count();
         if zero_odd * 10 >= pairs * 9 {
             return Some((utf16(bytes, true), Encoding::Utf16Le));

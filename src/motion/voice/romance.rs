@@ -315,10 +315,10 @@ pub(super) fn number(word: &str, es: bool) -> String {
 fn spanish_integer(n: usize) -> String {
     match n {
         0..=29 => ES_SMALL[n].into(),
-        30..=99 if n % 10 == 0 => ES_TENS[n / 10].into(),
+        30..=99 if n.is_multiple_of(10) => ES_TENS[n / 10].into(),
         30..=99 => format!("{} y {}", ES_TENS[n / 10], ES_SMALL[n % 10]),
         100 => "cien".into(),
-        101..=999 if n % 100 == 0 => ES_HUNDREDS[n / 100].into(),
+        101..=999 if n.is_multiple_of(100) => ES_HUNDREDS[n / 100].into(),
         101..=999 => format!("{} {}", ES_HUNDREDS[n / 100], spanish_integer(n % 100)),
         _ => {
             let base = if n < 2000 {
@@ -326,7 +326,7 @@ fn spanish_integer(n: usize) -> String {
             } else {
                 format!("{} mil", ES_SMALL[n / 1000])
             };
-            if n % 1000 == 0 {
+            if n.is_multiple_of(1000) {
                 base
             } else {
                 format!("{base} {}", spanish_integer(n % 1000))
