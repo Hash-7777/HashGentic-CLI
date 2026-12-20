@@ -80,6 +80,10 @@ pub enum CompactStep {
 
 #[derive(Clone, Debug)]
 pub enum AgentEvent {
+    /// Directions incorporated into conversation history.
+    Steered(usize),
+    /// A pending question or approval is no longer applicable.
+    Superseded(u64),
     ThinkingStart,
     ThinkingDelta(String),
     ThinkingEnd,
@@ -156,6 +160,6 @@ pub enum Decision {
 pub enum Reply {
     Permission(u64, Decision),
     Answer(u64, String),
-    /// A message the person sent now, for the run to read at its next step.
+    /// A message the person sent now, to steer the current run.
     Add(String),
 }

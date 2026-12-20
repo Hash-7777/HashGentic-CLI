@@ -68,6 +68,8 @@ struct RunHandle {
     id: u64,
     permission: Permission,
     reply: UnboundedSender<Reply>,
+    // A send racing with Done must still reach the next run.
+    unconfirmed: VecDeque<String>,
     abort: Vec<AbortHandle>,
 }
 
@@ -250,51 +252,114 @@ impl App {
         self.queue.len()
     }
 
-    /// Sends a message to the running task now, to be read at its next step:
-    /// what is in the box, or else the oldest queued message.
-    fn send_now(&mut self) {
-        let Some(reply) = self.run.as_ref().map(|r| r.reply.clone()) else {
-            self.say("nothing is running: enter sends");
-            return;
-        };
-        let typed = self.composer.text.trim().to_string();
-        let next = if typed.is_empty() || typed.starts_with('/') {
-            self.queue.front().map(String::as_str).unwrap_or("")
-        } else {
-            &typed
-        };
-        if self.local_turn && harness::web_request(next) {
-            self.say("Use Enter to queue a separate web request");
+    /// Match by position even for duplicates. Keep live transcript indices stable.
+    fn dequeue(&mut self, index: usize, cancel: bool) -> Option<String> {
+        let message = self.queue.remove(index)?;
+        if let Some(cell) = self
+            .transcript
+            .cells
+            .iter_mut()
+            .filter(|c| matches!(c.kind, Kind::User { queued: true, .. }))
+            .nth(index)
+        {
+            cell.kind = if cancel {
+                Kind::Notice("Queued message canceled".into())
+            } else {
+                Kind::User {
+                    text: message.clone(),
+                    queued: false,
+                }
+            };
+            cell.touch();
+        }
+        Some(message)
+    }
+
+    fn cancel_queued(&mut self, arg: &str) {
+        let n = self.queue.len();
+        match arg.trim() {
+            _ if n == 0 => self.say("No queued messages"),
+            "all" => {
+                while self.dequeue(0, true).is_some() {}
+                self.say("Queue cleared");
+            }
+            value => {
+                let number = if value.is_empty() {
+                    n
+                } else {
+                    value.parse().unwrap_or(0)
+                };
+                if !(1..=n).contains(&number) {
+                    self.say("Use /queue to see message numbers");
+                    return;
+                }
+                self.dequeue(number - 1, true);
+                self.say(format!("Canceled message {number}"));
+            }
+        }
+    }
+
+    fn show_queue(&mut self) {
+        if self.queue.is_empty() {
+            self.say("No queued messages");
             return;
         }
-        let text = if !typed.is_empty() && !typed.starts_with('/') {
+        let items = self
+            .queue
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ((i + 1).to_string(), t.clone()))
+            .collect();
+        self.card(
+            "Queued messages",
+            items,
+            Some("/cancel N removes one message. /cancel all clears the queue."),
+        );
+    }
+
+    fn send_now(&mut self) {
+        if self.compact_cell.is_some() {
+            self.say("Use Enter to queue during compaction");
+            return;
+        }
+        if !self.is_running() {
+            self.say("Nothing running. Enter sends.");
+            return;
+        }
+        let typed = self.composer.text.trim();
+        let use_queue = typed.is_empty() || typed.starts_with('/');
+        let text = if use_queue {
+            let Some(q) = self.queue.front() else {
+                self.say("Type a message or queue one first");
+                return;
+            };
+            q.clone()
+        } else {
+            typed.to_owned()
+        };
+        if (self.local_turn && harness::web_request(&text))
+            || (!self.local_turn && crate::access::local_request(&text) && !harness::web_request(&text))
+        {
+            self.say("Use Enter to queue a separate request");
+            return;
+        }
+        if use_queue {
+            self.dequeue(0, false);
+        } else {
             self.composer.take();
             self.after_edit();
-            store::remember(&mut self.past, &typed, self.settings.on("look.learn"));
+            store::remember(&mut self.past, &text, self.settings.on("look.learn"));
             self.transcript.push(Kind::User {
-                text: typed.clone(),
+                text: text.clone(),
                 queued: false,
             });
-            typed
-        } else if let Some(q) = self.queue.pop_front() {
-            for c in self.transcript.cells.iter_mut() {
-                if let Kind::User { text, queued } = &mut c.kind {
-                    if *queued && *text == q {
-                        *queued = false;
-                        c.touch();
-                        break;
-                    }
-                }
-            }
-            q
-        } else {
-            self.say("type a message, then ctrl+s sends it to the run now");
-            return;
-        };
-        if reply.send(Reply::Add(text)).is_ok() {
-            self.say("sent now: the run reads it at its next step");
         }
-        self.dirty = true;
+        self.follow();
+        if let Some(run) = &mut self.run {
+            run.unconfirmed.push_back(text.clone());
+            let _ = run.reply.send(Reply::Add(text));
+        }
+        self.say("Sending direction now");
     }
 
     /// Whether a command the agent started is running now.
@@ -561,6 +626,14 @@ impl App {
             Overlay::KeyEntry { .. } => return self.key_entry_key(k),
             Overlay::None => {}
         }
+        if ctrl && k.code == KeyCode::Char('x') && self.queued() > 0 {
+            self.cancel_queued("");
+            return;
+        }
+        if ctrl && k.code == KeyCode::Char('s') {
+            self.send_now();
+            return;
+        }
         if let Some(i) = self.waiting_question() {
             if self.question_key(i, k) {
                 return;
@@ -614,9 +687,6 @@ impl App {
             KeyCode::Esc => self.esc(),
             KeyCode::BackTab => self.cycle_permission(),
             KeyCode::Tab if shift => self.cycle_permission(),
-            KeyCode::Char('s') if ctrl => {
-                self.send_now();
-            }
             KeyCode::Char('k') if ctrl && self.is_running() => {
                 crate::shell::stop_command();
                 self.say("stopping the command that is running; the run goes on");
@@ -942,7 +1012,8 @@ impl App {
             ("shift+enter", "new line (also alt+enter, ctrl+j)"),
             ("esc", "stop the run; twice to go back to an earlier message"),
             ("shift+tab", "permission level: manual, auto, god mode, plan only"),
-            ("ctrl+s", "while it works: send the message now, read at its next step"),
+            ("ctrl+s", "steer now with your draft or the oldest queued message"),
+            ("ctrl+x", "cancel the newest queued message. /queue lists them"),
             ("ctrl+k", "while it works: stop just the command that is running"),
             ("ctrl+o", "read all thinking, or fold it"),
             ("ctrl+r", "search past messages"),
@@ -1104,6 +1175,8 @@ impl App {
             }
             "rewind" => self.open_rewind(),
             "now" => self.send_now(),
+            "queue" => self.show_queue(),
+            "cancel" => self.cancel_queued(arg),
             "drop" => {
                 if self.is_running() {
                     self.say("stop the run first (esc), then /drop");
@@ -1411,6 +1484,7 @@ impl App {
             id,
             permission,
             reply: reply_tx,
+            unconfirmed: VecDeque::new(),
             abort: vec![player.abort_handle(), forward.abort_handle()],
         });
         self.text_cell = None;
@@ -2246,6 +2320,38 @@ impl App {
                     }
                 }
             }
+            AgentEvent::Steered(count) => {
+                if let Some(run) = &mut self.run {
+                    for _ in 0..count {
+                        run.unconfirmed.pop_front();
+                    }
+                }
+                self.next_idea = None;
+                self.say("Direction received");
+            }
+            AgentEvent::Superseded(id) => {
+                for cell in self.transcript.cells.iter_mut().rev() {
+                    match &mut cell.kind {
+                        Kind::Permission {
+                            id: pending, answer, ..
+                        }
+                        | Kind::Question {
+                            id: pending, answer, ..
+                        } if *pending == id && answer.is_none() => {
+                            *answer = Some("skipped after new direction".into());
+                            cell.touch();
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if self.awaiting_reason == Some(id) {
+                    self.awaiting_reason = None;
+                }
+                if self.awaiting_answer == Some(id) {
+                    self.awaiting_answer = None;
+                }
+            }
             AgentEvent::History(h) => self.history = h,
             AgentEvent::Note(t) => {
                 self.text_cell = None;
@@ -2271,19 +2377,12 @@ impl App {
                     crate::notch::post(crate::notch::Alert::Finished, self.settings.on("look.notch"));
                     self.transcript.push(Kind::Done { took: elapsed });
                 }
-                self.run = None;
+                let pending = self.run.take().map(|r| r.unconfirmed).unwrap_or_default();
                 self.end_meter();
                 self.after_edit();
-                if let Some(next) = self.queue.pop_front() {
-                    for c in self.transcript.cells.iter_mut() {
-                        if let Kind::User { text, queued } = &mut c.kind {
-                            if *queued && *text == next {
-                                *queued = false;
-                                c.touch();
-                                break;
-                            }
-                        }
-                    }
+                if !pending.is_empty() {
+                    self.start_run(pending.into_iter().collect::<Vec<_>>().join("\n\n"));
+                } else if let Some(next) = self.dequeue(0, false) {
                     self.start_run(next);
                 }
             }
@@ -2484,5 +2583,50 @@ pub fn short_count(n: u64) -> String {
         format!("{:.1}k", n as f64 / 1000.0)
     } else {
         n.to_string()
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_by_position_and_steer_preserve_the_rest() {
+        let (tx, _) = unbounded_channel();
+        let mut app = App::new(Settings::default(), std::env::temp_dir(), tx);
+        let (reply, mut inbox) = unbounded_channel();
+        app.run = Some(RunHandle {
+            id: 1,
+            permission: Permission::Manual,
+            reply,
+            unconfirmed: VecDeque::new(),
+            abort: vec![],
+        });
+        let first = app.transcript.cells.len();
+        for message in ["same", "same", "third", "last"] {
+            app.queue.push_back(message.into());
+            app.transcript.push(Kind::User {
+                text: message.into(),
+                queued: true,
+            });
+        }
+        app.submit_text("/cancel 0".into());
+        assert_eq!(app.queued(), 4);
+        app.submit_text("/cancel 2".into());
+        assert!(matches!(app.transcript.cells[first + 1].kind, Kind::Notice(_)));
+        assert!(matches!(
+            app.transcript.cells[first].kind,
+            Kind::User { queued: true, .. }
+        ));
+        app.on_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        app.on_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        assert!(matches!(inbox.try_recv(), Ok(Reply::Add(text)) if text=="same"));
+        assert_eq!(app.queue.front().unwrap(), "third");
+        app.on_agent(AgentEvent::Steered(1));
+        assert!(app.run.as_ref().unwrap().unconfirmed.is_empty());
+        app.submit_text("/cancel all".into());
+        assert_eq!(app.queued(), 0);
+        assert!(app.is_running());
+        assert!(inbox.try_recv().is_err());
     }
 }

@@ -1453,7 +1453,11 @@ impl Run {
         while let Some(r) = self.rx.recv().await {
             match r {
                 Reply::Permission(rid, d) if rid == id => return d,
-                Reply::Add(t) => self.added.push(t),
+                Reply::Add(t) => {
+                    self.added.push(t);
+                    self.send(AgentEvent::Superseded(id));
+                    return Decision::No("superseded by a new direction".into());
+                }
                 _ => {}
             }
         }
@@ -1766,7 +1770,7 @@ impl Run {
                     .split(|c: char| !c.is_alphanumeric())
                     .any(|word| matches!(word, "render" | "export" | "preview" | "narrate" | "voiceover"));
         }
-        let prompt_text = prompt.clone();
+        let mut prompt_text = prompt.clone();
         let prompt_at = self.history.len();
         self.narration = None;
         self.asked_tests = self.cfg.project && requests_tests(&prompt);
@@ -1805,6 +1809,16 @@ impl Run {
         let mut fitted_backup = false;
         let mut directed = false;
         for _ in 0..=crate::policy::HARD_LIMIT {
+            if self.collect_added() {
+                // Refit to the new direction without losing completed actions,
+                // permissions or evidence from this run.
+                prompt_text = self.take_added();
+                self.asked_tests = self.cfg.project && requests_tests(&prompt_text);
+                pushes = 0;
+                reminded_git = false;
+                directed = false;
+                (system, specs, size, _) = self.setup(&root, &prompt_text).await;
+            }
             if self.cfg.project && !fitted_project {
                 fitted_project = true;
                 root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
@@ -1873,6 +1887,9 @@ impl Run {
                         continue;
                     }
                     if self.stop_reason.is_none() && self.needs_proof() && self.prove(&root).await {
+                        continue;
+                    }
+                    if self.collect_added() && self.stop_reason.is_none() {
                         continue;
                     }
                     let answer = self.last_answer();
@@ -2081,7 +2098,6 @@ impl Run {
 
     /// One model turn. Returns whether the model asked for tools (so another turn follows).
     async fn turn(&mut self, system: &str, specs: &[ToolSpec]) -> Result<bool, String> {
-        self.take_added();
         let window = self.model_window().await;
         self.tidy_context(system, specs, window).await;
         let estimate = crate::window::request_tokens(system, &self.history, specs);
@@ -2124,7 +2140,7 @@ impl Run {
             };
             let mut used_in = 0u64;
             let mut got_any = false;
-            let r = model::stream(&req, |p| {
+            let reply = model::stream(&req, |p| {
                 if !matches!(p, Piece::Usage { .. } | Piece::Speed(_)) {
                     first_word.get_or_insert_with(Instant::now);
                     last_word = Some(Instant::now());
@@ -2245,8 +2261,27 @@ impl Run {
                         });
                     }
                 }
-            })
-            .await;
+            });
+            // Cancel just the unfinished generation, including a silent
+            // first-token wait. No partial calls enter provider history.
+            let r = tokio::select! {
+                biased;
+                Some(Reply::Add(t)) = self.rx.recv() => {
+                    self.added.push(t);
+                    None
+                }
+                result = reply => Some(result),
+            };
+            let Some(r) = r else {
+                if thinking_open {
+                    self.send(AgentEvent::ThinkingEnd);
+                }
+                if text_open {
+                    self.send(AgentEvent::TextEnd);
+                }
+                self.audit("redirected unfinished generation");
+                return Ok(true);
+            };
             if let Err(e) = r {
                 if thinking_open {
                     self.send(AgentEvent::ThinkingEnd);
@@ -2406,7 +2441,11 @@ impl Run {
         let mut seen = Vec::new();
         for c in calls {
             let before = self.watch.revision();
-            let out = if self.small && file_mutation(&c.name) && !names.contains(&c.name.as_str()) {
+            // Keep every provider call paired with a result, even for the
+            // unstarted end of a batch that the user redirected.
+            let out = if self.collect_added() {
+                "Error: skipped after a new direction. No action taken.".into()
+            } else if self.small && file_mutation(&c.name) && !names.contains(&c.name.as_str()) {
                 "Error: file changes are unavailable for this request. Report the observed results.".into()
             } else if self.declined.is_empty() {
                 self.tool(&c).await
@@ -2419,6 +2458,9 @@ impl Run {
                 name: c.name.clone(),
                 content: cut(&out, MOST_RESULT),
             });
+        }
+        if self.collect_added() && self.declined.is_empty() {
+            return Ok(true);
         }
         if !self.declined.is_empty() {
             self.stop_reason = Some("access was declined for this request".into());
@@ -2540,12 +2582,21 @@ impl Run {
         out
     }
 
-    /// Messages the person sent while the run works, read before the next step.
-    fn take_added(&mut self) {
+    fn collect_added(&mut self) -> bool {
         while let Ok(r) = self.rx.try_recv() {
             if let Reply::Add(t) = r {
                 self.added.push(t);
             }
+        }
+        !self.added.is_empty()
+    }
+
+    fn take_added(&mut self) -> String {
+        let count = self.added.len();
+        let direction = self.added.join("\n");
+        if report_only(&direction) || direction.to_ascii_lowercase().contains("read-only") {
+            self.work.implementation = false;
+            self.work.large = false;
         }
         for t in std::mem::take(&mut self.added) {
             if self.can_request() && !web_request(&t) {
@@ -2556,7 +2607,7 @@ impl Run {
                 !self.helper && self.cfg.permission != Permission::PlanOnly && asks_for_change(&t);
             self.work.large |= asks_for_change(&t) && crate::fit::multi_part(&t);
             self.audit("the person added a message while the run worked");
-            let note = format!("The person added this while you work; take it into account from here on:\n{t}");
+            let note = format!("New direction from the person. Apply it now, replacing any conflicting earlier instructions. Keep completed work intact unless asked to change it.\n{t}");
             match self.history.last_mut() {
                 Some(Msg::User(u)) => {
                     u.push_str("\n\n");
@@ -2565,6 +2616,8 @@ impl Run {
                 _ => self.history.push(Msg::User(note)),
             }
         }
+        self.send(AgentEvent::Steered(count));
+        direction
     }
 
     /// The words of the newest answer.
@@ -3286,6 +3339,9 @@ impl Run {
             }
             _ => crate::sandbox::Net::Off,
         };
+        if !self.added.is_empty() {
+            return Err("Command superseded before launch.".into());
+        }
         let prepared = if fenced {
             let command = crate::sandbox::command(cmd, &roots, &root, net)
                 .ok_or_else(|| "The sandbox could not be prepared. The command was not started.".to_string())?;
@@ -3309,7 +3365,7 @@ impl Run {
         if fenced && code == 0 && sandbox_blocked(&out) {
             out.push_str("\n[The command exited successfully but printed a possible sandbox refusal. Check the expected output before relying on it.]");
         }
-        if fenced && !protected && code != 0 && sandbox_blocked(&out) {
+        if self.added.is_empty() && fenced && !protected && code != 0 && sandbox_blocked(&out) {
             let program = command_program(cmd);
             let retry = (root.clone(), cmd.to_string());
             let decision = if self.declined_unfenced.contains(&retry) {
@@ -3394,7 +3450,7 @@ impl Run {
         Ok((out, code))
     }
 
-    async fn run_with_progress(&self, command: crate::shell::Prepared, id: u64) -> (String, i32) {
+    async fn run_with_progress(&mut self, command: crate::shell::Prepared, id: u64) -> (String, i32) {
         let last = Arc::new(Mutex::new(String::new()));
         let started = Instant::now();
         let run = crate::shell::run_watched(command, COMMAND_TIME, Some(last.clone()));
@@ -3407,6 +3463,39 @@ impl Run {
         loop {
             tokio::select! {
                 output = &mut run => return output,
+                Some(Reply::Add(t)) = self.rx.recv() => {
+                    self.added.push(t);
+                    self.send(AgentEvent::Note("Direction received. The current command is still running.".into()));
+                    // Keep polling the actual command. The selected model can
+                    // respond right away, with no tools or unfinished tool
+                    // exchanges. The main turn gets the direction and result.
+                    loop {
+                        let messages = [Msg::User(self.added.join("\n"))];
+                        let req = model::Request {
+                            provider: &self.provider, model: &self.model_id,
+                            system: "A previously approved shell command is still running. Acknowledge this new direction in one short sentence. No action can be taken yet. Do not claim any result or imply the command stopped.",
+                            messages: &messages, tools: &[], effort: "off",
+                            keys: &self.cfg.keys, ceiling: self.cfg.window, halt: None,
+                        };
+                        let mut response = String::new();
+                        let next = {
+                            let preview = model::stream(&req, |piece| {
+                                if let Piece::Text(t) = piece { response.push_str(&t); }
+                            });
+                            tokio::select! {
+                                output = &mut run => return output,
+                                Some(Reply::Add(t)) = self.rx.recv() => Some(t),
+                                ok = tokio::time::timeout(Duration::from_secs(8), preview) => {
+                                    if matches!(ok, Ok(Ok(()))) && !response.trim().is_empty() {
+                                        self.send(AgentEvent::Note(cut(response.trim(), 300)));
+                                    }
+                                    None
+                                }
+                            }
+                        };
+                        if let Some(t) = next { self.added.push(t); } else { break; }
+                    }
+                }
                 _ = tick.tick() => {
                     let line = last.lock().map(|line| line.clone()).unwrap_or_default();
                     let secs = started.elapsed().as_secs();
@@ -3687,7 +3776,11 @@ impl Run {
         while let Some(r) = self.rx.recv().await {
             match r {
                 Reply::Answer(rid, a) if rid == id => return Ok(a),
-                Reply::Add(t) => self.added.push(t),
+                Reply::Add(t) => {
+                    self.added.push(t);
+                    self.send(AgentEvent::Superseded(id));
+                    return Err("Question superseded by a new direction.".into());
+                }
                 _ => {}
             }
         }
@@ -4773,6 +4866,22 @@ mod tests {
         let ws = Workspace::closed(root.clone(), Arc::default());
         let run = Run::new(tx, rx, cfg, Arc::new(Mutex::new(ws)), Arc::default(), vec![]).unwrap();
         (run, events, answers, root)
+    }
+
+    #[tokio::test]
+    async fn directions_supersede_prompts_without_granting_consent() {
+        let (mut run, mut events, answers, _) = access_run("steer-prompt");
+        answers.send(Reply::Add("Inspect the tests instead".into())).unwrap();
+        assert!(matches!(run.wait_permission(7).await, Decision::No(_)));
+        assert!(matches!(events.try_recv(), Ok(AgentEvent::Superseded(7))));
+        answers.send(Reply::Add("Leave files untouched".into())).unwrap();
+        assert!(run.question("Open another folder?".into(), vec![]).await.is_err());
+        assert!(matches!(events.try_recv(), Ok(AgentEvent::AskQuestion { .. })));
+        assert!(matches!(events.try_recv(), Ok(AgentEvent::Superseded(_))));
+        assert_eq!(run.take_added(), "Inspect the tests instead\nLeave files untouched");
+        assert!(matches!(events.try_recv(), Ok(AgentEvent::Steered(2))));
+        assert!(!run.collect_added());
+        assert!(run.ws.lock().unwrap().roots.is_empty());
     }
 
     #[tokio::test]

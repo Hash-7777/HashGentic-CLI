@@ -69,6 +69,14 @@ pub const COMMANDS: &[Command] = &[
         help: "sum up older turns to make room",
     },
     Command {
+        name: "queue",
+        help: "list waiting messages by number",
+    },
+    Command {
+        name: "cancel",
+        help: "remove the newest queued message, a number or all",
+    },
+    Command {
         name: "now",
         help: "send the oldest queued message to the running task now (ctrl+s)",
     },

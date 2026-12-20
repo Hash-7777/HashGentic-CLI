@@ -206,7 +206,8 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 | `shift+enter` | new line (also `alt+enter`, `ctrl+j`) |
 | `esc` | stop the run, keeping what is done; twice to go back to an earlier message |
 | `shift+tab` | permission level: manual, auto, god mode, plan only |
-| `ctrl+s` | while it works: send the message (or the oldest queued one) now; it is read at the next step |
+| `ctrl+s` | steer the active run using the draft, or the oldest queued message if the box is empty |
+| `ctrl+x` | cancel the newest queued message and keep the current run going |
 | `ctrl+k` | while it works: stop just the command that is running; the run goes on |
 | `ctrl+o` | read all thinking, or fold it again |
 | `ctrl+r` | search your past messages |
@@ -219,10 +220,26 @@ codes: 0 done, 1 stopped on an error, 2 could not start.
 | `!` | run your own command, like `!git status` |
 | `?` | all keys and commands |
 
+### Change direction while a task runs
+
+Press Enter to queue a follow-up. Type `/queue` to see its position. Use `/cancel 2`
+to remove the second waiting message, `/cancel` to remove the newest or
+`/cancel all` to clear the queue. Canceled drafts can still appear in local input history.
+
+Use Ctrl+S to redirect a reply in progress. HashGentic keeps completed work,
+discards unfinished tool calls and skips unanswered approval prompts. To send the
+oldest waiting message, use `/now`. Web and project requests stay separate.
+
+An active shell command keeps running. The selected model can make a brief
+tool-free acknowledgment while the command runs. This can use one extra model
+request. The next working turn gets both the new direction and the actual result.
+Use Ctrl+K to stop the command. Other tools can finish their current operation
+before the next turn. During manual compaction, use Enter to queue.
+
 ## Commands
 
 `/help` `/settings` `/model` `/backup` `/key` `/endpoint` `/thinking` `/permissions` `/plan` `/context` `/rewind`
-`/compact` `/now` `/memory` `/devices` `/drop` `/undo` `/copy` `/history` `/clear` `/status` `/quit`
+`/compact` `/now` `/queue` `/cancel` `/memory` `/devices` `/drop` `/undo` `/copy` `/history` `/clear` `/status` `/quit`
 
 Type `/` and a few letters; the list narrows as you type.
 
