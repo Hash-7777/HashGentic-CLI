@@ -132,6 +132,9 @@ pub struct App {
     next_idea: Option<String>,
     last_esc: Option<Instant>,
     last_ctrl_c: Option<Instant>,
+    /// When the newest permission prompt or question appeared, so a key already on its
+    /// way (the end of a word, an enter) is not taken as an answer.
+    asked_at: Option<Instant>,
     text_cell: Option<usize>,
     thinking_cell: Option<usize>,
     pub checklist: Vec<crate::agent::PlanItem>,
@@ -161,6 +164,8 @@ pub struct App {
 
 /// A notice that disappears after a few seconds.
 const NOTE_FOR: Duration = Duration::from_secs(4);
+/// How long after a prompt appears before a key may answer it.
+const PROMPT_GRACE: Duration = Duration::from_millis(600);
 
 impl App {
     pub fn new(settings: Settings, cwd: PathBuf, tx: UnboundedSender<Msg>) -> App {
@@ -212,6 +217,7 @@ impl App {
             next_idea: None,
             last_esc: None,
             last_ctrl_c: None,
+            asked_at: None,
             text_cell: None,
             thinking_cell: None,
             checklist: Vec::new(),
@@ -913,7 +919,6 @@ impl App {
             return;
         }
         self.grants.lock().unwrap_or_else(|e| e.into_inner()).tracker_offered = true;
-        self.tracker = None;
         self.automatic_plan = false;
         self.checklist.clear();
         self.saved_plan = false;
@@ -1285,6 +1290,12 @@ impl App {
                 self.saved_plan = false;
                 self.fresh_plan = true;
                 self.automatic_plan = false;
+                self.last_passed = None;
+                self.steps.clear();
+                self.text_cell = None;
+                self.next_idea = None;
+                self.awaiting_answer = None;
+                self.asked_at = None;
                 self.say("new conversation");
             }
             "devices" => {
@@ -1912,6 +1923,25 @@ impl App {
         if k.modifiers.contains(KeyModifiers::CONTROL) {
             return false;
         }
+        // Mid-message, every key stays part of the message: a word that
+        // happens to start with y or a must never answer for the person.
+        if !self.composer.text.is_empty() {
+            if k.code == KeyCode::Esc {
+                self.set_permission_choice(cell, 2);
+                self.awaiting_reason = Some(id);
+                self.say("say what to do instead, then enter; or enter to just say no");
+                return true;
+            }
+            return false;
+        }
+        let approving = matches!(
+            k.code,
+            KeyCode::Enter | KeyCode::Char('1' | 'y' | 'Y' | '2' | 'a' | 'A')
+        );
+        if approving && self.asked_at.is_some_and(|t| t.elapsed() < PROMPT_GRACE) {
+            self.say("a permission question just appeared; read it, then answer");
+            return true;
+        }
         let pick = match k.code {
             KeyCode::Up | KeyCode::BackTab => {
                 self.set_permission_choice(cell, (selected + 2) % 3);
@@ -1939,7 +1969,6 @@ impl App {
         self.set_permission_choice(cell, pick);
         if pick == 2 {
             self.awaiting_reason = Some(id);
-            self.composer.take();
             self.say("say what to do instead, then enter; or enter to just say no");
             return true;
         }
@@ -1992,6 +2021,17 @@ impl App {
             } => (*id, choices.len() + 1, *selected),
             _ => return false,
         };
+        // Some questions grant access, so they get the same care as a
+        // permission prompt: a message being typed stays a message.
+        if !self.composer.text.is_empty() && k.code != KeyCode::Esc {
+            return false;
+        }
+        if matches!(k.code, KeyCode::Enter | KeyCode::Char('0'..='9'))
+            && self.asked_at.is_some_and(|t| t.elapsed() < PROMPT_GRACE)
+        {
+            self.say("a question just appeared; read it, then answer");
+            return true;
+        }
         let pick = match k.code {
             KeyCode::Up => {
                 self.set_selected(cell, (sel + n - 1) % n);
@@ -2225,7 +2265,9 @@ impl App {
             }
             AgentEvent::StepEnd { id, detail, ok } => {
                 if let Some(&i) = self.steps.get(&id) {
-                    if let Kind::Step { state, .. } = &mut self.transcript.cells[i].kind {
+                    let mut test_run = detail.contains("passed") || detail.contains("test result");
+                    if let Kind::Step { state, target, .. } = &mut self.transcript.cells[i].kind {
+                        test_run |= target.split_whitespace().any(|w| w.contains("test"));
                         *state = if ok {
                             StepState::Done(detail.clone())
                         } else {
@@ -2233,9 +2275,12 @@ impl App {
                         };
                     }
                     self.transcript.cells[i].touch();
-                    // Only a run that passed is worth showing as the last result.
+                    // Only a run that passed is worth showing as the last
+                    // result, and a later test run that did not pass hides it.
                     if ok && detail.contains("passed") && !detail.starts_with("failed") {
                         self.last_passed = Some(detail);
+                    } else if test_run {
+                        self.last_passed = None;
                     }
                 }
             }
@@ -2264,12 +2309,14 @@ impl App {
                         answer: None,
                         selected: 0,
                     });
+                    self.asked_at = Some(Instant::now());
                     crate::clipboard::bell();
                     crate::notch::post(crate::notch::Alert::NeedsYou, self.settings.on("look.notch"));
                 }
             }
             AgentEvent::AskQuestion { id, question, choices } => {
                 self.text_cell = None;
+                self.asked_at = Some(Instant::now());
                 self.transcript.push(Kind::Question {
                     id,
                     question,
@@ -2628,5 +2675,81 @@ mod queue_tests {
         assert_eq!(app.queued(), 0);
         assert!(app.is_running());
         assert!(inbox.try_recv().is_err());
+    }
+
+    fn running_app() -> (App, tokio::sync::mpsc::UnboundedReceiver<Reply>) {
+        let (tx, _) = unbounded_channel();
+        let mut app = App::new(Settings::default(), std::env::temp_dir(), tx);
+        let (reply, inbox) = unbounded_channel();
+        app.run = Some(RunHandle {
+            id: 1,
+            permission: Permission::Manual,
+            reply,
+            unconfirmed: VecDeque::new(),
+            abort: vec![],
+        });
+        (app, inbox)
+    }
+
+    fn ask(app: &mut App, id: u64) {
+        app.on_agent(AgentEvent::AskPermission {
+            id,
+            action: "Run this command?".into(),
+            target: "make".into(),
+        });
+    }
+
+    fn key(app: &mut App, c: char) {
+        app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn typing_never_answers_a_permission_prompt() {
+        let (mut app, mut inbox) = running_app();
+        app.composer.insert("please ");
+        ask(&mut app, 7);
+        app.asked_at = Some(Instant::now() - PROMPT_GRACE);
+        for c in "always add tests".chars() {
+            key(&mut app, c);
+        }
+        assert_eq!(app.composer.text, "please always add tests");
+        assert!(inbox.try_recv().is_err());
+        assert!(app.waiting_permission().is_some());
+    }
+
+    #[test]
+    fn a_key_already_on_its_way_does_not_approve() {
+        let (mut app, mut inbox) = running_app();
+        ask(&mut app, 8);
+        key(&mut app, 'a');
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(inbox.try_recv().is_err());
+        app.asked_at = Some(Instant::now() - PROMPT_GRACE);
+        key(&mut app, 'y');
+        assert!(matches!(inbox.try_recv(), Ok(Reply::Permission(8, Decision::Yes))));
+    }
+
+    #[test]
+    fn the_footer_forgets_a_pass_after_a_failure_and_a_new_conversation() {
+        let (mut app, _inbox) = running_app();
+        let step = |app: &mut App, id: u64, ok: bool, detail: &str| {
+            app.on_agent(AgentEvent::StepStart {
+                id,
+                kind: crate::agent::StepKind::Run,
+                target: "cargo test".into(),
+            });
+            app.on_agent(AgentEvent::StepEnd {
+                id,
+                detail: detail.into(),
+                ok,
+            });
+        };
+        step(&mut app, 1, true, "12 passed");
+        assert_eq!(app.last_passed.as_deref(), Some("12 passed"));
+        step(&mut app, 2, false, "failed (code 101)");
+        assert!(app.last_passed.is_none());
+        step(&mut app, 3, true, "12 passed");
+        app.submit_text("/new".into());
+        assert!(app.last_passed.is_none());
     }
 }
