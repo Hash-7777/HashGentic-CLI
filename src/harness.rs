@@ -117,6 +117,9 @@ pub struct Config {
     pub network: String,
 }
 
+/// Why a waiting permission prompt was skipped when a new direction arrived.
+const SUPERSEDED: &str = "superseded by a new direction";
+
 #[derive(Default)]
 struct Work {
     large: bool,
@@ -197,9 +200,9 @@ impl Work {
             bytes.copy_from_slice(hash.as_ref());
             bytes
         });
-        self.empty_suite = code == 0
-            && (passed_count(output).as_deref() == Some("0 passed")
-                || output.lines().any(|line| line.trim() == "NO TESTS RAN"));
+        // A runner that exits cleanly without showing a single passing test
+        // proves nothing, whatever its exit code says.
+        self.empty_suite = code == 0 && !tests_passed(output);
         self.same_failure = signature.is_some() && signature == self.failed_check;
         self.failed_check = signature;
     }
@@ -1279,7 +1282,8 @@ fn is_project_test(root: &Path, command: &str, output: &str) -> bool {
     if extra.iter().all(|w| options.contains(w)) {
         return true;
     }
-    // A focused Rust check is reusable when its output shows a test actually passed.
+    // A focused Rust check earns credit when its output shows a test actually
+    // passed; it still leaves the full check to run (see `command`).
     let mut filters = 0;
     for word in extra {
         if options.contains(word) || matches!(*word, "--lib" | "--bins" | "--tests" | "--doc") {
@@ -1293,6 +1297,19 @@ fn is_project_test(root: &Path, command: &str, output: &str) -> bool {
     filters <= 1 && passed_count(output).is_some_and(|count| count != "0 passed")
 }
 
+/// Whether a test run's output shows at least one test that passed.
+fn tests_passed(output: &str) -> bool {
+    if passed_count(output).is_some_and(|count| count != "0 passed") {
+        return true;
+    }
+    // Go names each package that passed: "ok  example/pkg  0.2s". A package
+    // with tests that matched nothing says "[no tests to run]".
+    output.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next() == Some("ok") && words.next().is_some() && !line.contains("[no tests to run]")
+    })
+}
+
 /// "14 passed" from a test run's output, when it says.
 pub fn passed_count(output: &str) -> Option<String> {
     let mut total = 0u64;
@@ -1302,6 +1319,17 @@ pub fn passed_count(output: &str) -> Option<String> {
             .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
             .filter(|w| !w.is_empty())
             .collect();
+        // The built-in Node runner ends with "# pass 3".
+        if let ["pass", n] = line
+            .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+            .split_whitespace()
+            .collect::<Vec<_>>()[..]
+        {
+            if let Ok(n) = n.parse::<u64>() {
+                total = total.saturating_add(n);
+                found = true;
+            }
+        }
         for (i, w) in words.iter().enumerate() {
             if (*w == "passed" || *w == "passing") && i > 0 {
                 if let Ok(n) = words[i - 1]
@@ -1456,7 +1484,7 @@ impl Run {
                 Reply::Add(t) => {
                     self.added.push(t);
                     self.send(AgentEvent::Superseded(id));
-                    return Decision::No("superseded by a new direction".into());
+                    return Decision::No(SUPERSEDED.into());
                 }
                 _ => {}
             }
@@ -1477,7 +1505,9 @@ impl Run {
             Decision::Always => "yes, always",
             Decision::No(_) => "no",
         };
-        self.work.blocked |= matches!(d, Decision::No(_));
+        // A prompt skipped for a new direction is not a refusal: the new
+        // direction still gets its checks.
+        self.work.blocked |= matches!(&d, Decision::No(r) if r != SUPERSEDED);
         self.audit(&format!("asked \"{action}\" {target} -> {said}"));
         d
     }
@@ -2034,7 +2064,7 @@ impl Run {
         }
         let test = self.last_test.as_ref().map(|(_, code)| *code);
         let count = self.work.paths.len();
-        if !finishing && test.is_none() && count != 3 && count % 10 != 0 {
+        if !finishing && test.is_none() && count != 3 && !count.is_multiple_of(10) {
             return;
         }
         if let Some(status) = self.work.progress(test) {
@@ -3426,6 +3456,9 @@ impl Run {
             }
         }
         let project_test = is_proof || (from_project_root && is_project_test(&root, check_cmd, &out));
+        // A focused run (a test name or target filter) earns credit for its
+        // own result but never stands in for the full project check.
+        let full_check = is_proof || (from_project_root && is_project_test(&root, check_cmd, ""));
         let count = passed_count(&out);
         self.work.passed_check = counted_check(project_test, code, count.as_deref());
         let detail = match (code, count) {
@@ -3439,7 +3472,7 @@ impl Run {
         if code == 0 && !check_read && !project_test {
             self.acted = true;
         }
-        if is_proof || (self.cfg.prove && project_test) {
+        if is_proof || (self.cfg.prove && full_check) {
             self.work.check(&out, code);
             self.last_test = Some((cmd.to_string(), code));
         } else if !check_read && !project_test {
@@ -4063,11 +4096,13 @@ impl Run {
                     return Err("Send the full checklist with text and state for each item.".into());
                 }
                 if items.iter().all(|i| i.state == PlanState::Done) {
-                    if self
-                        .last_test
-                        .as_ref()
-                        .is_some_and(|(_, code)| *code != 0 || self.work.empty_suite)
-                    {
+                    if self.last_test.as_ref().is_some_and(|(_, code)| *code == 0) && self.work.empty_suite {
+                        return Err(
+                            "The project check showed no passing tests, so the work is unverified. Keep the check item open and say so."
+                                .into(),
+                        );
+                    }
+                    if self.last_test.as_ref().is_some_and(|(_, code)| *code != 0) {
                         return Err(
                             "The project check failed. Keep unfinished work open and address the failure within scope."
                                 .into(),
@@ -5168,9 +5203,12 @@ mod tests {
         work.check("mismatch", 1);
         assert!(work.progress(Some(1)).unwrap().contains("same project"));
         assert!(work.follow_up("off", true).unwrap().contains("different"));
-        work.check("passed", 0);
+        work.check("test result: ok. 3 passed", 0);
         assert!(!work.same_failure);
         assert!(work.progress(Some(0)).unwrap().contains("successfully"));
+        // A clean exit without a passing test is not reported as success.
+        work.check("passed", 0);
+        assert!(work.progress(Some(0)).unwrap().contains("no passing tests"));
         assert!(work.progress(None).unwrap().contains("no current"));
     }
 
@@ -5402,6 +5440,55 @@ mod tests {
     }
 
     #[test]
+    fn runners_that_find_no_tests_are_not_proof() {
+        let (mut run, mut events, _answers, _) = access_run("no-tests-found");
+        run.cfg.prove = true;
+        run.proof_change = true;
+        for (cmd, output) in [
+            ("npm test", "No tests found, exiting with code 0"),
+            (
+                "npm test",
+                "> app@1.0.0 test\n> node --test\n# tests 0\n# pass 0\n# fail 0",
+            ),
+            ("go test ./...", "?   \texample/app\t[no test files]"),
+            ("go test ./...", "ok  \texample/app\t0.01s [no tests to run]"),
+            ("make test", "all done"),
+        ] {
+            run.last_test = Some((cmd.into(), 0));
+            run.work.check(output, 0);
+            run.report_proof();
+            assert!(matches!(events.try_recv(), Ok(AgentEvent::Note(_))), "{output}");
+        }
+        for (cmd, output) in [
+            ("npm test", "# tests 3\n# pass 3\n# fail 0"),
+            ("go test ./...", "ok  \texample/app\t0.01s"),
+        ] {
+            run.last_test = Some((cmd.into(), 0));
+            run.work.check(output, 0);
+            run.report_proof();
+            assert!(matches!(events.try_recv(), Ok(AgentEvent::Proven(_))), "{output}");
+        }
+    }
+
+    #[test]
+    fn focused_rust_runs_leave_the_full_check_to_run() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        // Credit for the focused run itself...
+        assert!(is_project_test(root, "cargo test parser::tests", "1 passed"));
+        // ...but it is not the whole project check.
+        for cmd in [
+            "cargo test parser::tests",
+            "cargo test --lib",
+            "cargo test --lib parser",
+        ] {
+            assert!(!is_project_test(root, cmd, ""), "{cmd}");
+        }
+        for cmd in ["cargo test", "cargo test --locked --workspace"] {
+            assert!(is_project_test(root, cmd, ""), "{cmd}");
+        }
+    }
+
+    #[test]
     fn empty_test_runs_are_not_saved_as_proof() {
         let (mut run, mut events, _answers, _) = access_run("empty-proof");
         run.cfg.prove = true;
@@ -5469,6 +5556,45 @@ mod tests {
         };
         tokio::join!(task, respond);
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_prompt_skipped_for_a_new_direction_keeps_automatic_proof() {
+        let (mut run, mut events, answers, _) = access_run("superseded-prompt");
+        run.cfg.project = true;
+        run.cfg.permission = Permission::Manual;
+        run.cfg.prove = true;
+        run.proof_change = true;
+        let task = async {
+            assert!(matches!(run.ask("Run this command?", "make").await, Decision::No(_)));
+        };
+        let respond = async {
+            let Some(AgentEvent::AskPermission { .. }) = events.recv().await else {
+                panic!()
+            };
+            answers.send(Reply::Add("use the other folder".into())).unwrap();
+        };
+        tokio::join!(task, respond);
+        assert!(!run.work.blocked);
+        assert!(run.needs_proof());
+        // A real refusal still stops automatic checks.
+        let task = async {
+            run.ask("Run this command?", "make").await;
+        };
+        let respond = async {
+            let id = loop {
+                match events.recv().await {
+                    Some(AgentEvent::AskPermission { id, .. }) => break id,
+                    Some(_) => continue,
+                    None => panic!(),
+                }
+            };
+            answers
+                .send(Reply::Permission(id, Decision::No(String::new())))
+                .unwrap();
+        };
+        tokio::join!(task, respond);
+        assert!(run.work.blocked);
     }
 
     #[tokio::test]
