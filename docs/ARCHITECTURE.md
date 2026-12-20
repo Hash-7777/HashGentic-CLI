@@ -113,11 +113,14 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
    Cloud requests across the program are capped at 60 a minute and 6 at once.
 4. When **Prove with tests** is on, test-relevant project changes and explicit test requests
    use the local project's runner. Document and media changes alone skip the suite. Test
-   fixtures still count as test-relevant. The agent reuses a recognized project test result
-   after the latest relevant change, including a verbose or quiet Python unittest run.
+   fixtures still count as test-relevant. The agent reuses a recognized full project test result
+   after the latest relevant change, including a verbose or quiet Python unittest run. A run
+   narrowed to a test name or target earns credit for itself but never replaces the full check.
    A failed automatic check after a code edit can prompt a fix twice at most. A request
    to run tests alone does not trigger that repair prompt. Declining a command suppresses
-   automatic proof for that run. An explicitly empty test result gives no passing proof.
+   automatic proof for that run; a question skipped for a new direction does not. A check
+   counts as proof only when its output shows at least one passing test, so a runner that
+   exits cleanly after finding no tests leaves the work unverified.
 5. When the request (instructions, tools and conversation, counted at 3.2 characters a
    token) nears the **Tidy up at** point of the model's window (its provider's figure, or
    Context size when it gives none; a local model's never above Context size; never past

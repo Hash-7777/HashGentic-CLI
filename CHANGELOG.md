@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.1 — 20 December 2026
+
+- Keep typing when a permission question or access question appears: keys stay in the message box, and a key pressed in the first moment after it appears does not answer it.
+- Report work as verified only when the project check shows a passing test. A runner that finds no tests leaves the work unverified, and a focused test run no longer replaces the full project check.
+- Keep automatic project checks after a new direction skips a waiting question.
+- Clear the last passing test count from the footer after a failed test run and after `/new`.
+- Read Office, EPUB and ZIP files with updated ZIP and XML libraries. HashGentic now needs Rust 1.89 to build.
+
 ## 1.7.0 — 20 December 2026
 
 - Press Ctrl+S to redirect an active reply. Completed edits stay in place. A shell command can finish while the model acknowledges the new direction.

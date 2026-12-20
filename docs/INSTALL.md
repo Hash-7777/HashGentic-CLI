@@ -30,7 +30,7 @@ hashgentic --capabilities
 
 If the version looks old, check `type -a hashgentic` in your shell or `Get-Command hashgentic -All` in PowerShell. Multiple copies can point to different releases. Close older sessions before starting the new version.
 
-If verification fails, leave the existing installation in place and retry once the [release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest) is available. Keep digest checks enabled. See [manual installation and signing status](release-notes/v1.7.0.md).
+If verification fails, leave the existing installation in place and retry once the [release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest) is available. Keep digest checks enabled. See [manual installation and signing status](release-notes/v1.7.1.md).
 
 Next, [choose a project or search the web](PROJECTS.md).
 
