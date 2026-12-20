@@ -22,16 +22,6 @@ pub enum Weight {
     Change,
 }
 
-/// The kinds of device and what each can do.
-pub const KINDS: &[(&str, &str)] = &[
-    ("roku", "Roku: info, apps, playing, key (Home, Back, Select, Up, Down, Left, Right, Play, Rev, Fwd, VolumeUp, VolumeDown, VolumeMute, PowerOff, PowerOn, InputHDMI1-4), launch (app id from apps)"),
-    ("cast", "Chromecast or Google TV: info"),
-    ("lg", "LG webOS TV: pair (accept on the TV screen), info, software, apps, playing, launch (app id), notify (a short message), key (volumeup, volumedown, mute, unmute, play, pause, stop, poweroff)"),
-    ("samsung", "Samsung TV: pair (allow on the TV screen), info, apps, launch (app id), key (home, back, select, up, down, left, right, play, pause, volumeup, volumedown, volumemute, source, power)"),
-    ("apple", "Apple TV through pyatv: pair then pair_pin (the PIN on the TV), info, playing, power, apps, launch (app id), key (up, down, left, right, select, menu, home, play, pause, play_pause, next, previous, volume_up, volume_down, poweroff, poweron)"),
-    ("android", "Android TV or Google TV through adb: pair (value: port and code shown on the TV), connect (value: port), info, apps, key (Home, Back, Select, Up, Down, Left, Right, Play, VolumeUp, VolumeDown, VolumeMute, Power), launch (app package), reboot"),
-];
-
 /// A home-network address: private or link-local IPv4, never this computer.
 pub fn home_address(host: &str) -> Result<Ipv4Addr, String> {
     let ip: Ipv4Addr = host
