@@ -18,7 +18,11 @@ fn dialogue(path: &Path) -> Result<Vec<Frame>> {
     let mut header = [0; 44];
     file.read_exact(&mut header)?;
     let bytes = u32::from_le_bytes(header[40..44].try_into().unwrap()) as usize;
-    if bytes == 0 || !bytes.is_multiple_of(6) || bytes > MAX_SECONDS * RATE * 6 || file.metadata()?.len() != 44 + bytes as u64 {
+    if bytes == 0
+        || !bytes.is_multiple_of(6)
+        || bytes > MAX_SECONDS * RATE * 6
+        || file.metadata()?.len() != 44 + bytes as u64
+    {
         return Err(Error::other("Use a complete narrator WAV up to 120 seconds."));
     }
     let mut reference = Vec::new();
