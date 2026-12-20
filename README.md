@@ -4,7 +4,7 @@
 
 **Review the patch and run your tests in one terminal. Choose a local model or a cloud provider.**
 
-[**New in 1.6.5 · Windows project commands and tests**](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.6.5)
+[**New in 1.7.0 · Redirect a reply while it streams**](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.7.0)
 
 <a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hash-7777/HashGentic-CLI?style=flat-square&amp;color=2d333b&amp;labelColor=373e47&amp;label=release"></a>
 <a href="https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Hash-7777/HashGentic-CLI/ci.yml?style=flat-square&amp;labelColor=373e47&amp;logo=githubactions&amp;logoColor=ffffff&amp;branch=main&amp;label=CI"></a>
@@ -41,18 +41,12 @@ If the target is already on your path and reports the same or a newer stable ver
 Each [release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest) includes one executable per download with all four [offline voices](#offline-voice) built in. The installers select the archive for your system and check its SHA-256 digest.
 
 <!-- release-downloads -->
-| System | Processor | 1.6.5 archive | Size |
-| --- | --- | --- | ---: |
-| Windows | x86-64 | [ZIP](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-windows.zip) | 82.64 MB |
-| macOS | Apple silicon | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-macos-arm64.tar.gz) | 81.63 MB |
-| macOS | Intel | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-macos-x86_64.tar.gz) | 81.94 MB |
-| Linux | x86-64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-linux-x86_64.tar.gz) | 82.27 MB |
-| Linux | ARM64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.6.5/hashgentic-v1.6.5-linux-arm64.tar.gz) | 81.34 MB |
+[Choose the latest archive for your operating system and processor](https://github.com/Hash-7777/HashGentic-CLI/releases/latest).
 <!-- /release-downloads -->
 
-Sizes use decimal MB. Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
+Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
 
-The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.6.5.md) for manual installation.
+The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.7.0.md) for manual installation.
 
 ### First chat
 
@@ -75,7 +69,11 @@ Try “Read ~/Documents/brief.txt” or “Review the checkout folder on my Desk
 
 Review the proposed diff before accepting an edit in manual mode. With **Prove with tests** enabled, HashGentic runs the project checks after test-relevant edits. Read the result in the terminal. Use `/undo` for edits made by the file tools. Shell commands manage their own changes.
 
-For longer jobs, follow the checklist above the prompt. The agent adjusts its tools and planning guidance to the task and model. Interactive chat reads task files on demand.
+**Change direction while it works.** Type a correction and press **Ctrl+S**. HashGentic redirects the current reply and skips unfinished tool calls. A running shell command continues unless you press **Ctrl+K**. A brief acknowledgment during the command can use one extra model request.
+
+**Manage follow-ups.** Press Enter to queue a message or **Ctrl+X** to cancel the newest. Use `/queue` to list waiting messages, `/cancel 2` to remove the second one or `/cancel all` to clear them. With an empty input box, **Ctrl+S** sends the oldest one now.
+
+For longer jobs, follow the checklist above the prompt. The agent adjusts its tools and planning guidance to the task and model. Interactive chat reads task files on demand. Small local models get a reminder when a requested Git check is missing. Review the diff and the test output before committing.
 
 **Project commands** require the macOS sandbox, Linux bubblewrap or Windows AppContainer. Agent commands follow your permission and network settings. Commands you enter with `!` have network access enabled.
 

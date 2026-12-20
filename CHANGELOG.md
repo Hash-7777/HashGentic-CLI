@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.0 — 20 December 2026
+
+- Press Ctrl+S to redirect an active reply. Completed edits stay in place. A shell command can finish while the model acknowledges the new direction.
+- List queued messages with `/queue`. Cancel the newest with Ctrl+X, remove one by position with `/cancel N` or clear the queue with `/cancel all`.
+- Keep local file lookups in the project conversation. Preserve tool results through long conversations even when local models reuse call IDs.
+- Give small local models source text without line-number padding, retry malformed or empty replies within limits and flag missing Git checks.
+- Respect declined commands during automatic verification. Exclude empty suites and skipped tests from passing counts. Distinguish test reports from requests to edit.
+- Run simple shell checks that change back to the current project on macOS without needing to inspect its parent.
+
 ## 1.6.5 — 19 December 2026
 
 - Run shell commands and tests in Windows AppContainer. Agent commands follow your permission and network settings. Type `!dir` to try the shell in a selected project.

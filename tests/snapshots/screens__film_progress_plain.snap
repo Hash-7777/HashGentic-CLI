@@ -2,7 +2,7 @@
 source: tests/screens.rs
 expression: "shot(&mut a, 38, 18)"
 ---
-"  #  HashGentic v1.6.5                "
+"  #  HashGentic v1.7.0                "
 "     /work/shop               manual  "
 "  ----------------------------------  "
 "                                      "
