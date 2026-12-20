@@ -41,10 +41,16 @@ If the target is already on your path and reports the same or a newer stable ver
 Each [release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest) includes one executable per download with all four [offline voices](#offline-voice) built in. The installers select the archive for your system and check its SHA-256 digest.
 
 <!-- release-downloads -->
-[Choose the latest archive for your operating system and processor](https://github.com/Hash-7777/HashGentic-CLI/releases/latest).
+| System | Processor | 1.7.1 archive | Size |
+| --- | --- | --- | ---: |
+| Windows | x86-64 | [ZIP](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-windows.zip) | 82.72 MB |
+| macOS | Apple silicon | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-macos-arm64.tar.gz) | 81.73 MB |
+| macOS | Intel | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-macos-x86_64.tar.gz) | 82.03 MB |
+| Linux | x86-64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-linux-x86_64.tar.gz) | 82.36 MB |
+| Linux | ARM64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-linux-arm64.tar.gz) | 81.42 MB |
 <!-- /release-downloads -->
 
-Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
+Sizes use decimal MB. Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
 
 The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.7.1.md) for manual installation.
 
