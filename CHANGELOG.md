@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Run and prove Node projects kept under your home folder on macOS. Sandboxed commands can look up the details of the folders above a project, and still cannot list or read them.
+
 ## 1.7.1 — 20 December 2026
 
 - Keep typing when a permission question or access question appears: keys stay in the message box, and a key pressed in the first moment after it appears does not answer it.

@@ -166,8 +166,28 @@ fn temp_dirs() -> Vec<String> {
     v
 }
 
+/// The home folder and the folders between it and each project. Tools that
+/// resolve a real path look at each of these by name. Private places are left
+/// out, even as parents of a project.
+fn parents_in_home(home: &Path, roots: &[PathBuf], source: &Path) -> Vec<PathBuf> {
+    let mut out = vec![home.to_path_buf()];
+    for root in roots {
+        for parent in root.ancestors().skip(1).take_while(|p| p.starts_with(home)) {
+            let private = PRIVATE_DIRS.iter().any(|d| parent.starts_with(home.join(d))) || parent.starts_with(source);
+            if !private && !out.iter().any(|p| p == parent) {
+                out.push(parent.to_path_buf());
+            }
+        }
+    }
+    out
+}
+
 /// The macOS profile for a command working in `root`.
 pub fn macos_profile(home: &Path, roots: &[PathBuf], net: Net) -> String {
+    macos_profile_with(home, roots, net, crate::denylist::source())
+}
+
+fn macos_profile_with(home: &Path, roots: &[PathBuf], net: Net, source: Option<&Path>) -> String {
     let home = home.to_string_lossy();
     let home = home.trim_end_matches('/');
     let under = |rel: &str| format!("{home}/{rel}");
@@ -189,7 +209,16 @@ pub fn macos_profile(home: &Path, roots: &[PathBuf], net: Net) -> String {
     writable.push("(literal \"/dev/tty\")".into());
     writable.push("(regex #\"^/dev/(fd/|ttys|pty)\")".into());
 
-    if let Some(source) = crate::denylist::source() {
+    let mut parents = String::new();
+    if let Some(source) = source {
+        // Details of each folder itself: neither its list of names nor anything
+        // inside it. The last matching rule wins, so this follows the rule that
+        // closes home.
+        let literals: Vec<String> = parents_in_home(Path::new(home), roots, source)
+            .iter()
+            .map(|p| format!("(literal {})", quoted(&p.to_string_lossy())))
+            .collect();
+        parents = format!("(allow file-read-metadata\n  {})\n", literals.join("\n  "));
         private.push(format!("(subpath {})", quoted(&source.to_string_lossy())));
         let mut readable = writable.clone();
         for dir in [".cargo/bin", ".local/bin"] {
@@ -210,6 +239,7 @@ pub fn macos_profile(home: &Path, roots: &[PathBuf], net: Net) -> String {
     format!(
         "(version 1)\n(allow default)\n\
          (deny file-read* file-write*\n  {})\n\
+         {parents}\
          (deny file-write*\n  (require-not (require-any\n    {})))\n\
          (deny file-write*\n  {})\n{}",
         private.join("\n  "),
@@ -296,8 +326,9 @@ pub(crate) fn after_project_cd<'a>(line: &'a str, home: &Path, cwd: &Path) -> Op
     (target == "." || path == cwd).then_some(command)
 }
 
-// On macOS a logical cd probes parent directories, which the profile
-// intentionally hides. Keep the operand, shell condition and command intact.
+// On macOS a return to the project uses its physical path, so it does not rely
+// on what the profile shows of the parent folders. Keep the operand, shell
+// condition and command intact.
 #[cfg(not(windows))]
 fn macos_line(line: &str, home: &Path, cwd: &Path) -> String {
     if after_project_cd(line, home, cwd).is_some() {
@@ -532,6 +563,49 @@ mod tests {
     }
 
     #[test]
+    fn the_profile_shows_the_details_of_parent_folders_and_nothing_else() {
+        let profile = |home: &str, roots: &[&str]| {
+            let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+            macos_profile_with(
+                Path::new(home),
+                &roots,
+                Net::Off,
+                Some(Path::new("/Users/x/code/closed")),
+            )
+        };
+        let allowed = |p: &str| {
+            let start = p.find("(allow file-read-metadata").expect("the rule");
+            assert!(start > p.find("(deny file-read* file-write*").unwrap());
+            assert_eq!(p.matches("(allow ").count(), 2, "{p}");
+            let end = start + p[start..].find("(deny ").unwrap();
+            p[start..end].trim_end().to_string()
+        };
+        assert_eq!(
+            allowed(&profile(
+                "/Users/x/",
+                &["/Users/x/code/a/app", "/Users/x/code/b", "/Volumes/w/c"]
+            )),
+            "(allow file-read-metadata\n  (literal \"/Users/x\")\n  (literal \"/Users/x/code/a\")\n  \
+             (literal \"/Users/x/code\"))"
+        );
+        // A name that only starts like home is another folder.
+        assert_eq!(
+            allowed(&profile("/Users/x", &["/Users/xy/code/app"])),
+            "(allow file-read-metadata\n  (literal \"/Users/x\"))"
+        );
+        // Private places stay out, even as parents of a project.
+        let p = allowed(&profile(
+            "/Users/x",
+            &["/Users/x/.config/gh/a/b", "/Users/x/code/closed/a/b"],
+        ));
+        assert_eq!(
+            p,
+            "(allow file-read-metadata\n  (literal \"/Users/x\")\n  (literal \"/Users/x/.config\")\n  \
+             (literal \"/Users/x/code\"))"
+        );
+    }
+
+    #[test]
     fn knows_commands_that_want_the_internet() {
         assert!(wants_network("npm install left-pad"));
         assert!(wants_network("git pull"));
@@ -601,6 +675,75 @@ mod tests {
             std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
             assert_ne!(run(&root, "echo x > .git/hooks/pre-commit", Net::Off).await, 0);
             assert_eq!(run(&root, "echo x > .git/notes.txt", Net::Off).await, 0);
+        }
+
+        /// Runs `line` with home closed around the project, as the installed tool does.
+        async fn run_in_closed_home(root: &Path, line: &str) -> (bool, String) {
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            let closed = home.join("no-such-private-checkout");
+            let profile = macos_profile_with(&home, &[root.to_path_buf()], Net::Off, Some(&closed));
+            let out = tokio::process::Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", &profile, "/bin/sh", "-c", line])
+                .current_dir(root)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .await
+                .unwrap();
+            let text = [out.stdout, out.stderr].concat();
+            (out.status.success(), String::from_utf8_lossy(&text).into_owned())
+        }
+
+        #[tokio::test]
+        async fn parents_of_the_project_can_be_looked_at_but_not_read() {
+            let root = scratch("parents");
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            if !root.starts_with(&home) {
+                eprintln!("the checkout is outside home; skipped");
+                return;
+            }
+            let beside = root.with_file_name("sandbox-parents-beside.txt");
+            std::fs::write(&beside, "beside").unwrap();
+            for parent in root.ancestors().skip(1).take_while(|p| p.starts_with(&home)) {
+                let p = parent.display();
+                let (ok, out) = run_in_closed_home(&root, &format!("stat '{p}'")).await;
+                assert!(ok, "{out}");
+                let (ok, out) = run_in_closed_home(&root, &format!("ls '{p}'")).await;
+                assert!(!ok && out.contains("not permitted"), "{out}");
+                let (ok, _) = run_in_closed_home(&root, &format!("touch '{p}'")).await;
+                assert!(!ok);
+            }
+            let ssh = home.join(".ssh");
+            for (cmd, path) in [("stat", &ssh), ("ls", &ssh), ("stat", &beside), ("cat", &beside)] {
+                let (ok, out) = run_in_closed_home(&root, &format!("{cmd} '{}'", path.display())).await;
+                assert!(!ok && out.contains("not permitted"), "{cmd}: {out}");
+            }
+            let _ = std::fs::remove_file(&beside);
+        }
+
+        #[tokio::test]
+        async fn a_node_project_under_home_runs_its_tests() {
+            let root = scratch("node");
+            if !run_in_closed_home(&root, "node --version").await.0 {
+                eprintln!("no Node the sandbox can start; skipped");
+                return;
+            }
+            std::fs::write(root.join("sum.js"), "exports.sum = (a, b) => a + b;\n").unwrap();
+            std::fs::write(
+                root.join("sum.test.js"),
+                "const { sum } = require('./sum.js');\n\
+                 require('node:test')('adds', () => require('node:assert').strictEqual(sum(2, 3), 5));\n",
+            )
+            .unwrap();
+            for line in ["node -e \"require('fs').realpathSync('.')\"", "node --test sum.test.js"] {
+                let (ok, out) = run_in_closed_home(&root, line).await;
+                assert!(ok, "{line}: {out}");
+            }
+            let (ok, out) = run_in_closed_home(
+                &root,
+                "node -e \"require('fs').readdirSync(require('os').homedir() + '/.ssh')\"",
+            )
+            .await;
+            assert!(!ok && out.contains("EPERM"), "{out}");
         }
 
         #[tokio::test]
