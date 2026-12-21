@@ -13,7 +13,7 @@ Start `hashgentic` and describe what you want to do. A chat can use files from s
 
 Use full paths for a second location. For an exact selection, use `hashgentic -C PATH` or `/project PATH`. The agent may ask about a location it cannot match confidently. Review the path before allowing a broader search. Declining leaves the existing scope in place. Use `/new` to clear the conversation and grants.
 
-A folder grant can expose project instructions and requested file contents to the selected model. Searches can examine files throughout the named folder. Choose the smallest useful folder. Disk roots, the home directory and the private checkout at `~/Desktop/HashGentic` remain protected. The selected permission level controls edits and commands. See [security limits](SECURITY.md).
+A folder grant can expose project instructions and requested file contents to the selected model. Searches can examine files throughout the named folder. Choose the smallest useful folder. Disk roots, the home directory, the private checkout at `~/Desktop/HashGentic` and the folders you [keep closed](GUIDE.md#keep-a-folder-closed) remain protected. The selected permission level controls edits and commands. See [security limits](SECURITY.md).
 
 For motion graphics, name a dedicated scene folder and any audio file you want to use. Rendering into a separate folder keeps the current project in place. The render itself grants no command access and starts no tracker. When working in a project, keep the scene in a subfolder.
 

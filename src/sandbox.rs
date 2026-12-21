@@ -169,14 +169,16 @@ fn temp_dirs() -> Vec<String> {
 /// The home folder and the folders between it and each project. Tools that
 /// resolve a real path look at each of these by name. Private places are left
 /// out, even as parents of a project.
-fn parents_in_home(home: &Path, roots: &[PathBuf], source: &Path) -> Vec<PathBuf> {
-    let mut out = vec![home.to_path_buf()];
-    for root in roots {
-        for parent in root.ancestors().skip(1).take_while(|p| p.starts_with(home)) {
-            let private = PRIVATE_DIRS.iter().any(|d| parent.starts_with(home.join(d))) || parent.starts_with(source);
-            if !private && !out.iter().any(|p| p == parent) {
-                out.push(parent.to_path_buf());
-            }
+fn parents_in_home(home: &Path, roots: &[PathBuf], closed: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let above = roots
+        .iter()
+        .flat_map(|r| r.ancestors().skip(1).take_while(|p| p.starts_with(home)));
+    for parent in std::iter::once(home).chain(above) {
+        let private = PRIVATE_DIRS.iter().any(|d| parent.starts_with(home.join(d)))
+            || closed.iter().any(|c| parent.starts_with(c));
+        if !private && !out.iter().any(|p| p == parent) {
+            out.push(parent.to_path_buf());
         }
     }
     out
@@ -184,10 +186,10 @@ fn parents_in_home(home: &Path, roots: &[PathBuf], source: &Path) -> Vec<PathBuf
 
 /// The macOS profile for a command working in `root`.
 pub fn macos_profile(home: &Path, roots: &[PathBuf], net: Net) -> String {
-    macos_profile_with(home, roots, net, crate::denylist::source())
+    macos_profile_with(home, roots, net, crate::denylist::closed())
 }
 
-fn macos_profile_with(home: &Path, roots: &[PathBuf], net: Net, source: Option<&Path>) -> String {
+fn macos_profile_with(home: &Path, roots: &[PathBuf], net: Net, closed: Option<&[PathBuf]>) -> String {
     let home = home.to_string_lossy();
     let home = home.trim_end_matches('/');
     let under = |rel: &str| format!("{home}/{rel}");
@@ -210,16 +212,23 @@ fn macos_profile_with(home: &Path, roots: &[PathBuf], net: Net, source: Option<&
     writable.push("(regex #\"^/dev/(fd/|ttys|pty)\")".into());
 
     let mut parents = String::new();
-    if let Some(source) = source {
+    if let Some(closed) = closed {
         // Details of each folder itself: neither its list of names nor anything
         // inside it. The last matching rule wins, so this follows the rule that
         // closes home.
-        let literals: Vec<String> = parents_in_home(Path::new(home), roots, source)
+        let literals: Vec<String> = parents_in_home(Path::new(home), roots, closed)
             .iter()
             .map(|p| format!("(literal {})", quoted(&p.to_string_lossy())))
             .collect();
-        parents = format!("(allow file-read-metadata\n  {})\n", literals.join("\n  "));
-        private.push(format!("(subpath {})", quoted(&source.to_string_lossy())));
+        // With no folder named, the rule would cover every path.
+        if !literals.is_empty() {
+            parents = format!("(allow file-read-metadata\n  {})\n", literals.join("\n  "));
+        }
+        private.extend(
+            closed
+                .iter()
+                .map(|c| format!("(subpath {})", quoted(&c.to_string_lossy()))),
+        );
         let mut readable = writable.clone();
         for dir in [".cargo/bin", ".local/bin"] {
             readable.push(format!("(subpath {})", quoted(&under(dir))));
@@ -282,8 +291,12 @@ pub fn bwrap_args(home: &Path, roots: &[PathBuf], cwd: &Path, net: Net) -> Vec<S
         bind("--ro-bind", &root.join(".git/hooks"));
         bind("--ro-bind", &root.join(".git/config"));
     }
-    if let Some(source) = crate::denylist::source().filter(|p| p.is_dir()) {
-        a.extend(["--tmpfs".to_string(), source.to_string_lossy().to_string()]);
+    for closed in crate::denylist::closed()
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| p.is_dir())
+    {
+        a.extend(["--tmpfs".to_string(), closed.to_string_lossy().to_string()]);
     }
     for d in PRIVATE_DIRS {
         let p = home.join(d);
@@ -570,7 +583,7 @@ mod tests {
                 Path::new(home),
                 &roots,
                 Net::Off,
-                Some(Path::new("/Users/x/code/closed")),
+                Some(&[PathBuf::from("/Users/x/code/closed")]),
             )
         };
         let allowed = |p: &str| {
@@ -588,6 +601,10 @@ mod tests {
             "(allow file-read-metadata\n  (literal \"/Users/x\")\n  (literal \"/Users/x/code/a\")\n  \
              (literal \"/Users/x/code\"))"
         );
+        // Home itself closed: no rule at all, never one that names no folder.
+        let home = PathBuf::from("/Users/x");
+        let p = macos_profile_with(&home, &[home.join("app")], Net::Off, Some(std::slice::from_ref(&home)));
+        assert!(!p.contains("file-read-metadata"));
         // A name that only starts like home is another folder.
         assert_eq!(
             allowed(&profile("/Users/x", &["/Users/xy/code/app"])),
@@ -680,7 +697,7 @@ mod tests {
         /// Runs `line` with home closed around the project, as the installed tool does.
         async fn run_in_closed_home(root: &Path, line: &str) -> (bool, String) {
             let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-            let closed = home.join("no-such-private-checkout");
+            let closed = [home.join("no-such-private-checkout")];
             let profile = macos_profile_with(&home, &[root.to_path_buf()], Net::Off, Some(&closed));
             let out = tokio::process::Command::new("/usr/bin/sandbox-exec")
                 .args(["-p", &profile, "/bin/sh", "-c", line])

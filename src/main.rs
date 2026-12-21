@@ -114,7 +114,10 @@ async fn main() {
     #[cfg(windows)]
     hashgentic::sandbox::windows::broker_if_requested();
     let args = Args::parse();
-    hashgentic::denylist::protect_source();
+    let closed_notes = hashgentic::denylist::close_folders().unwrap_or_else(|e| {
+        eprintln!("hashgentic: {e}");
+        std::process::exit(2);
+    });
     if args.capabilities {
         let browser = hashgentic::motion::browser::executable().is_some();
         let encoder = hashgentic::media::ffmpeg().is_some();
@@ -200,6 +203,9 @@ async fn main() {
     }));
     let mut settings = Settings::load();
     if let Some(task) = args.print.clone() {
+        for note in &closed_notes {
+            eprintln!("hashgentic: {note}");
+        }
         let opts = hashgentic::headless::Options {
             project: args.folder.is_some(),
             prompt: task,
@@ -212,6 +218,7 @@ async fn main() {
         };
         std::process::exit(hashgentic::headless::run(opts, settings, cwd).await);
     }
+    settings.unknown.extend(closed_notes);
     if let Some(m) = &args.model {
         settings.model = m.clone();
     }

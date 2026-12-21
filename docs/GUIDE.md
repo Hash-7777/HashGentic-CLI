@@ -69,6 +69,20 @@ select a folder directly. The first folder stays the base for relative paths. Us
 to reset access. The home directory and private development checkout stay closed.
 See [project access](PROJECTS.md) for examples.
 
+### Keep a folder closed
+
+To keep the agent out of a folder at every permission level, write its full path on a
+line of its own in `~/.hashgentic/closed-folders`:
+
+```text
+# Closed to HashGentic
+~/Documents/Private notes
+```
+
+The file is read when HashGentic starts, so restart after a change. A listed folder that
+is not found is reported. HashGentic does not start while a line is not a full path to a
+folder. The agent cannot open or change this file.
+
 Use `/web QUERY` to search with separate history and no local tools. Recognized web
 searches switch to this mode automatically. Name a local file or use `/project` to
 return to project work.

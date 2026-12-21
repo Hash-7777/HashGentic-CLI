@@ -3274,7 +3274,7 @@ impl Run {
         let deletes = !read && deletes_files(cmd);
         let installs = !read && installs_software(cmd);
         let first = cmd.split_whitespace().next().unwrap_or("").to_string();
-        let protected = cfg!(windows) || crate::denylist::source().is_some();
+        let protected = cfg!(windows) || crate::denylist::closed().is_some();
         let fenced = (protected || self.cfg.sandbox) && crate::sandbox::available();
         if protected && !fenced {
             return Err("Project commands require a filesystem sandbox.".into());

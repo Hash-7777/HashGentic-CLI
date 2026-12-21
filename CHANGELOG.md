@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Run and prove Node projects kept under your home folder on macOS. Sandboxed commands can look up the details of the folders above a project, and still cannot list or read them.
+- Keep folders closed to the agent at every permission level: write their paths in `~/.hashgentic/closed-folders`, one a line.
 
 ## 1.7.1 — 20 December 2026
 

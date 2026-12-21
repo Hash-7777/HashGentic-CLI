@@ -21,6 +21,8 @@
 // docs/SECURITY.md must keep describing it in exactly those terms.
 // ==============================================================
 
+use std::path::{Path, PathBuf};
+
 /// `path` with a leading `~` replaced by the home folder.
 pub fn expand_home(path: &str) -> String {
     let rest = match path.strip_prefix('~') {
@@ -385,19 +387,79 @@ fn windows_normalised(path: &str) -> String {
     path.to_lowercase().replace('/', "\\")
 }
 
-/// Returns `true` if the path is explicitly denied.
-///
-static SOURCE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+static CLOSED: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
 
-/// Register the private development checkout without opening it.
-pub fn protect_source() {
-    if let Some(home) = crate::ui::home_dir() {
-        let _ = SOURCE.set(home.join("Desktop").join("HashGentic"));
-    }
+/// The list of folders a person keeps closed, one path a line, beside the settings.
+pub fn closed_file() -> PathBuf {
+    crate::settings::home().join("closed-folders")
 }
 
-pub(crate) fn source() -> Option<&'static std::path::Path> {
-    SOURCE.get().map(|p| p.as_path())
+/// Closes the development checkout and every folder in the person's list, at
+/// every permission level. Returns what they should know about the list. A list
+/// that cannot be followed is an error, so no folder is left open unnoticed.
+pub fn close_folders() -> Result<Vec<String>, String> {
+    let file = closed_file();
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let listed = parse_closed(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    if let Some(p) = listed.iter().find(|p| p.exists() && !p.is_dir()) {
+        return Err(format!("{}: {} is not a folder", file.display(), p.display()));
+    }
+    let notes = listed
+        .iter()
+        .filter(|p| !p.exists())
+        .map(|p| format!("the closed folder {} was not found; check closed-folders", p.display()))
+        .collect();
+    let checkout = crate::ui::home_dir().map(|home| home.join("Desktop").join("HashGentic"));
+    let mut closed = Vec::new();
+    for path in checkout.into_iter().chain(listed) {
+        // Where a link leads is closed as well as its name.
+        let real = path.canonicalize().ok();
+        for p in std::iter::once(path).chain(real) {
+            if !closed.contains(&p) {
+                closed.push(p);
+            }
+        }
+    }
+    let _ = CLOSED.set(closed);
+    Ok(notes)
+}
+
+/// One path a line; blank lines and lines starting with `#` are skipped. A
+/// folder name may end with a space, so only the line ending is removed.
+fn parse_closed(text: &str) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    for (n, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let path: PathBuf = Path::new(&expand_home(line)).components().collect();
+        let plain = !path.components().any(|c| c == std::path::Component::ParentDir);
+        if !path.is_absolute() || path.parent().is_none() || !plain {
+            return Err(format!("line {} is not a full path to a folder", n + 1));
+        }
+        out.push(path);
+    }
+    Ok(out)
+}
+
+/// The closed folders, once the program has read them.
+pub(crate) fn closed() -> Option<&'static [PathBuf]> {
+    CLOSED.get().map(Vec::as_slice)
+}
+
+fn in_closed(path: &str, closed: &[PathBuf]) -> bool {
+    let shape = |p: &str| {
+        p.to_lowercase()
+            .replace('\\', "/")
+            .trim_start_matches("//?/")
+            .to_string()
+    };
+    let path = shape(path);
+    closed.iter().any(|c| within(&path, &shape(&c.to_string_lossy())))
 }
 
 fn within(path: &str, folder: &str) -> bool {
@@ -411,18 +473,15 @@ fn private_tree_has_a_component_boundary() {
     assert!(!within("/desktop/hashgentic-notes", "/desktop/hashgentic"));
 }
 
+/// Returns `true` if the path is explicitly denied.
+///
 /// Without regard to case, and with either slash, as the macOS and Windows
 /// file systems themselves treat names. Linux keeps cases apart, where this
 /// refuses a little more than it has to.
 pub fn is_path_denied(path: &str) -> bool {
     let expanded = expand_home(path);
     let unified = expanded.to_lowercase().replace('\\', "/");
-    if source().is_some_and(|root| {
-        within(
-            unified.trim_start_matches("//?/"),
-            &root.to_string_lossy().to_lowercase().replace('\\', "/"),
-        )
-    }) {
+    if closed().is_some_and(|closed| in_closed(&unified, closed)) {
         return true;
     }
     for prefix in BLOCKED_PATH_PREFIXES {
@@ -835,6 +894,35 @@ mod tests {
     use super::*;
 
     // ── Paths ────────────────────────────────────────────────────────────────
+
+    #[test]
+    #[cfg(unix)]
+    fn the_closed_list_keeps_names_whole_and_refuses_what_it_cannot_follow() {
+        let list = parse_closed("# mine\n\n/srv/Work \r\n/srv/with space/app/\n~/x\n").unwrap();
+        assert_eq!(list[0], PathBuf::from("/srv/Work "));
+        assert_eq!(list[1].to_str(), Some("/srv/with space/app"));
+        assert_eq!(list[2], PathBuf::from(expand_home("~/x")));
+        assert_eq!(list.len(), 3);
+        for bad in ["work", "./work", "/", "/srv/../etc", "ok\n/srv"] {
+            assert!(parse_closed(bad).unwrap_err().starts_with("line 1 "), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_closed_folder_covers_everything_in_it_and_nothing_beside_it() {
+        let closed = [PathBuf::from("/srv/Work /App"), PathBuf::from(r"\\?\C:\Code\App")];
+        for path in [
+            "/srv/Work /App",
+            "/srv/work /app/src/main.rs",
+            r"C:\code\app\x",
+            r"\\?\C:\Code\App",
+        ] {
+            assert!(in_closed(path, &closed), "{path}");
+        }
+        for path in ["/srv/Work ", "/srv/Work /App2", "/srv/Work/App", r"C:\Code"] {
+            assert!(!in_closed(path, &closed), "{path}");
+        }
+    }
 
     #[test]
     fn blocks_key_material_and_system_paths() {
