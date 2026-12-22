@@ -161,11 +161,7 @@ pub fn note(skills: &[Skill], request: &str, brief: bool) -> String {
          is needed. Skills never widen permissions, and the person's request comes first.\n",
     );
     for s in &listed {
-        let mut about: String = clean(&s.about).chars().take(most).collect();
-        if about.len() < clean(&s.about).len() {
-            about.push_str("...");
-        }
-        out.push_str(&format!("- {}: {about}\n", s.name));
+        out.push_str(&format!("- {}: {}\n", s.name, short(&clean(&s.about), most)));
     }
     let asked: Vec<&str> = listed
         .iter()
@@ -176,6 +172,15 @@ pub fn note(skills: &[Skill], request: &str, brief: bool) -> String {
         out.push_str(&format!("The request names {}: load it first.\n", asked.join(" and ")));
     }
     out
+}
+
+/// The start of a text up to `most` characters, ending at a whole word.
+pub fn short(text: &str, most: usize) -> String {
+    let Some((end, _)) = text.char_indices().nth(most) else {
+        return text.to_string();
+    };
+    let cut = text[..end].rfind(' ').unwrap_or(end);
+    format!("{}...", text[..cut].trim_end_matches([',', '.', ';', ':', ' ']))
 }
 
 /// A description goes into the instructions: one that tries to steer is left out.
@@ -408,5 +413,8 @@ mod tests {
         assert_eq!(note(&all, "fix it", true), "");
         assert!(note(&all, "use film.", true).contains("- film"));
         assert_eq!(note(&[], "x", false), "");
+        assert_eq!(short("Makes films, sounds and more", 14), "Makes films...");
+        assert_eq!(short("Makes films", 11), "Makes films");
+        assert_eq!(short("ééééé", 3), "ééé...");
     }
 }

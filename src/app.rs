@@ -1369,7 +1369,7 @@ impl App {
                 let project = self.project_open.then_some(self.cwd.as_path());
                 let rows: Vec<_> = crate::skills::find(project, crate::ui::home_dir().as_deref())
                     .into_iter()
-                    .map(|s| (s.name, s.about.chars().take(160).collect()))
+                    .map(|s| (s.name, crate::skills::short(&s.about, 150)))
                     .collect();
                 let more = if rows.is_empty() {
                     "No skills found. Put a folder with a SKILL.md in ~/.agents/skills, or in .agents/skills in the project."
