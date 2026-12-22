@@ -9,6 +9,7 @@ HashGentic is an open-source Rust coding agent for the terminal on macOS, Linux 
 | Install the CLI and pick a model | [Installation and first chat](INSTALL.md) |
 | Keep web research separate from files | [Projects and web search](PROJECTS.md) |
 | Continue an interrupted coding job | [Planning, verification and recovery](CODING.md) |
+| Teach it your way of working | [Skills](GUIDE.md#skills) |
 | Run one task from a script | [Headless mode and JSON events](AUTOMATION.md) |
 | Record a voiceover without a model server | [Offline narration](NARRATION.md) |
 
@@ -21,4 +22,4 @@ HashGentic is an open-source Rust coding agent for the terminal on macOS, Linux 
 - [Release history](../CHANGELOG.md)
 - [Report an issue](https://github.com/Hash-7777/HashGentic-CLI/issues)
 
-These guides describe the 1.7.1 command line. Check your installed version with `hashgentic --version`.
+These guides describe the 1.8.0 command line. Check your installed version with `hashgentic --version`.

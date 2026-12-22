@@ -125,7 +125,21 @@ The model sees the name and description of each skill, and loads the guide when 
 task matches. Name one to be sure, like `use $film-style for the intro`. A project's
 skill wins over one of yours with the same name. `/skills` lists what is there.
 
-A skill is written by others, so read one before you add it. Its guide is text for
+Try one in a project:
+
+```text
+skills/house-style/SKILL.md
+
+---
+name: house-style
+description: How we write and test code here
+---
+Every function gets a one-line docstring and a unittest.
+```
+
+Then ask `Bring cart.py in line. Use $house-style.`
+
+A skill is often written by others, so read one before you add it. Its guide is text for
 the model: commands and changes that follow from it ask, run in the sandbox and meet
 the blocklist like any other. On Windows, keep a skill with scripts inside the
 project, since commands there see only the project's folders.

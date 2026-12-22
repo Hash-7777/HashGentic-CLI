@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 — 22 December 2026
 
 - Use agent skills: folders with a `SKILL.md` in `.agents/skills` or `skills` in the project, or in `~/.agents/skills`. The model sees their names and descriptions and loads a guide when a task matches or when you name it. `/skills` lists them.
+- Keep a loaded guide until last when a long conversation is shortened.
 - Know more kinds of source files by their ending when a task names them.
 - Tell the model when you decline the internet for a command, so it does not look for another way to install something.
 - Run and prove Node projects kept under your home folder on macOS. Sandboxed commands can look up the details of the folders above a project, and still cannot list or read them.

@@ -17,9 +17,11 @@ Without `--json`, the answer goes to standard output and progress goes to standa
 | `proven` | `text` with the reported check |
 | `done` | `seconds` |
 
-Exit codes are `0` for completion, `1` for a run error and `2` for startup failure. Check test results independently before accepting changes. A completed response can report an unresolved task.
+Exit codes are `0` for completion, `1` for a run error and `2` for startup failure, such as an empty task, a missing folder or a closed one. A stopped run ends with `130` after Ctrl+C or `143` when the system ends it, and takes the commands it started with it. Check test results independently before accepting changes. A completed response can report an unresolved task.
 
 ## Permissions in scripts
+
+A provider that is too busy is asked again after 2, 5, 10 and 20 seconds. An empty balance ends the run at once.
 
 Unanswered approvals are declined. Use `--auto` only when the job may edit the selected project and run commands. `--allow-edits` selects the same mode. Project shell commands require the macOS sandbox, Linux bubblewrap or Windows AppContainer. Windows commands use cmd.exe and relative paths in an [isolated copy](PROJECTS.md#work-on-windows).
 

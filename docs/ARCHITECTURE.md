@@ -110,7 +110,10 @@ agent in `harness.rs` sends and waits for. The screen never calls the agent dire
    project test per revision counts. Output from a pipeline earns no test credit. New successful calls can also extend exploration. Plan updates
    alone never extend a run. A tracked change starts a fresh repeat count for commands.
    A stopped run is asked once more, without tools, to say what is done.
-   Cloud requests across the program are capped at 60 a minute and 6 at once.
+   Cloud requests across the program are capped at 60 a minute and 6 at once. A provider
+   that answers too busy before any text arrived is asked again up to four times.
+   A skill (`skills.rs`) is listed by name and description. Its guide loads only when the
+   model calls for it, and is the last tool output to give way in a long conversation.
 4. When **Prove with tests** is on, test-relevant project changes and explicit test requests
    use the local project's runner. Document and media changes alone skip the suite. Test
    fixtures still count as test-relevant. The agent reuses a recognized full project test result

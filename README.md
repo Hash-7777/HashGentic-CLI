@@ -4,7 +4,7 @@
 
 **Review the patch and run your tests in one terminal. Choose a local model or a cloud provider.**
 
-[**New in 1.7.1 · Safer prompts and honest test results**](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.7.1)
+[**New in 1.8.0 · Skills and a stronger sandbox**](https://github.com/Hash-7777/HashGentic-CLI/releases/tag/v1.8.0)
 
 <a href="https://github.com/Hash-7777/HashGentic-CLI/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Hash-7777/HashGentic-CLI?style=flat-square&amp;color=2d333b&amp;labelColor=373e47&amp;label=release"></a>
 <a href="https://github.com/Hash-7777/HashGentic-CLI/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Hash-7777/HashGentic-CLI/ci.yml?style=flat-square&amp;labelColor=373e47&amp;logo=githubactions&amp;logoColor=ffffff&amp;branch=main&amp;label=CI"></a>
@@ -14,7 +14,7 @@
 
 <img src="docs/assets/hero.svg" width="100%" alt="Two HashGentic terminal views showing a code change and the voice language and accent picker.">
 
-[Install](#quick-start) · [Downloads](#downloads) · [Coding](#code-you-can-review) · [Motion graphics](#motion-graphics) · [Offline voice](#offline-voice) · [Documentation](docs/README.md)
+[Install](#quick-start) · [Downloads](#downloads) · [Coding](#code-you-can-review) · [Skills](#skills) · [Motion graphics](#motion-graphics) · [Offline voice](#offline-voice) · [Documentation](docs/README.md)
 
 </div>
 
@@ -41,18 +41,12 @@ If the target is already on your path and reports the same or a newer stable ver
 Each [release](https://github.com/Hash-7777/HashGentic-CLI/releases/latest) includes one executable per download with all four [offline voices](#offline-voice) built in. The installers select the archive for your system and check its SHA-256 digest.
 
 <!-- release-downloads -->
-| System | Processor | 1.7.1 archive | Size |
-| --- | --- | --- | ---: |
-| Windows | x86-64 | [ZIP](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-windows.zip) | 82.72 MB |
-| macOS | Apple silicon | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-macos-arm64.tar.gz) | 81.73 MB |
-| macOS | Intel | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-macos-x86_64.tar.gz) | 82.03 MB |
-| Linux | x86-64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-linux-x86_64.tar.gz) | 82.36 MB |
-| Linux | ARM64 | [TAR.GZ](https://github.com/Hash-7777/HashGentic-CLI/releases/download/v1.7.1/hashgentic-v1.7.1-linux-arm64.tar.gz) | 81.42 MB |
+[Choose the latest archive for your operating system and processor](https://github.com/Hash-7777/HashGentic-CLI/releases/latest).
 <!-- /release-downloads -->
 
-Sizes use decimal MB. Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
+Unsure which Mac you have? Open **About This Mac** and look for **Chip** or **Processor**. On Linux, run `uname -m`. Choose ARM64 for `aarch64`.
 
-The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.7.1.md) for manual installation.
+The binaries are unsigned and macOS builds are unnotarized. See the [release notes](docs/release-notes/v1.8.0.md) for manual installation.
 
 ### First chat
 
@@ -101,6 +95,14 @@ For headless project work, pass the folder explicitly with `-C PATH`. This examp
 ```sh
 hashgentic -C . -p "Review the checkout tests and list missing edge cases."
 ```
+
+## Skills
+
+> Bring cart.py in line. Use $house-style.
+
+A skill is a folder with a `SKILL.md` that teaches one kind of work, in the open format many agents share. Put it in `skills/` or `.agents/skills/` in a project, or in `~/.agents/skills/` for every project. The model sees each name and description, and loads the guide when a task matches or when you name it. Type `/skills` to list them.
+
+A guide is text for the model and grants nothing. Commands and edits that follow from it keep your permission level, the blocklist and the sandbox. [Write your first skill](docs/GUIDE.md#skills)
 
 ## Motion graphics
 
