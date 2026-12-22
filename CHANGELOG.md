@@ -15,6 +15,7 @@
 - Keep the project open for a headless task that names a server on your own computer, such as `http://localhost:3000`. A headless run with an empty task, a file in place of a folder or a closed folder stops with a clear message.
 - Keep the project open when a task names a source file to change and also holds a web link. Such a task was taken for a web request.
 - Let a reply hold code with equal lines. Four equal lines were taken for a model going in circles, and the reply was cut.
+- Accept a headless task that begins with a dash, such as a list or pasted output.
 - Ask a busy provider again after a short wait, up to four times, in place of ending the task.
 - Offer to run a check again with the network when a test needs a server of its own and **Network for commands** is ask. Otherwise say why it cannot run.
 - Check Python projects with the runner their tests use, and with the Python that is installed.

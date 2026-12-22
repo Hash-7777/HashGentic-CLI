@@ -56,11 +56,15 @@ fn provider(first: &'static str, message: &'static str) -> (String, Arc<AtomicUs
 }
 
 fn run(name: &str, url: &str) -> std::process::Output {
+    ask(name, url, "Say how it is.")
+}
+
+fn ask(name: &str, url: &str, task: &str) -> std::process::Output {
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("project")).unwrap();
     Command::new(env!("CARGO_BIN_EXE_hashgentic"))
-        .args(["-v", "-m", "lmstudio/stand-in", "-p", "Say how it is.", "-C"])
+        .args(["-v", "-m", "lmstudio/stand-in", "-p", task, "-C"])
         .arg(root.join("project"))
         .env("HASHGENTIC_HOME", root.join("home"))
         .env("LMSTUDIO_URL", url)
@@ -87,4 +91,16 @@ fn an_empty_balance_ends_the_task_at_once() {
     assert!(!out.status.success(), "{text}");
     assert!(text.contains("Insufficient Balance"), "{text}");
     assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_task_may_begin_with_a_dash() {
+    for (name, task) in [("list", "- say how it is\n- and stop"), ("output", "-----\nError: x")] {
+        let (url, _) = provider("503 Service Unavailable", "Busy");
+        let out = ask(name, &url, task);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let out = ask("option", "http://127.0.0.1:9/v1", "--json");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("right after -p"));
 }

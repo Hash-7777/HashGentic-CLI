@@ -27,6 +27,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::unbounded_channel;
 
+/// A task may begin with a dash, as a list or pasted output does. A lone word
+/// with one is an option written in the wrong place.
+fn task_text(text: &str) -> Result<String, String> {
+    if text.starts_with('-') && !text.trim().contains(char::is_whitespace) {
+        return Err(format!("give the task right after -p, before {text}"));
+    }
+    Ok(text.to_string())
+}
+
 #[derive(Parser)]
 #[command(
     name = "hashgentic",
@@ -49,7 +58,7 @@ struct Args {
     #[arg(long)]
     no_color: bool,
     /// Run one task without the screen and print the answer (headless).
-    #[arg(short = 'p', long = "print", value_name = "TASK")]
+    #[arg(short = 'p', long = "print", value_name = "TASK", allow_hyphen_values = true, value_parser = task_text)]
     print: Option<String>,
     /// The model for this run, like ollama/qwen2.5-coder:7b.
     #[arg(short = 'm', long)]
