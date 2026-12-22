@@ -120,6 +120,15 @@ const TOOLS: &[&str] = &[
     ".rbenv/versions",
 ];
 
+/// The person's own git settings, such as the name on a commit: read, never
+/// written. Saved git passwords are in a file of their own, which stays closed.
+const GIT_SETTINGS: &[&str] = &[
+    ".gitconfig",
+    ".config/git/config",
+    ".config/git/ignore",
+    ".config/git/attributes",
+];
+
 /// What only the agent's commands lose on macOS: starting apps and steering
 /// them (they run outside the sandbox), saved preferences, the clipboard, and
 /// the sockets of container services and terminal sessions.
@@ -350,7 +359,8 @@ fn git_rules(repositories: &[Repository]) -> Vec<String> {
 /// tool. Programs that resolve a real path look at each of these by name. Private places are left
 /// out, even as parents of a project.
 fn parents_in_home(home: &Path, roots: &[PathBuf], closed: &[PathBuf]) -> Vec<PathBuf> {
-    let tools: Vec<PathBuf> = TOOLS.iter().map(|t| home.join(t)).filter(|t| t.exists()).collect();
+    let read = TOOLS.iter().chain(GIT_SETTINGS);
+    let tools: Vec<PathBuf> = read.map(|t| home.join(t)).filter(|t| t.exists()).collect();
     let mut out: Vec<PathBuf> = Vec::new();
     let above = roots
         .iter()
@@ -412,6 +422,7 @@ fn macos_profile_with(home: &Path, roots: &[PathBuf], net: Net, closed: Option<&
                 .map(|c| format!("(subpath {})", quoted(&c.to_string_lossy()))),
         );
         let mut readable = writable.clone();
+        readable.extend(GIT_SETTINGS.iter().map(|f| format!("(literal {})", quoted(&under(f)))));
         for dir in TOOLS {
             readable.push(format!("(subpath {})", quoted(&under(dir))));
         }
@@ -863,7 +874,8 @@ mod tests {
         assert!(p.contains("(subpath \"/Users/x/.ssh\")"));
         assert!(p.contains("(literal \"/Users/x/.zshrc\")"));
         assert!(p.contains("(subpath \"/Users/x/proj\")"));
-        assert!(p.contains("/Users/x/proj/.git/hooks"));
+        // Windows joins folder names its own way and never uses this profile.
+        assert!(cfg!(windows) || p.contains("/Users/x/proj/.git/hooks"));
         assert!(p.contains("(deny network*)"));
         assert!(!macos_profile(Path::new("/Users/x"), &[PathBuf::from("/p")], Net::On).contains("network"));
     }
@@ -1176,12 +1188,18 @@ mod tests {
             std::fs::create_dir_all(tool.join("lib")).unwrap();
             std::fs::create_dir_all(home.join(".bun/bin")).unwrap();
             std::fs::write(home.join(".nvm/private.txt"), "private").unwrap();
+            std::fs::create_dir_all(home.join(".config/git")).unwrap();
+            std::fs::write(home.join(".gitconfig"), "[user]\n\tname = From Home\n").unwrap();
+            std::fs::write(home.join(".config/git/ignore"), "*.tmp\n").unwrap();
+            std::fs::write(home.join(".config/git/credentials"), "private").unwrap();
             std::fs::write(tool.join("lib/tool.sh"), "echo tool-ran\n").unwrap();
             std::os::unix::fs::symlink("../lib/tool.sh", tool.join("bin/tool")).unwrap();
             let profile = macos_profile_with(&home, std::slice::from_ref(&root), Net::Off, Some(&[]));
             let run = |line: String| {
                 let out = std::process::Command::new("/usr/bin/sandbox-exec")
                     .args(["-p", &profile, "/bin/sh", "-c", &line])
+                    .env("HOME", &home)
+                    .env_remove("XDG_CONFIG_HOME")
                     .current_dir(&root)
                     .output()
                     .unwrap();
@@ -1192,8 +1210,11 @@ mod tests {
                 "sh '{at}/.nvm/versions/node/v1/bin/tool'; stat -f %N '{at}/.nvm'"
             ));
             assert!(out.contains("tool-ran") && !out.contains("not permitted"), "{out}");
+            assert_eq!(run("git config --global user.name".into()).trim(), "From Home");
             for line in [
                 format!("cat '{at}/.nvm/private.txt'"),
+                format!("cat '{at}/.config/git/credentials'"),
+                format!("echo x >> '{at}/.gitconfig'"),
                 format!("ls '{at}/.nvm'"),
                 format!("echo x > '{at}/.nvm/versions/node/v1/lib/tool.sh'"),
                 format!("echo x > '{at}/.bun/bin/x'"),

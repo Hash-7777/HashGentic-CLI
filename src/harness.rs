@@ -541,6 +541,27 @@ pub fn project_allowed(root: &Path) -> bool {
         && !crate::denylist::is_path_denied(&root.to_string_lossy())
 }
 
+/// Whether the text holds a web address other than one of this computer, such
+/// as a development server's.
+fn names_web_address(lower: &str) -> bool {
+    lower
+        .match_indices("://")
+        .filter(|(i, _)| lower[..*i].ends_with("http") || lower[..*i].ends_with("https"))
+        .any(|(i, mark)| {
+            let rest = &lower[i + mark.len()..];
+            let end = rest.find(|c: char| c.is_whitespace() || "/?#\"'`<>,;".contains(c));
+            let place = rest[..end.unwrap_or(rest.len())].trim_end_matches(['.', ')']);
+            let host = match place.strip_prefix('[') {
+                Some(v6) => v6.split(']').next().unwrap_or(v6),
+                None => place.split(':').next().unwrap_or(place),
+            };
+            let own = matches!(host, "localhost" | "0.0.0.0" | "::1")
+                || host.ends_with(".localhost")
+                || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback());
+            place.contains('@') || !own
+        })
+}
+
 pub fn web_request(text: &str) -> bool {
     let lower = text.to_lowercase();
     let words = lower
@@ -553,8 +574,7 @@ pub fn web_request(text: &str) -> bool {
             .iter()
             .any(|q| words.contains(q))
             && !crate::access::local_request(text))
-        || lower.contains("https://")
-        || lower.contains("http://")
+        || names_web_address(&lower)
         || words
             .split_whitespace()
             .any(|w| matches!(w, "google" | "googling" | "online" | "internet"))
@@ -3465,7 +3485,7 @@ impl Run {
                 return Err("plan only is on: only commands that read are run".into());
             }
             let action = if deletes {
-                "Delete for good? This command removes files."
+                "Delete for good? This command removes files or unsaved work."
             } else if installs {
                 "Install or remove software on this computer?"
             } else if unfenced_needs_yes {
@@ -5336,6 +5356,22 @@ mod tests {
             assert!(web_request(q));
         }
         assert!(!web_request("build a web app and run tests"));
+        for q in [
+            "start it and fetch http://127.0.0.1:8765/index.html",
+            "open http://localhost:3000.",
+            "test (http://[::1]:80/x) and http://app.localhost",
+        ] {
+            assert!(!web_request(q), "{q}");
+        }
+        for q in [
+            "read https://example.com",
+            "http://localhost.example.com",
+            "http://localhost@example.com/",
+            "compare http://localhost:3000 with https://example.com",
+            "http://",
+        ] {
+            assert!(web_request(q), "{q}");
+        }
         assert!(web_request("search for example.com"));
         assert!(web_request("look it up"));
         assert!(web_request("look it up online for the project"));

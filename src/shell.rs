@@ -167,16 +167,17 @@ pub(crate) async fn run_process(
     };
     #[cfg(unix)]
     let mut group = Group::new(child.id());
-    let mut out = child.stdout.take().expect("piped");
-    let mut err = child.stderr.take().expect("piped");
-    let (a, b) = (std::sync::Mutex::new(Vec::new()), std::sync::Mutex::new(Vec::new()));
+    let out = child.stdout.take().expect("piped");
+    let err = child.stderr.take().expect("piped");
+    let (a, b) = (Kept::default(), Kept::default());
+    // Read apart from the wait, and to the very end: a server left running
+    // would fail on its next line of log if nobody took its output.
+    let readers = (
+        tokio::spawn(read_capped(out, last.clone(), a.clone())),
+        tokio::spawn(read_capped(err, last.clone(), b.clone())),
+    );
     let work = async {
-        let reading = async {
-            tokio::join!(
-                read_capped(&mut out, last.clone(), &a),
-                read_capped(&mut err, last.clone(), &b)
-            )
-        };
+        let reading = async { tokio::join!(readers.0, readers.1) };
         tokio::pin!(reading);
         let (status, open) = tokio::select! {
             _ = &mut reading => (child.wait().await, false),
@@ -185,7 +186,7 @@ pub(crate) async fn run_process(
                 (status, open)
             }
         };
-        let taken = |m: &std::sync::Mutex<Vec<u8>>| std::mem::take(&mut *m.lock().unwrap_or_else(|e| e.into_inner()));
+        let taken = |m: &Kept| std::mem::take(&mut *m.lock().unwrap_or_else(|e| e.into_inner()));
         let (a, b) = (taken(&a), taken(&b));
         let mut text = String::from_utf8_lossy(&a).to_string();
         if !b.is_empty() {
@@ -225,12 +226,14 @@ pub(crate) async fn run_process(
     }
 }
 
+type Kept = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+
 /// Reads a stream to its end, keeping at most [`MOST_OUTPUT`] bytes. The rest
 /// is read and dropped, so a chatty command never stalls on a full pipe.
 async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
-    r: &mut R,
+    mut r: R,
     last: Option<std::sync::Arc<std::sync::Mutex<String>>>,
-    kept: &std::sync::Mutex<Vec<u8>>,
+    kept: Kept,
 ) {
     let mut buf = [0u8; 8192];
     loop {

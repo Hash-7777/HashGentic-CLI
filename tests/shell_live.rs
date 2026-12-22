@@ -32,3 +32,16 @@ async fn a_command_past_its_time_ends_with_everything_it_started() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert!(!late.exists());
 }
+
+#[tokio::test]
+async fn a_program_left_running_can_keep_printing() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-printing");
+    std::fs::create_dir_all(&dir).unwrap();
+    let alive = dir.join("alive.txt");
+    let _ = std::fs::remove_file(&alive);
+    let line = "(sleep 3; echo log line && echo log line >&2 && echo yes > alive.txt) & echo started";
+    let (out, code) = run(line, &dir, Duration::from_secs(10)).await;
+    assert!(code == 0 && out.contains("still running"), "{out}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(alive.exists());
+}

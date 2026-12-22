@@ -153,6 +153,10 @@ async fn main() {
     }
     let launch_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let cwd = match args.folder.as_ref().map(|p| p.canonicalize()) {
+        Some(Ok(p)) if !p.is_dir() => {
+            eprintln!("hashgentic: {} is not a folder", p.display());
+            std::process::exit(2);
+        }
         Some(Ok(p)) => p,
         Some(Err(e)) => {
             eprintln!("hashgentic: cannot open that folder: {e}");
@@ -205,6 +209,17 @@ async fn main() {
     if let Some(task) = args.print.clone() {
         for note in &closed_notes {
             eprintln!("hashgentic: {note}");
+        }
+        if task.trim().is_empty() {
+            eprintln!("hashgentic: the task is empty");
+            std::process::exit(2);
+        }
+        if args.folder.is_some() && !hashgentic::harness::project_allowed(&cwd) {
+            eprintln!("hashgentic: {} stays closed; choose a project folder", cwd.display());
+            std::process::exit(2);
+        }
+        if args.folder.is_some() && hashgentic::harness::web_request(&task) {
+            eprintln!("hashgentic: this reads as a web request, so the project stays closed for it");
         }
         let opts = hashgentic::headless::Options {
             project: args.folder.is_some(),
