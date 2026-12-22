@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 150" width="1280" height="150" role="img" aria-label="20 changes, 31 new tests, 394 tests passing, 3 systems checked" font-family="Arial,Helvetica,sans-serif">
+  <defs>
+    <linearGradient id="gold" x2=".7" y2="1"><stop stop-color="#fff0ca"/><stop offset="1" stop-color="#d8a65e"/></linearGradient>
+  </defs>
+  <rect width="1280" height="150" fill="#0b0d10" rx="21"/>
+  <path stroke="#453928" d="M320 28V122M640 28V122M960 28V122"/>
+  <path fill="#e6bc7b" d="M320 69l5 6-5 6-5-6zM640 69l5 6-5 6-5-6zM960 69l5 6-5 6-5-6z"/>
+  <g text-anchor="middle" font-size="55" font-weight="700" fill="url(#gold)">
+    <text x="160" y="78">20</text><text x="480" y="78">31</text><text x="800" y="78">394</text><text x="1120" y="78">3</text>
+  </g>
+  <g text-anchor="middle" font-size="22" fill="#d3ccbf">
+    <text x="160" y="116">changes</text><text x="480" y="116">new tests</text><text x="800" y="116">tests passing</text><text x="1120" y="116">systems checked</text>
+  </g>
+</svg>

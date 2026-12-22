@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-labelledby="title desc" font-family="Arial,Helvetica,sans-serif">
+  <title id="title">HashGentic 1.8.0 | Add skills. Keep control.</title>
+  <desc id="desc">Three gold tiles for code, sound and film above a terminal. HashGentic loads a skill named house-style, changes a file and proves it with a passing test run.</desc>
+  <defs>
+    <radialGradient id="light" cx=".72" cy=".27" r=".66">
+      <stop stop-color="#4a3217"/><stop offset=".48" stop-color="#1d1812"/><stop offset="1" stop-color="#080a0d"/>
+    </radialGradient>
+    <linearGradient id="gold" x2=".85" y2=".7">
+      <stop stop-color="#cf934c"/><stop offset=".29" stop-color="#ffe3a3"/><stop offset=".52" stop-color="#fff3cc"/><stop offset=".85" stop-color="#e7b362"/><stop offset="1" stop-color="#b07c34"/>
+    </linearGradient>
+    <linearGradient id="side" x2="1" y2=".18">
+      <stop stop-color="#533517"/><stop offset=".1" stop-color="#b57b33"/><stop offset=".32" stop-color="#79501d"/><stop offset=".88" stop-color="#cd913f"/><stop offset="1" stop-color="#6d451e"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".9" y2="1">
+      <stop stop-color="#f1c875"/><stop offset=".45" stop-color="#775634"/><stop offset="1" stop-color="#54452f"/>
+    </linearGradient>
+    <linearGradient id="panel" x2=".1" y2="1"><stop stop-color="#21201e"/><stop offset="1" stop-color="#0b0d10"/></linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#fce3ae" opacity=".08"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1280" height="420" rx="25"/></clipPath>
+    <style>
+      .mono{font-family:Menlo,Consolas,"Liberation Mono",monospace}
+      @media (prefers-reduced-motion:no-preference){
+        .beam{animation:travel 5s linear infinite}
+        .key{animation:press 5s ease-in-out infinite}
+        .proof{animation:shine 5s ease-in-out infinite}
+        @keyframes travel{to{stroke-dashoffset:-800}}
+        @keyframes press{0%,21%,31%,100%{transform:translateY(0)}26%{transform:translateY(6px)}}
+        @keyframes shine{0%,100%{opacity:1}34%{opacity:.56}55%{opacity:1}}
+      }
+    </style>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="420" fill="url(#light)"/>
+    <rect width="1280" height="420" fill="url(#grid)"/>
+    <g fill="none" stroke-linecap="round">
+      <path d="M588 106H752M1106 106H1310M580 85H675C712 85 715 45 753 45H790M1136 84H1160L1200 44H1300" stroke="#eabf78" opacity=".28" stroke-width="2"/>
+      <path d="M588 106H752M1106 106H1310" stroke="#fbe1a2" stroke-width="3" stroke-dasharray="45 355" class="beam"/>
+      <circle cx="586" cy="106" r="5" stroke="#bc9053" stroke-width="2"/>
+    </g>
+    <g transform="translate(64 0)">
+      <path d="M13 46L7 76M26 46L20 76M2 56H33M0 67H31" stroke="url(#gold)" stroke-width="5"/>
+      <text x="49" y="70" fill="#f4d396" font-size="22" letter-spacing="3" class="mono">HASHGENTIC / 1.8.0</text>
+      <g font-weight="700" font-size="77" letter-spacing="-3.4">
+        <text y="174" fill="#fffaf0">Add skills.</text>
+        <text y="256" fill="url(#gold)">Keep control.</text>
+      </g>
+      <text x="3" y="313" fill="#e3dacb" font-size="26">Guides it can load. A stronger sandbox.</text>
+      <text x="3" y="367" fill="#aea89f" class="mono" font-size="18" letter-spacing="2">MACOS  /  LINUX  /  WINDOWS</text>
+    </g>
+    <g transform="translate(776 35) skewX(-9)">
+      <rect x="0" y="14" width="96" height="93" rx="19" fill="url(#side)"/>
+      <g>
+        <rect x="0" width="96" height="93" rx="19" fill="url(#gold)" stroke="#ffe8ba" stroke-width="2"/>
+        <rect x="7" y="7" width="82" height="79" rx="14" stroke="#a77639" fill="none" opacity=".52"/>
+        <g transform="translate(48 46)" fill="none" stroke="#43290e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M-11 -13L-24 0L-11 13M11 -13L24 0L11 13M5 -19L-5 19"/></g>
+      </g>
+      <rect x="118" y="14" width="96" height="93" rx="19" fill="url(#side)"/>
+      <g class="key">
+        <rect x="118" width="96" height="93" rx="19" fill="url(#gold)" stroke="#ffe8ba" stroke-width="2"/>
+        <rect x="125" y="7" width="82" height="79" rx="14" stroke="#a77639" fill="none" opacity=".52"/>
+        <g transform="translate(166 46)" fill="none" stroke="#43290e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M-26 -5V5M-13 -15V15M0 -23V23M13 -12V12M26 -5V5"/></g>
+      </g>
+      <rect x="236" y="14" width="96" height="93" rx="19" fill="url(#side)"/>
+      <g>
+        <rect x="236" width="96" height="93" rx="19" fill="url(#gold)" stroke="#ffe8ba" stroke-width="2"/>
+        <rect x="243" y="7" width="82" height="79" rx="14" stroke="#a77639" fill="none" opacity=".52"/>
+        <g transform="translate(284 46)" fill="none" stroke="#43290e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><rect x="-25" y="-19" width="50" height="38" rx="6"/><path d="M-7 -9L10 0L-7 9Z"/></g>
+      </g>
+    </g>
+    <g transform="translate(657 171)" class="mono" font-size="19">
+      <rect width="561" height="209" rx="18" fill="url(#panel)" stroke="url(#edge)" stroke-width="2"/>
+      <text x="26" y="35" font-size="16" fill="#efd39c" letter-spacing="2">USE $HOUSE-STYLE</text>
+      <text x="535" y="35" font-size="16" fill="#cac1b0" text-anchor="end">auto</text>
+      <path d="M26 54H535" stroke="#524638"/>
+      <text x="26" y="87" fill="#c3baa9">reading</text><text x="151" y="87" fill="#f6f3ec">skill house-style</text>
+      <text x="535" y="87" fill="#a7e6bc" text-anchor="end">loaded</text>
+      <text x="26" y="120" fill="#c3baa9">changing</text><text x="151" y="120" fill="#f6f3ec">cart.py</text>
+      <g class="proof"><text x="26" y="172" fill="#f3d297">[ proven ]</text><text x="164" y="172" fill="#d9d6cf">python3 -m unittest passed</text></g>
+    </g>
+  </g>
+</svg>
