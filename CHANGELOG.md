@@ -4,6 +4,12 @@
 
 - Run and prove Node projects kept under your home folder on macOS. Sandboxed commands can look up the details of the folders above a project, and still cannot list or read them.
 - Keep folders closed to the agent at every permission level: write their paths in `~/.hashgentic/closed-folders`, one a line.
+- Harden the command sandbox, the check for commands that only read, and the blocklist.
+- Keep the API keys HashGentic reads from the environment out of agent commands. A project test that needs one of them has to get it another way.
+- Ask before `git` commands that discard uncommitted work.
+- Run commands such as `cat file | shasum` and `make || python3 fallback.py`, which were refused by mistake.
+- Return as soon as a command finishes when it leaves a program running in the background, and end everything a command started when it runs out of time or is stopped.
+- Run Node, Python and Ruby installed by a version manager in your home folder on macOS.
 
 ## 1.7.1 — 20 December 2026
 

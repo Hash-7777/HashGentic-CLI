@@ -3,7 +3,7 @@
 //! On Linux they run only when bubblewrap works on the machine.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use hashgentic::sandbox::{available, command, Net};
+use hashgentic::sandbox::{agent_command, available, command, missing_git_files, put_aside, Net};
 use std::path::PathBuf;
 
 fn root(name: &str) -> PathBuf {
@@ -78,4 +78,100 @@ async fn git_hooks_stay_closed() {
         .unwrap();
     assert!(!out.success());
     assert!(!r.join(".git/hooks/pre-commit").exists());
+}
+
+#[tokio::test]
+async fn what_git_runs_cannot_be_swapped() {
+    if !available() {
+        return;
+    }
+    let r = root("git-orders");
+    let git = |at: &std::path::Path, args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .args(args)
+            .current_dir(at)
+            .status()
+            .unwrap();
+        assert!(done.success(), "{args:?}");
+    };
+    let inner = r.join("packages/inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    for at in [&r, &inner] {
+        git(at, &["init", "-q"]);
+        for (k, v) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git(at, &["config", k, v]);
+        }
+    }
+    let agent = async |line: &str| {
+        let out = agent_command(line, std::slice::from_ref(&r), &r, Net::Off)
+            .unwrap()
+            .output()
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).to_string();
+        (out.status.success(), text)
+    };
+    for line in [
+        "mv .git moved",
+        "echo x >> .git/config",
+        "echo x > .git/hooks/pre-commit",
+        "echo x >> packages/inner/.git/config",
+        "mv packages/inner packages/other",
+        "mv packages other",
+    ] {
+        let (ok, out) = agent(line).await;
+        assert!(!ok, "{line}: {out}");
+    }
+    let line = "echo a > a.txt && git add a.txt && git commit -q -m first && git checkout -q -b topic";
+    let (ok, out) = agent(line).await;
+    assert!(ok, "{out}");
+    // Refused at once on macOS, put aside after the command on Linux.
+    let missing = missing_git_files(std::slice::from_ref(&r));
+    agent("echo elsewhere > .git/commondir").await;
+    put_aside(&missing);
+    assert!(!r.join(".git/commondir").exists());
+    git(&r, &["status", "--short"]);
+}
+
+#[tokio::test]
+async fn keys_in_the_environment_stay_out_of_agent_commands() {
+    if !available() {
+        return;
+    }
+    let r = root("keys");
+    let c = agent_command("true", std::slice::from_ref(&r), &r, Net::Off).unwrap();
+    let removed: Vec<_> = c
+        .as_std()
+        .get_envs()
+        .filter(|(_, v)| v.is_none())
+        .map(|(k, _)| k)
+        .collect();
+    for name in hashgentic::keys::env_names() {
+        assert!(removed.iter().any(|k| **k == *name), "{name}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn services_that_start_programs_are_closed() {
+    use std::os::unix::fs::FileTypeExt;
+    let users = std::fs::read_dir("/run/user")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|u| u.path().join("bus"));
+    for socket in users.chain([PathBuf::from("/run/docker.sock")]) {
+        if !socket.symlink_metadata().is_ok_and(|m| m.file_type().is_socket()) {
+            continue;
+        }
+        let line = format!("test ! -S '{}' && echo closed", socket.display());
+        if let Some((code, out)) = run("services", &line, Net::On).await {
+            assert_eq!((code, out.trim()), (0, "closed"), "{}", socket.display());
+            eprintln!("closed: {}", socket.display());
+        }
+    }
 }

@@ -23,6 +23,16 @@ pub fn env_name(provider: &str) -> String {
     }
 }
 
+/// Every environment variable HashGentic takes a key from.
+pub fn env_names() -> Vec<String> {
+    crate::model::CLOUD
+        .iter()
+        .map(|c| c.0)
+        .chain(["tavily", "brave"])
+        .map(env_name)
+        .collect()
+}
+
 impl Keys {
     pub fn load() -> Keys {
         let mut map = BTreeMap::new();

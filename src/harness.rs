@@ -1049,20 +1049,50 @@ pub fn deletes_files(command: &str) -> bool {
         "remove-item",
         "ri",
     ];
+    // Programs that start another one, named after options of their own.
+    const STARTERS: &[&str] = &[
+        "xargs", "find", "env", "nice", "timeout", "gtimeout", "parallel", "watch",
+    ];
     command
-        .split(['|', ';', '&', '\n'])
+        .replace("$(", ";")
+        .split(['|', ';', '&', '\n', '`'])
         .flat_map(|seg| {
             let words: Vec<String> = seg
                 .split_whitespace()
-                .map(|w| w.trim_matches(['"', '\'', '(', ')']).to_lowercase())
+                .map(|w| {
+                    let w: String = w.chars().filter(|c| !matches!(c, '"' | '\'')).collect();
+                    let w = w.trim_matches(['(', ')', '{', '}']).to_lowercase();
+                    // A Unix shell drops a backslash inside a name.
+                    if cfg!(windows) || w.contains(":\\") {
+                        w
+                    } else {
+                        w.replace('\\', "")
+                    }
+                })
+                .filter(|w| !w.is_empty())
                 .collect();
             let first = words
                 .iter()
                 .position(|w| {
                     !matches!(
                         w.as_str(),
-                        "sudo" | "command" | "builtin" | "exec" | "xargs" | "nohup" | "time" | "env"
-                    )
+                        "sudo"
+                            | "command"
+                            | "builtin"
+                            | "exec"
+                            | "xargs"
+                            | "nohup"
+                            | "time"
+                            | "env"
+                            | "then"
+                            | "do"
+                            | "else"
+                            | "if"
+                            | "while"
+                            | "until"
+                            | "!"
+                            | "eval"
+                    ) && (!w.contains('=') || w.starts_with('-'))
                 })
                 .map(|i| words[i..].to_vec())
                 .unwrap_or_default();
@@ -1072,16 +1102,29 @@ pub fn deletes_files(command: &str) -> bool {
             let Some(head) = w.first() else { return false };
             let name = head.rsplit(['/', '\\']).next().unwrap_or(head);
             let has = |x: &str| w.iter().skip(1).any(|a| a == x);
+            let deleter = |x: &String| DELETERS.contains(&x.rsplit(['/', '\\']).next().unwrap_or(x));
+            let git = || w.iter().skip(1).find(|x| !x.starts_with('-')).map(String::as_str);
             DELETERS.contains(&name)
+                || ((STARTERS.contains(&name) || name.starts_with('-')) && w.iter().any(deleter))
                 || (name == "find" && w.iter().any(|x| x == "-delete"))
-                || (name == "git" && w.get(1).is_some_and(|x| x == "clean"))
+                || (name == "rsync" && w.iter().any(|x| x.starts_with("--del")))
+                // Work that was never committed has no undo either.
+                || (name == "git" && match git() {
+                    Some("clean") => true,
+                    Some("reset") => has("--hard"),
+                    Some("checkout") => has("--") || has(".") || has("-f") || has("--force"),
+                    Some("switch") => has("-f") || has("--force") || has("--discard-changes"),
+                    Some("restore") => !has("--staged") || has("--worktree"),
+                    Some("stash") => has("drop") || has("clear"),
+                    _ => false,
+                })
                 || (name == "tmutil" && w.get(1).is_some_and(|x| x.starts_with("delete") || x.starts_with("thin")))
                 || name == "clear-recyclebin"
                 || (matches!(name, "docker" | "podman" | "brew" | "npm" | "yarn" | "pnpm" | "pip" | "pip3")
                     && (has("prune") || has("cleanup") || has("purge") || has("clean")))
                 // A shell given a command line: what it runs is judged too.
                 || (matches!(name, "sh" | "bash" | "zsh" | "dash" | "cmd" | "cmd.exe" | "powershell" | "pwsh")
-                    && w.iter().position(|x| matches!(x.as_str(), "-c" | "/c" | "-command"))
+                    && w.iter().position(|x| matches!(x.as_str(), "-c" | "/c" | "-command" | "-lc" | "-ic"))
                         .is_some_and(|i| deletes_files(&w[i + 1..].join(" "))))
         })
 }
@@ -1094,6 +1137,122 @@ pub fn asks_person(answer: &str) -> bool {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .is_some_and(|l| l.trim_end_matches(['*', '_', ')']).ends_with('?'))
+}
+
+/// The words of one command as the program gets them, without the quotes and
+/// backslashes the shell drops. `None` when the shell would put something else
+/// in their place, so what the program gets is not known.
+fn plain_words(segment: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    let mut chars = segment.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if q == c => quote = None,
+            (Some('\''), c) => word.get_or_insert_default().push(c),
+            (_, '$') => return None,
+            (_, '%' | '^') if cfg!(windows) => return None,
+            (_, '\\') if !cfg!(windows) => word.get_or_insert_default().push(chars.next()?),
+            (Some(_), c) => word.get_or_insert_default().push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (None, '{') => return None,
+            // A file can be named like an option, and a pattern that opens a
+            // word can turn into its name.
+            (None, '*' | '?' | '[') if word.is_none() => return None,
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            (None, c) => word.get_or_insert_default().push(c),
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    words.extend(word);
+    Some(words)
+}
+
+/// Whether a reading program is asked only to read: a few of them also have
+/// options that write, delete or start another program.
+fn only_reading_options(program: &str, segment: &str) -> bool {
+    const FIND: &[&str] = &[
+        "-name",
+        "-iname",
+        "-path",
+        "-ipath",
+        "-wholename",
+        "-iwholename",
+        "-regex",
+        "-iregex",
+        "-regextype",
+        "-type",
+        "-xtype",
+        "-size",
+        "-empty",
+        "-newer",
+        "-newermt",
+        "-mtime",
+        "-mmin",
+        "-atime",
+        "-amin",
+        "-ctime",
+        "-cmin",
+        "-maxdepth",
+        "-mindepth",
+        "-depth",
+        "-print",
+        "-print0",
+        "-printf",
+        "-prune",
+        "-quit",
+        "-ls",
+        "-not",
+        "-a",
+        "-and",
+        "-o",
+        "-or",
+        "-user",
+        "-group",
+        "-perm",
+        "-links",
+        "-inum",
+        "-samefile",
+        "-readable",
+        "-writable",
+        "-executable",
+        "-true",
+        "-false",
+        "-daystart",
+        "-follow",
+        "-xdev",
+        "-mount",
+        "-L",
+        "-H",
+        "-P",
+        "-E",
+        "-x",
+    ];
+    if !matches!(program, "find" | "rg" | "tree" | "file" | "date") {
+        return true;
+    }
+    let Some(words) = plain_words(segment) else {
+        return false;
+    };
+    let mut options = words.iter().skip(1).filter(|w| w.starts_with('-') && w.len() > 1);
+    let short = |w: &str, letter: char| !w.starts_with("--") && w.contains(letter);
+    match program {
+        "find" => options.all(|w| FIND.contains(&w.as_str()) || w[1..].starts_with(|c: char| c.is_ascii_digit())),
+        "rg" => options.all(|w| w == "--pretty" || !(w.starts_with("--pre") || w.starts_with("--hostname-bin"))),
+        "tree" => options.all(|w| !short(w, 'o') && !w.starts_with("--output")),
+        "file" => options.all(|w| !short(w, 'C') && !w.starts_with("--comp")),
+        // Anything but a format or a time zone could set the clock.
+        _ => words
+            .iter()
+            .skip(1)
+            .all(|w| w.starts_with('+') || matches!(w.as_str(), "-u" | "--utc" | "-R" | "/t" | "/T")),
+    }
 }
 
 /// Commands that only read, allowed without asking in every level.
@@ -1113,7 +1272,7 @@ pub fn reads_only(command: &str) -> bool {
         "vol",
     ];
     const GIT_READ: &[&str] = &["status", "diff", "log", "show", "blame", "ls-files", "rev-parse"];
-    if command.contains(['\n', '\r']) || command.contains('>') || command.contains('`') || command.contains("$(") {
+    if command.contains(['\n', '\r', '>', '`']) || command.contains("$(") || command.contains("<(") {
         return false;
     }
     command
@@ -1144,15 +1303,22 @@ pub fn reads_only(command: &str) -> bool {
                         )
                     }),
                     Some("remote") => words.all(|arg| matches!(arg, "-v" | "--verbose")),
+                    // An option that writes a file or starts a program counts in
+                    // every spelling, and git takes a shortened option too.
                     Some(subcommand) => {
                         GIT_READ.contains(&subcommand)
-                            && !words.any(|arg| arg == "--output" || arg.starts_with("--output="))
+                            && plain_words(seg).is_some_and(|words| {
+                                !words.iter().any(|w| {
+                                    let name = w.split('=').next().unwrap_or(w);
+                                    name.len() > 2 && ("--output".starts_with(name) || "--ext-diff".starts_with(name))
+                                })
+                            })
                     }
                     None => false,
                 },
                 Some("ipconfig") if cfg!(windows) => matches!(words.next(), None | Some("/all")),
                 Some(w) if cfg!(windows) && WINDOWS_READERS.contains(&w) => true,
-                Some(w) => READERS.contains(&w) && !(w == "find" && (seg.contains("-delete") || seg.contains("-exec"))),
+                Some(w) => READERS.contains(&w) && only_reading_options(w, seg),
                 None => true,
             }
         })
@@ -3373,7 +3539,7 @@ impl Run {
             return Err("Command superseded before launch.".into());
         }
         let prepared = if fenced {
-            let command = crate::sandbox::command(cmd, &roots, &root, net)
+            let command = crate::sandbox::agent_command(cmd, &roots, &root, net)
                 .ok_or_else(|| "The sandbox could not be prepared. The command was not started.".to_string())?;
             #[cfg(windows)]
             let command = command.agent(read);
@@ -3384,7 +3550,20 @@ impl Run {
             command.into()
         };
         let id = self.step_start(StepKind::Run, cmd);
+        #[cfg(not(windows))]
+        let missing = if fenced {
+            crate::sandbox::missing_git_files(&roots)
+        } else {
+            Vec::new()
+        };
         let (mut out, mut code) = self.run_with_progress(prepared, id).await;
+        #[cfg(not(windows))]
+        for name in crate::sandbox::put_aside(&missing) {
+            self.audit(&format!("put aside {name}, which {cmd} created"));
+            out.push_str(&format!(
+                "\n[{name} was put aside: commands may not change what git runs.]"
+            ));
+        }
         self.audit(&format!(
             "ran {cmd} -> exit {code} ({}, network {})",
             if fenced { "sandboxed" } else { "not sandboxed" },
@@ -5708,6 +5887,19 @@ mod tests {
             "del /s old.txt",
             "Remove-Item -Recurse old",
             "ls | xargs rm",
+            "find . -print0 | xargs -0 rm",
+            "find . -name x -exec rm {} +",
+            "for f in *; do rm \"$f\"; done",
+            "if true; then rm x; fi",
+            "echo $(rm x)",
+            "r\"m\" x",
+            "timeout 5 rm x",
+            "X=1 rm x",
+            "rsync -a --delete a/ b/",
+            "git reset --hard HEAD~1",
+            "git checkout -- .",
+            "git restore src/main.rs",
+            "git stash drop",
         ] {
             assert!(deletes_files(c), "{c}");
         }
@@ -5731,6 +5923,12 @@ mod tests {
             "git status",
             "cargo test",
             "echo rm",
+            "git checkout main",
+            "git checkout -b fix",
+            "git restore --staged a.txt",
+            "git reset HEAD a.txt",
+            "git stash",
+            "find . -name rm-notes.txt",
         ] {
             assert!(!deletes_files(c), "{c}");
         }
@@ -5928,6 +6126,41 @@ mod tests {
         assert!(!reads_only("ls && rm -rf build"));
         assert!(!reads_only("find . -delete"));
         assert!(!reads_only("echo $(curl x)"));
+        for cmd in [
+            "find . -\"delete\"",
+            "find . -del''ete",
+            "find . -fprint out.txt",
+            "find . -ok rm x",
+            "find . -{delete,}",
+            "find . ${x:--del}ete",
+            "find *",
+            "git diff \"--output=x\"",
+            "git log --outpu=x",
+            "git show --ext-diff",
+            "rg --pre ./x a",
+            "tree -ao out.txt",
+            "file -C -m x",
+            "date -s 2020-01-01",
+            "cat <(touch x)",
+        ] {
+            assert!(!reads_only(cmd), "{cmd}");
+        }
+        for cmd in [
+            "find . -maxdepth 2 -name \"*.rs\" -not -path './target/*'",
+            "find src -type f -mtime -5",
+            "git log --oneline -5",
+            "git diff HEAD~1 -- src/main.rs",
+            "git show HEAD:README.md",
+            "rg -n --pretty 'fn main' src",
+            "tree -L 2",
+            "tree --noreport",
+            "file a.txt",
+            "date '+%Y %m'",
+            "cat $HOME/x",
+            "ls *.rs",
+        ] {
+            assert!(reads_only(cmd), "{cmd}");
+        }
     }
 
     #[test]

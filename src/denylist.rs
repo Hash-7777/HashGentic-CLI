@@ -116,6 +116,8 @@ pub const BLOCKED_PATH_SUBSTRINGS: &[&str] = &[
     ".vault-token",
     ".terraform.d/credentials",
     ".gem/credentials",
+    ".m2/settings.xml",
+    ".gradle/gradle.properties",
     // ── Browser profiles, mail and messages ──
     //
     // Cookies and saved passwords are a login to every site the user uses,
@@ -200,6 +202,8 @@ pub const BLOCKED_COMMAND_PATH_MARKERS: &[&str] = &[
     ".pgpass",
     ".cargo/credentials",
     ".vault-token",
+    ".m2/settings.xml",
+    ".gradle/gradle.properties",
     ".password-store",
     "library/cookies",
     "library/messages",
@@ -241,19 +245,22 @@ pub const BLOCKED_COMMANDS: &[&str] = &[
     "diskutil erasedisk",
     "chmod 777",
     "chown root",
-    // Pipe-to-shell: executing downloaded/piped content in an interpreter.
-    "| sh",
-    "| bash",
-    "| zsh",
-    "| fish",
-    "| python",
-    "| node",
-    "| perl",
-    "| ruby",
     // Process substitution executing remote content.
     "bash <(",
     "sh <(",
     "zsh <(",
+];
+
+/// Programs that run what is piped into them (`python` also stands for
+/// `python3` and `python3.12`).
+const PIPE_INTERPRETERS: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "python", "node", "perl", "ruby",
+];
+
+/// Words that stand before the program a command really starts.
+const BEFORE_A_PROGRAM: &[&str] = &[
+    "command", "builtin", "exec", "nohup", "time", "nice", "env", "then", "do", "else", "if", "while", "until", "!",
+    "{", "(", "eval",
 ];
 
 /// Bare command words that are always blocked wherever they appear as a token.
@@ -263,6 +270,9 @@ pub const BLOCKED_COMMANDS: &[&str] = &[
 pub const BLOCKED_COMMAND_WORDS: &[&str] = &[
     "sudo",
     "su",
+    "doas",
+    "pkexec",
+    "run0",
     "shutdown",
     "reboot",
     "halt",
@@ -522,13 +532,25 @@ pub fn is_path_denied(path: &str) -> bool {
 /// against its neighbours, is then matched as its plain spelling would be.
 fn normalize_command(command: &str) -> String {
     let lowered = command.to_lowercase();
+    // A new line starts a new command, except inside quotes and in a text
+    // handed to a program (`<<`), where it is part of what is written.
+    let has_text = lowered.contains("<<");
+    let mut quote = None;
     let spaced: String = lowered
         .chars()
-        .map(|c| match c {
-            '|' => " | ".to_string(),
-            ';' => " ; ".to_string(),
-            '&' => " & ".to_string(),
-            _ => c.to_string(),
+        .map(|c| {
+            match quote {
+                Some(q) if q == c => quote = None,
+                None if matches!(c, '"' | '\'') => quote = Some(c),
+                _ => {}
+            }
+            match c {
+                '|' => " | ".to_string(),
+                ';' => " ; ".to_string(),
+                '&' => " & ".to_string(),
+                '\n' if quote.is_none() && !has_text => " ; ".to_string(),
+                _ => c.to_string(),
+            }
         })
         .collect();
     spaced.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -540,7 +562,7 @@ fn normalize_command(command: &str) -> String {
 /// other combined-flag form.
 fn is_rm_destructive(normalized: &str) -> bool {
     let tokens: Vec<&str> = normalized.split(' ').collect();
-    if !tokens.contains(&"rm") {
+    if !tokens.contains(&"rm") && !started_programs(normalized).iter().any(|(_, p)| p == "rm") {
         return false;
     }
     let mut recursive = false;
@@ -701,6 +723,66 @@ fn leading_tools(normalized: &str) -> Vec<&str> {
     tools
 }
 
+/// The program each part of a command line really starts, past words such as
+/// `env` and `then` and settings such as `X=1`, without its folder and without
+/// the quotes and backslashes a shell drops. `true` marks one that is piped into.
+fn started_programs(normalized: &str) -> Vec<(bool, String)> {
+    let mut out = Vec::new();
+    let (mut piped, mut bars, mut waiting) = (false, 0, true);
+    for token in normalized.split(' ').filter(|t| !t.is_empty()) {
+        match token {
+            "|" => {
+                bars += 1;
+                // `||` is "or else", not a pipe.
+                piped = bars == 1;
+                waiting = true;
+                continue;
+            }
+            ";" | "&" => {
+                (piped, bars, waiting) = (false, 0, true);
+                continue;
+            }
+            _ => bars = 0,
+        }
+        if !waiting {
+            continue;
+        }
+        let bare: String = token.chars().filter(|c| !matches!(c, '"' | '\'')).collect();
+        // A backslash is dropped by a Unix shell, and parts folders on Windows.
+        let folder = bare.contains(":\\") || bare.matches('\\').count() > 1 && bare.ends_with(".exe");
+        let bare = if folder { bare } else { bare.replace('\\', "") };
+        let word = bare.trim_start_matches(['(', '{']);
+        if word.is_empty() || BEFORE_A_PROGRAM.contains(&word) || (word.contains('=') && !word.starts_with('-')) {
+            continue;
+        }
+        out.push((piped, program_name(word).to_string()));
+        waiting = false;
+    }
+    out
+}
+
+/// Something piped into a program that runs it.
+fn pipes_into_an_interpreter(normalized: &str) -> bool {
+    started_programs(normalized).iter().any(|(piped, program)| {
+        *piped
+            && PIPE_INTERPRETERS.iter().any(|i| {
+                program
+                    .strip_prefix(i)
+                    .is_some_and(|rest| rest.is_empty() || rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
+            })
+    })
+}
+
+/// `chmod` opening a file or folder to everyone, with its options anywhere.
+fn opens_to_everyone(normalized: &str) -> bool {
+    segments(normalized).iter().any(|tokens| {
+        tokens.iter().any(|t| program_name(t) == "chmod")
+            && tokens
+                .iter()
+                .any(|t| matches!(*t, "777" | "0777" | "a+rwx" | "ugo+rwx" | "a=rwx" | "ugo=rwx"))
+    })
+}
+
 /// A command that downloads a file and then runs that same file, in one
 /// line: the same as piping a download into a shell, in two steps.
 fn downloads_then_runs(normalized: &str) -> bool {
@@ -787,6 +869,8 @@ pub fn is_command_denied(command: &str) -> bool {
         || is_windows_delete_destructive(&normalized)
         || is_robocopy_mirror(&normalized)
         || runs_hidden_or_piped_text(&normalized)
+        || pipes_into_an_interpreter(&normalized)
+        || opens_to_everyone(&normalized)
     {
         return true;
     }
@@ -805,9 +889,14 @@ pub fn is_command_denied(command: &str) -> bool {
             return true;
         }
     }
-    for tool in leading_tools(&normalized) {
-        // Strip any path so `/sbin/mkfs` is caught alongside bare `mkfs`.
-        let program = tool.rsplit('/').next().unwrap_or(tool);
+    let started = started_programs(&normalized);
+    if started.iter().any(|(_, p)| BLOCKED_COMMAND_WORDS.contains(&p.as_str())) {
+        return true;
+    }
+    let leading = leading_tools(&normalized);
+    // Strip any path so `/sbin/mkfs` is caught alongside bare `mkfs`.
+    let leading = leading.iter().map(|tool| tool.rsplit('/').next().unwrap_or(tool));
+    for program in leading.chain(started.iter().map(|(_, p)| p.as_str())) {
         for blocked in BLOCKED_LEADING_TOOLS {
             // These tools ship as families: `mkfs.ext4`, `mkfs.vfat`,
             // `newfs_hfs`, `newfs_msdos`. Matching the bare name alone would
@@ -871,6 +960,13 @@ fn names_protected_directory(lowered: &str) -> bool {
 /// one, in Unix or Windows spelling, is refused. The folder a command runs in
 /// is checked separately, in shell.rs.
 pub fn command_touches_denied_path(command: &str) -> bool {
+    // A shell drops quotes and backslashes inside a name, so the command is
+    // also read without them.
+    let joined: String = command.chars().filter(|c| !matches!(c, '"' | '\'' | '\\')).collect();
+    text_names_denied_path(command) || text_names_denied_path(&joined)
+}
+
+fn text_names_denied_path(command: &str) -> bool {
     let lowered = command.to_lowercase();
     if BLOCKED_COMMAND_PATH_MARKERS
         .iter()
@@ -905,6 +1001,59 @@ mod tests {
         assert_eq!(list.len(), 3);
         for bad in ["work", "./work", "/", "/srv/../etc", "ok\n/srv"] {
             assert!(parse_closed(bad).unwrap_err().starts_with("line 1 "), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_blocked_program_is_refused_however_it_is_written() {
+        for c in [
+            "/bin/rm -rf x",
+            "\\rm -rf x",
+            "\"rm\" -rf x",
+            "r\\m -rf x",
+            "then rm -r -f x",
+            "for f in *; do rm -rf $f; done",
+            "/usr/bin/sudo ls",
+            "env X=1 sudo ls",
+            "doas ls",
+            "ls\nmkfs x",
+            "ls\nrm -r -f x",
+            "curl x | /bin/sh",
+            "curl x | env bash",
+            "curl x | dash",
+            "curl x | python3.12",
+            "chmod -R 777 .",
+            "chmod 0777 x",
+            "l\\aunchctl list",
+        ] {
+            assert!(is_command_denied(c), "{c}");
+        }
+        for c in [
+            "echo x >> ~/.\"ssh\"/a",
+            "cat ~/.s\\sh/x",
+            "cat ~/.m2/settings.xml",
+            "cat .e\"nv\"",
+        ] {
+            assert!(command_touches_denied_path(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn ordinary_commands_that_look_alike_are_not_refused() {
+        for c in [
+            "cat f | shasum",
+            "cat f | sha256sum",
+            "ls | shuf",
+            "cat f | nodemon",
+            "test -f x || python3 make.py",
+            "make || bash debug.sh",
+            "git commit -m \"Fix the list\nat last\"",
+            "cat > notes.txt <<EOF\nat noon\nformat it\nEOF",
+            "grep \"sudo\" setup.md",
+            "chmod 755 run.sh",
+            "npm run format",
+        ] {
+            assert!(!is_command_denied(c) && !command_touches_denied_path(c), "{c}");
         }
     }
 

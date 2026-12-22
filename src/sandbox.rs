@@ -78,7 +78,6 @@ pub const CACHES: &[&str] = &[
     "Library/Caches",
     ".cargo/registry",
     ".cargo/git",
-    ".rustup",
     ".npm",
     ".pnpm-store",
     ".yarn",
@@ -89,6 +88,47 @@ pub const CACHES: &[&str] = &[
     ".nuget",
     ".deno",
 ];
+
+/// Places inside the caches that hold programs, or settings a later build runs
+/// on its own, outside the sandbox: read, never written.
+const RUN_LATER: &[&str] = &[
+    ".bun/bin",
+    ".deno/bin",
+    ".yarn/bin",
+    ".gradle/init.d",
+    ".gradle/init.gradle",
+    ".gradle/init.gradle.kts",
+    ".gradle/gradle.properties",
+    ".m2/settings.xml",
+];
+
+/// Folders under home that hold installed tools: read, never written.
+const TOOLS: &[&str] = &[
+    ".cargo/bin",
+    ".local/bin",
+    ".rustup",
+    ".nvm/versions",
+    ".volta/bin",
+    ".volta/tools",
+    ".fnm",
+    ".local/share/fnm",
+    "Library/Application Support/fnm",
+    ".local/share/mise/installs",
+    ".local/share/uv/python",
+    ".asdf/installs",
+    ".pyenv/versions",
+    ".rbenv/versions",
+];
+
+/// What only the agent's commands lose on macOS: starting apps and steering
+/// them (they run outside the sandbox), saved preferences, the clipboard, and
+/// the sockets of container services and terminal sessions.
+const AGENT_RULES: &str = "(deny lsopen)\n\
+    (deny appleevent-send)\n\
+    (deny user-preference-write)\n\
+    (deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n\
+    (deny network-outbound\n  (regex #\"/(docker|podman|containerd)[^/]*[.]sock$\")\n  \
+    (regex #\"/tmux-[0-9]+/\"))\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Net {
@@ -166,13 +206,155 @@ fn temp_dirs() -> Vec<String> {
     v
 }
 
-/// The home folder and the folders between it and each project. Tools that
-/// resolve a real path look at each of these by name. Private places are left
+/// A repository in the project, and the folders between it and the project's
+/// top. Moving one of those aside would move the repository's settings with it.
+struct Repository {
+    git: PathBuf,
+    above: Vec<PathBuf>,
+}
+
+/// The project's own repository, there or not, and the ones up to three
+/// folders inside it.
+fn repositories(roots: &[PathBuf]) -> Vec<Repository> {
+    const DEEPEST: usize = 3;
+    const MOST_FOLDERS: usize = 2_000;
+    let mut found = Vec::new();
+    let mut seen = 0;
+    for root in roots {
+        found.push(Repository {
+            git: root.join(".git"),
+            above: Vec::new(),
+        });
+        let mut pending = std::collections::VecDeque::from([(root.clone(), 0)]);
+        while let Some((dir, depth)) = pending.pop_front() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let name = entry.file_name();
+                if !entry.file_type().is_ok_and(|t| t.is_dir())
+                    || [".git", "node_modules", "target", ".venv"]
+                        .iter()
+                        .any(|skip| name == *skip)
+                {
+                    continue;
+                }
+                seen += 1;
+                if seen > MOST_FOLDERS {
+                    return found;
+                }
+                let path = entry.path();
+                if path.join(".git").symlink_metadata().is_ok() {
+                    let mut above: Vec<PathBuf> = path
+                        .ancestors()
+                        .take_while(|p| *p != root.as_path())
+                        .map(Path::to_path_buf)
+                        .collect();
+                    above.reverse();
+                    found.push(Repository {
+                        git: path.join(".git"),
+                        above,
+                    });
+                }
+                if depth + 1 < DEEPEST {
+                    pending.push_back((path, depth + 1));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The files that tie linked working copies to their repository.
+fn worktree_links(git: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(git.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| ["commondir", "config.worktree"].map(|n| e.path().join(n)))
+        .filter(|p| p.exists())
+        .collect()
+}
+
+/// Files git takes orders from that a repository does not hold yet. bubblewrap
+/// can only close what exists, so these are looked at again after a command.
+#[cfg(not(windows))]
+pub fn missing_git_files(roots: &[PathBuf]) -> Vec<PathBuf> {
+    repositories(roots)
+        .iter()
+        .filter(|r| r.git.is_dir())
+        .flat_map(|r| ["hooks", "config.worktree", "commondir"].map(|n| r.git.join(n)))
+        .filter(|p| p.symlink_metadata().is_err())
+        .collect()
+}
+
+/// Puts aside each of `missing` that a command has created since, so git does
+/// not follow it. Returns the names of the ones put aside.
+#[cfg(not(windows))]
+pub fn put_aside(missing: &[PathBuf]) -> Vec<String> {
+    let mut found = Vec::new();
+    for path in missing.iter().filter(|p| p.symlink_metadata().is_ok()) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let kept = (0..1000)
+            .map(|n| path.with_file_name(format!("closed-by-sandbox-{n}-{name}")))
+            .find(|p| p.symlink_metadata().is_err());
+        if kept.is_some_and(|to| std::fs::rename(path, to).is_ok()) {
+            found.push(format!(".git/{name}"));
+        } else {
+            found.push(format!(".git/{name} (still there: delete it before using git)"));
+        }
+    }
+    found
+}
+
+/// `path` as a pattern that matches it and nothing else. A character that
+/// could end or bend the pattern stands for any one character.
+fn literal_pattern(path: &str) -> String {
+    path.chars()
+        .map(|c| match c {
+            '/' | '-' | '_' | ' ' => c.to_string(),
+            c if c.is_ascii_alphanumeric() => c.to_string(),
+            '"' | '\\' | '^' | ']' | '\n' | '\r' => ".".to_string(),
+            c if c.is_ascii() => format!("[{c}]"),
+            _ => ".+".to_string(),
+        })
+        .collect()
+}
+
+/// The rules that keep a command from changing what git runs. Names match in
+/// any letter case and with look-alike letters, as the file system does: only
+/// these start this way in a `.git` folder.
+fn git_rules(repositories: &[Repository]) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in repositories {
+        let git = r.git.to_string_lossy();
+        out.push(format!("(literal {})", quoted(&git)));
+        out.push(format!("(subpath {})", quoted(&format!("{git}/hooks"))));
+        out.push(format!("(literal {})", quoted(&format!("{git}/config"))));
+        let folder = literal_pattern(git.trim_end_matches(".git"));
+        let git = format!("^{folder}[.][gG][iI][tT]");
+        out.push(format!("(regex #\"{git}$\")"));
+        out.push(format!(
+            "(regex #\"{git}/([hH][oO][oO]|[cC][oO][nN]|[cC][oO][mM][mM][oO][nN])\")"
+        ));
+        out.push(format!(
+            "(regex #\"{git}/[mM][oO][dD][uU][lL][eE][sS]/(.+/)?([hH][oO][oO][^/]*(/|$)|[cC][oO][nN][^/]*$|[cC][oO][mM][mM][oO][nN][^/]*$)\")"
+        ));
+        out.extend(
+            worktree_links(&r.git)
+                .iter()
+                .map(|p| format!("(literal {})", quoted(&p.to_string_lossy()))),
+        );
+    }
+    out
+}
+
+/// The home folder and the folders between it and each project or installed
+/// tool. Programs that resolve a real path look at each of these by name. Private places are left
 /// out, even as parents of a project.
 fn parents_in_home(home: &Path, roots: &[PathBuf], closed: &[PathBuf]) -> Vec<PathBuf> {
+    let tools: Vec<PathBuf> = TOOLS.iter().map(|t| home.join(t)).filter(|t| t.exists()).collect();
     let mut out: Vec<PathBuf> = Vec::new();
     let above = roots
         .iter()
+        .chain(&tools)
         .flat_map(|r| r.ancestors().skip(1).take_while(|p| p.starts_with(home)));
     for parent in std::iter::once(home).chain(above) {
         let private = PRIVATE_DIRS.iter().any(|d| parent.starts_with(home.join(d)))
@@ -230,7 +412,7 @@ fn macos_profile_with(home: &Path, roots: &[PathBuf], net: Net, closed: Option<&
                 .map(|c| format!("(subpath {})", quoted(&c.to_string_lossy()))),
         );
         let mut readable = writable.clone();
-        for dir in [".cargo/bin", ".local/bin"] {
+        for dir in TOOLS {
             readable.push(format!("(subpath {})", quoted(&under(dir))));
         }
         private.push(format!(
@@ -239,18 +421,27 @@ fn macos_profile_with(home: &Path, roots: &[PathBuf], net: Net, closed: Option<&
             readable.join(" ")
         ));
     }
-    let mut closed: Vec<String> = Vec::new();
-    for r in roots {
-        let r = r.to_string_lossy();
-        closed.push(format!("(subpath {})", quoted(&format!("{r}/.git/hooks"))));
-        closed.push(format!("(literal {})", quoted(&format!("{r}/.git/config"))));
+    let repositories = repositories(roots);
+    let mut closed = git_rules(&repositories);
+    closed.extend(RUN_LATER.iter().map(|p| format!("(subpath {})", quoted(&under(p)))));
+    let mut fixed: Vec<String> = Vec::new();
+    for dir in repositories.iter().flat_map(|r| &r.above) {
+        let rule = format!("(literal {})", quoted(&dir.to_string_lossy()));
+        if !fixed.contains(&rule) {
+            fixed.push(rule);
+        }
     }
+    let fixed = if fixed.is_empty() {
+        String::new()
+    } else {
+        format!("(deny file-write-unlink\n  {})\n", fixed.join("\n  "))
+    };
     format!(
         "(version 1)\n(allow default)\n\
          (deny file-read* file-write*\n  {})\n\
          {parents}\
          (deny file-write*\n  (require-not (require-any\n    {})))\n\
-         (deny file-write*\n  {})\n{}",
+         (deny file-write*\n  {})\n{fixed}{}",
         private.join("\n  "),
         writable.join("\n    "),
         closed.join("\n  "),
@@ -286,10 +477,47 @@ pub fn bwrap_args(home: &Path, roots: &[PathBuf], cwd: &Path, net: Net) -> Vec<S
     for c in CACHES {
         bind("--bind", &home.join(c));
     }
+    for p in RUN_LATER {
+        bind("--ro-bind", &home.join(p));
+    }
     for root in roots {
         bind("--bind", root);
-        bind("--ro-bind", &root.join(".git/hooks"));
-        bind("--ro-bind", &root.join(".git/config"));
+    }
+    // A folder that is a mount of its own cannot be moved aside, so neither can
+    // the closed files in it. Outer folders come first.
+    let repositories = repositories(roots);
+    let mut held: Vec<&PathBuf> = repositories.iter().flat_map(|r| &r.above).collect();
+    held.sort();
+    held.dedup();
+    for dir in held {
+        bind("--bind", dir);
+    }
+    for r in &repositories {
+        if !r.git.is_dir() {
+            bind("--ro-bind", &r.git);
+            continue;
+        }
+        bind("--bind", &r.git);
+        for name in ["hooks", "config", "config.worktree", "commondir"] {
+            bind("--ro-bind", &r.git.join(name));
+        }
+        for link in worktree_links(&r.git) {
+            bind("--ro-bind", &link);
+        }
+        let mut modules = vec![(r.git.join("modules"), 0)];
+        while let Some((dir, depth)) = modules.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if ["hooks", "config", "config.worktree", "commondir"]
+                    .iter()
+                    .any(|n| entry.file_name() == *n)
+                {
+                    bind("--ro-bind", &path);
+                } else if depth < 3 && path.is_dir() {
+                    modules.push((path, depth + 1));
+                }
+            }
+        }
     }
     for closed in crate::denylist::closed()
         .unwrap_or_default()
@@ -313,6 +541,28 @@ pub fn bwrap_args(home: &Path, roots: &[PathBuf], cwd: &Path, net: Net) -> Vec<S
                 p.to_string_lossy().to_string(),
             ]);
         }
+    }
+    // Services that start programs for whoever asks, outside the sandbox.
+    let mut services: Vec<PathBuf> = ["docker.sock", "podman/podman.sock", "containerd/containerd.sock"]
+        .iter()
+        .map(|s| Path::new("/run").join(s))
+        .collect();
+    for user in std::fs::read_dir("/run/user").into_iter().flatten().flatten() {
+        for s in ["bus", "docker.sock", "podman/podman.sock", "systemd/private"] {
+            services.push(user.path().join(s));
+        }
+    }
+    for t in std::fs::read_dir("/tmp").into_iter().flatten().flatten() {
+        if t.file_name().to_string_lossy().starts_with("tmux-") && t.path().is_dir() {
+            a.extend(["--tmpfs".to_string(), t.path().to_string_lossy().to_string()]);
+        }
+    }
+    for s in services.iter().filter(|s| s.exists()) {
+        a.extend([
+            "--ro-bind".to_string(),
+            "/dev/null".to_string(),
+            s.to_string_lossy().to_string(),
+        ]);
     }
     if net == Net::Off {
         a.push("--unshare-net".into());
@@ -354,6 +604,27 @@ fn macos_line(line: &str, home: &Path, cwd: &Path) -> String {
 /// this system has none.
 #[cfg(not(windows))]
 pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<tokio::process::Command> {
+    command_with(line, roots, cwd, net, "")
+}
+
+/// The same for a command the agent wrote: it loses more on macOS (see
+/// [`AGENT_RULES`]), and the keys HashGentic reads from the environment.
+#[cfg(not(windows))]
+pub fn agent_command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<tokio::process::Command> {
+    let mut c = command_with(line, roots, cwd, net, AGENT_RULES)?;
+    for name in crate::keys::env_names() {
+        c.env_remove(name);
+    }
+    Some(c)
+}
+
+#[cfg(windows)]
+pub fn agent_command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<windows::Request> {
+    command(line, roots, cwd, net)
+}
+
+#[cfg(not(windows))]
+fn command_with(line: &str, roots: &[PathBuf], cwd: &Path, net: Net, rules: &str) -> Option<tokio::process::Command> {
     let tool = tool()?;
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let roots: Vec<PathBuf> = roots
@@ -364,7 +635,7 @@ pub fn command(line: &str, roots: &[PathBuf], cwd: &Path, net: Net) -> Option<to
     let mut c = tokio::process::Command::new(&tool);
     if cfg!(target_os = "macos") {
         c.arg("-p")
-            .arg(macos_profile(&home, &roots, net))
+            .arg(macos_profile(&home, &roots, net) + rules)
             .args(["/bin/sh", "-c"])
             .arg(macos_line(line, &home, &cwd));
     } else {
@@ -557,6 +828,28 @@ mod tests {
         ] {
             assert_eq!(line(cmd), cmd);
         }
+    }
+
+    #[test]
+    fn a_path_cannot_bend_its_pattern() {
+        assert_eq!(literal_pattern("/a b/c-d_e/"), "/a b/c-d_e/");
+        assert_eq!(literal_pattern("/a.b(c)[d]^\"\\"), "/a[.]b[(]c[)][[]d....");
+        assert_eq!(literal_pattern("/caf\u{e9}"), "/caf.+");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn git_files_a_command_adds_are_put_aside() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/sandbox-put-aside");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        let missing = missing_git_files(std::slice::from_ref(&root));
+        assert_eq!(missing.len(), 2);
+        assert!(put_aside(&missing).is_empty());
+        std::fs::write(root.join(".git/commondir"), "elsewhere").unwrap();
+        assert_eq!(put_aside(&missing), [".git/commondir"]);
+        assert!(!root.join(".git/commondir").exists());
+        assert!(root.join(".git/closed-by-sandbox-0-commondir").exists());
     }
 
     #[test]
@@ -761,6 +1054,155 @@ mod tests {
             )
             .await;
             assert!(!ok && out.contains("EPERM"), "{out}");
+        }
+
+        /// Runs an agent command and returns whether it worked and what it printed.
+        async fn agent(root: &Path, line: &str) -> (bool, String) {
+            let mut c = agent_command(line, &[root.to_path_buf()], root, Net::Off).unwrap();
+            let out = c.stdin(std::process::Stdio::null()).output().await.unwrap();
+            let text = [out.stdout, out.stderr].concat();
+            (out.status.success(), String::from_utf8_lossy(&text).into_owned())
+        }
+
+        /// A repository made outside the sandbox, with one commit.
+        fn repository(at: &Path) {
+            std::fs::create_dir_all(at).unwrap();
+            for args in [
+                &["init", "-q"][..],
+                &["config", "user.name", "Test"],
+                &["config", "user.email", "test@example.com"],
+                &["config", "commit.gpgsign", "false"],
+                &["commit", "-q", "--allow-empty", "-m", "start"],
+            ] {
+                let done = std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(at)
+                    .status()
+                    .unwrap();
+                assert!(done.success(), "{args:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_command_cannot_change_what_git_runs() {
+            let root = scratch("git-orders");
+            repository(&root);
+            repository(&root.join("packages/inner"));
+            for line in [
+                "mv .git moved",
+                "echo x >> .git/config",
+                "ln .git/config linked",
+                "echo elsewhere > .git/commondir",
+                "echo x > .git/config.worktree",
+                "echo x > .git/CommonDir",
+                "mv .git/hooks .git/old",
+                "echo x > .git/hooks/pre-commit",
+                "echo x >> packages/inner/.git/config",
+                "mv packages/inner packages/other",
+                "mv packages other",
+                "echo x > packages/inner/.git/commondir",
+            ] {
+                let (ok, out) = agent(&root, line).await;
+                assert!(!ok && out.contains("not permitted"), "{line}: {out}");
+            }
+            // Without a hooks folder, none can be made, in any spelling of the name.
+            std::fs::remove_dir_all(root.join(".git/hooks")).unwrap();
+            for name in ["hooks", "HOOKS", "hoo\u{212a}s", "hook\u{17f}"] {
+                assert!(!agent(&root, &format!("mkdir '.git/{name}'")).await.0, "{name}");
+            }
+            // Ordinary work goes on.
+            for line in [
+                "echo a > a.txt && git add a.txt && git commit -q -m second && git log --oneline",
+                "git checkout -q -b topic && git tag v1 && git stash list && git gc -q",
+                "cd packages/inner && echo b > b.txt && git add b.txt && git commit -q -m inner",
+                "mkdir -p packages/new && mv packages/new packages/renamed",
+            ] {
+                let (ok, out) = agent(&root, line).await;
+                assert!(ok, "{line}: {out}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_project_without_git_cannot_be_given_a_prepared_one() {
+            let root = scratch("git-prepared");
+            for line in [
+                "mkdir evil && mv evil .git",
+                "mkdir .GIT",
+                "echo 'gitdir: ./evil' > .git",
+                "ln -s evil .git",
+            ] {
+                let (ok, out) = agent(&root, line).await;
+                assert!(!ok, "{line}: {out}");
+            }
+            assert!(root.join(".git").symlink_metadata().is_err());
+        }
+
+        #[tokio::test]
+        async fn an_agent_command_cannot_start_apps_or_reach_the_clipboard() {
+            let root = scratch("agent-apps");
+            let app = root.join("Probe.app/Contents/MacOS");
+            std::fs::create_dir_all(&app).unwrap();
+            let mark = root.with_file_name("sandbox-agent-apps-started.txt");
+            let _ = std::fs::remove_file(&mark);
+            let script = app.join("Probe");
+            std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+            std::process::Command::new("chmod")
+                .arg("755")
+                .arg(&script)
+                .status()
+                .unwrap();
+            std::fs::write(
+                root.join("Probe.app/Contents/Info.plist"),
+                "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>Probe</string>\
+                 <key>CFBundleIdentifier</key><string>org.example.sandbox-probe</string>\
+                 <key>CFBundlePackageType</key><string>APPL</string><key>LSBackgroundOnly</key><true/></dict></plist>",
+            )
+            .unwrap();
+            let (ok, out) = agent(&root, "open -g ./Probe.app").await;
+            assert!(!ok, "{out}");
+            assert!(!agent(&root, "defaults write org.example.sandbox-probe k v").await.0);
+            assert_eq!(agent(&root, "pbpaste | wc -c").await.1.trim(), "0");
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            assert!(!mark.exists());
+        }
+
+        #[tokio::test]
+        async fn tools_installed_in_home_run_and_cannot_be_changed() {
+            let home = scratch("home-tools");
+            let root = home.join("project");
+            std::fs::create_dir(&root).unwrap();
+            let tool = home.join(".nvm/versions/node/v1");
+            std::fs::create_dir_all(tool.join("bin")).unwrap();
+            std::fs::create_dir_all(tool.join("lib")).unwrap();
+            std::fs::create_dir_all(home.join(".bun/bin")).unwrap();
+            std::fs::write(home.join(".nvm/private.txt"), "private").unwrap();
+            std::fs::write(tool.join("lib/tool.sh"), "echo tool-ran\n").unwrap();
+            std::os::unix::fs::symlink("../lib/tool.sh", tool.join("bin/tool")).unwrap();
+            let profile = macos_profile_with(&home, std::slice::from_ref(&root), Net::Off, Some(&[]));
+            let run = |line: String| {
+                let out = std::process::Command::new("/usr/bin/sandbox-exec")
+                    .args(["-p", &profile, "/bin/sh", "-c", &line])
+                    .current_dir(&root)
+                    .output()
+                    .unwrap();
+                String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+            };
+            let at = home.display();
+            let out = run(format!(
+                "sh '{at}/.nvm/versions/node/v1/bin/tool'; stat -f %N '{at}/.nvm'"
+            ));
+            assert!(out.contains("tool-ran") && !out.contains("not permitted"), "{out}");
+            for line in [
+                format!("cat '{at}/.nvm/private.txt'"),
+                format!("ls '{at}/.nvm'"),
+                format!("echo x > '{at}/.nvm/versions/node/v1/lib/tool.sh'"),
+                format!("echo x > '{at}/.bun/bin/x'"),
+                format!("mkdir -p '{at}/.gradle/init.d'"),
+            ] {
+                let out = run(line.clone());
+                assert!(out.contains("not permitted"), "{line}: {out}");
+            }
+            assert_eq!(run(format!("echo x > '{at}/.bun/cache' && echo kept")).trim(), "kept");
         }
 
         #[tokio::test]

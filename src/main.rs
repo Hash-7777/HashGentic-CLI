@@ -216,7 +216,13 @@ async fn main() {
             god: args.god,
             verbose: args.verbose,
         };
-        std::process::exit(hashgentic::headless::run(opts, settings, cwd).await);
+        let code = tokio::select! {
+            code = hashgentic::headless::run(opts, settings, cwd) => code,
+            _ = async { let _ = tokio::signal::ctrl_c().await; } => 130,
+            _ = terminal_shutdown() => 143,
+        };
+        hashgentic::shell::end_all();
+        std::process::exit(code);
     }
     settings.unknown.extend(closed_notes);
     if let Some(m) = &args.model {
@@ -244,6 +250,7 @@ async fn main() {
             1
         }
     };
+    hashgentic::shell::end_all();
     std::process::exit(code);
 }
 

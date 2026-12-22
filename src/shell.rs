@@ -93,6 +93,60 @@ pub async fn run_watched(
     }
 }
 
+/// How long the output of a finished command is waited for. A program it left
+/// running in the background keeps the output open.
+const LEFT_RUNNING: Duration = Duration::from_secs(2);
+
+/// The process groups of the commands running now.
+#[cfg(unix)]
+static RUNNING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// Ends every command still running, with everything it started.
+pub fn end_all() {
+    #[cfg(unix)]
+    for group in std::mem::take(&mut *RUNNING.lock().unwrap_or_else(|e| e.into_inner())) {
+        end_group(group);
+    }
+}
+
+#[cfg(unix)]
+fn end_group(group: u32) {
+    let _ = std::process::Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{group}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Ends a command's whole group when it is dropped before it finished.
+#[cfg(unix)]
+struct Group {
+    id: Option<u32>,
+    finished: bool,
+}
+
+#[cfg(unix)]
+impl Group {
+    fn new(id: Option<u32>) -> Self {
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).extend(id);
+        Self { id, finished: false }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        let Some(id) = self.id else { return };
+        let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        let known = running.iter().position(|g| *g == id).map(|i| running.swap_remove(i));
+        drop(running);
+        if known.is_some() && !self.finished {
+            end_group(id);
+        }
+    }
+}
+
 pub(crate) async fn run_process(
     cmd: &mut Command,
     limit: Duration,
@@ -103,25 +157,48 @@ pub(crate) async fn run_process(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // A group of its own, so what the command starts can be ended with it.
+    #[cfg(unix)]
+    cmd.process_group(0);
     let started = std::time::Instant::now();
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return (format!("could not start: {e}"), -1),
     };
+    #[cfg(unix)]
+    let mut group = Group::new(child.id());
     let mut out = child.stdout.take().expect("piped");
     let mut err = child.stderr.take().expect("piped");
+    let (a, b) = (std::sync::Mutex::new(Vec::new()), std::sync::Mutex::new(Vec::new()));
     let work = async {
-        let (a, b, status) = tokio::join!(
-            read_capped(&mut out, last.clone()),
-            read_capped(&mut err, last.clone()),
-            child.wait()
-        );
+        let reading = async {
+            tokio::join!(
+                read_capped(&mut out, last.clone(), &a),
+                read_capped(&mut err, last.clone(), &b)
+            )
+        };
+        tokio::pin!(reading);
+        let (status, open) = tokio::select! {
+            _ = &mut reading => (child.wait().await, false),
+            status = child.wait() => {
+                let open = tokio::time::timeout(LEFT_RUNNING, &mut reading).await.is_err();
+                (status, open)
+            }
+        };
+        let taken = |m: &std::sync::Mutex<Vec<u8>>| std::mem::take(&mut *m.lock().unwrap_or_else(|e| e.into_inner()));
+        let (a, b) = (taken(&a), taken(&b));
         let mut text = String::from_utf8_lossy(&a).to_string();
         if !b.is_empty() {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
             }
             text.push_str(&String::from_utf8_lossy(&b));
+        }
+        if open {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str("[A program it started is still running in the background.]");
         }
         (text, status.ok().and_then(|s| s.code()).unwrap_or(-1))
     };
@@ -132,7 +209,13 @@ pub(crate) async fn run_process(
     };
     tokio::select! {
         r = tokio::time::timeout(limit, work) => match r {
-            Ok(r) => r,
+            Ok(r) => {
+                #[cfg(unix)]
+                {
+                    group.finished = true;
+                }
+                r
+            }
             Err(_) => (format!("ended after {} seconds; the last line it printed: {}", limit.as_secs(), last_line()), -1),
         },
         // The command is ended when its work is dropped (kill on drop).
@@ -147,15 +230,17 @@ pub(crate) async fn run_process(
 async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
     r: &mut R,
     last: Option<std::sync::Arc<std::sync::Mutex<String>>>,
-) -> Vec<u8> {
-    let mut kept = Vec::new();
+    kept: &std::sync::Mutex<Vec<u8>>,
+) {
     let mut buf = [0u8; 8192];
     loop {
         match r.read(&mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                let room = MOST_OUTPUT.saturating_sub(kept.len());
-                kept.extend_from_slice(&buf[..n.min(room)]);
+                if let Ok(mut kept) = kept.lock() {
+                    let room = MOST_OUTPUT.saturating_sub(kept.len());
+                    kept.extend_from_slice(&buf[..n.min(room)]);
+                }
                 if let Some(l) = &last {
                     let chunk = String::from_utf8_lossy(&buf[..n]);
                     if let Some(line) = chunk.lines().rev().map(str::trim).find(|l| !l.is_empty()) {
@@ -167,7 +252,6 @@ async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
             }
         }
     }
-    kept
 }
 
 #[cfg(test)]
