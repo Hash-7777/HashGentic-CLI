@@ -731,6 +731,13 @@ pub fn sandbox_blocked(out: &str) -> bool {
     SIGNS.iter().any(|s| o.contains(s))
 }
 
+/// Whether a command failed because it may not open or reach a port.
+fn port_blocked(out: &str) -> bool {
+    let o = out.to_lowercase();
+    (o.contains("eperm") || o.contains("operation not permitted"))
+        && ["listen", "bind", "connect", "socket"].iter().any(|w| o.contains(w))
+}
+
 /// The program a command line starts, past any `NAME=value` settings and `cd x &&`.
 pub fn command_program(cmd: &str) -> String {
     let after_cd = cmd.rsplit("&&").next().unwrap_or(cmd).trim();
@@ -1402,8 +1409,9 @@ pub fn test_command(root: &Path) -> Option<String> {
     if root.join("go.mod").exists() {
         return Some("go test ./...".into());
     }
-    if root.join("pytest.ini").exists() || root.join("pyproject.toml").exists() && root.join("tests").is_dir() {
-        return Some("python -m pytest -q".into());
+    let python_project = root.join("pyproject.toml").exists() && root.join("tests").is_dir();
+    if root.join("pytest.ini").exists() || python_project && !tests_need_only_python(root) {
+        return Some(format!("{} -m pytest -q", python_for(root)));
     }
     if let Ok(mk) = project_text(root, "Makefile") {
         if mk.lines().any(|l| l.starts_with("test:")) {
@@ -1417,10 +1425,37 @@ pub fn test_command(root: &Path) -> Option<String> {
             n.ends_with(".py") && (n.starts_with("test_") || n.ends_with("_test.py"))
         })
     };
-    if python_tests(root) || python_tests(&root.join("tests")) {
-        return Some(format!("{} -m unittest", python_for(root)));
+    let tests = root.join("tests");
+    if python_tests(root) || python_tests(&tests) {
+        // Without an `__init__.py` the standard runner looks into the folder
+        // only when it is named.
+        let named = !python_tests(root) && !tests.join("__init__.py").exists();
+        let discover = if named { " discover -s tests" } else { "" };
+        return Some(format!("{} -m unittest{discover}", python_for(root)));
     }
     None
+}
+
+/// Whether the files in `tests` are written for Python's own test runner and
+/// nothing asks for pytest.
+fn tests_need_only_python(root: &Path) -> bool {
+    if project_text(root, "pyproject.toml").is_ok_and(|t| t.contains("pytest"))
+        || root.join("tests/conftest.py").exists()
+        || root.join("conftest.py").exists()
+    {
+        return false;
+    }
+    let files: Vec<String> = std::fs::read_dir(root.join("tests"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with("test") && n.ends_with(".py"))
+        .collect();
+    !files.is_empty()
+        && files.iter().all(|n| {
+            project_text(root, &format!("tests/{n}")).is_ok_and(|t| t.contains("unittest") && !t.contains("pytest"))
+        })
 }
 
 fn project_text(root: &Path, name: &str) -> std::io::Result<String> {
@@ -1456,7 +1491,7 @@ fn is_project_test(root: &Path, command: &str, output: &str) -> bool {
     }
     // Output verbosity does not narrow discovery. Test names, filters and
     // discovery paths do, so a focused run still needs a full check.
-    if expected.ends_with(&["-m", "unittest"]) {
+    if expected.contains(&"unittest") {
         return extra
             .iter()
             .all(|w| matches!(*w, "-v" | "--verbose" | "-q" | "--quiet"));
@@ -3524,6 +3559,20 @@ impl Run {
         let net = match self.cfg.network.as_str() {
             _ if god => crate::sandbox::Net::On,
             "on" => crate::sandbox::Net::On,
+            // A program allowed after a refused port, on a line that starts nothing else.
+            "ask"
+                if fenced
+                    && !crate::sandbox::wants_network(cmd)
+                    && !cmd.contains([';', '&', '|', '\n', '`', '$', '('])
+                    && self
+                        .grants
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .network
+                        .contains(&command_program(cmd)) =>
+            {
+                crate::sandbox::Net::On
+            }
             "ask" if fenced && crate::sandbox::wants_network(cmd) => {
                 // Allowed once for good, a program is not asked about again,
                 // whatever else the command line does around it.
@@ -3589,6 +3638,37 @@ impl Run {
             if fenced { "sandboxed" } else { "not sandboxed" },
             if net == crate::sandbox::Net::On { "on" } else { "off" }
         ));
+        // A test with a server of its own needs the network, though nothing in
+        // the command says so.
+        if fenced && code != 0 && net == crate::sandbox::Net::Off && self.added.is_empty() && port_blocked(&out) {
+            let yes = self.cfg.network == "ask"
+                && match self
+                    .ask(
+                        "It needs the network, also for a server on this computer. Run it again with it?",
+                        cmd,
+                    )
+                    .await
+                {
+                    Decision::Yes => true,
+                    Decision::Always => {
+                        let mut g = self.grants.lock().unwrap_or_else(|e| e.into_inner());
+                        g.network.insert(command_program(cmd));
+                        true
+                    }
+                    Decision::No(_) => false,
+                };
+            let again = yes.then(|| crate::sandbox::agent_command(cmd, &roots, &root, crate::sandbox::Net::On));
+            if let Some(command) = again.flatten() {
+                #[cfg(windows)]
+                let command = command.agent(read);
+                (out, code) = self.run_with_progress(command.into(), id).await;
+                self.audit(&format!("ran {cmd} -> exit {code} (sandboxed, network on, with a yes)"));
+            } else {
+                out.push_str(
+                    "\n[The network is closed to this command, also for a server on this computer. The person can open it in /settings, Permissions, Network for commands. Do not change the code for this.]",
+                );
+            }
+        }
         // The sandbox refused part of the command: say so, and offer to run it
         // outside, with the person's yes. God mode keeps its fence.
         if fenced && code == 0 && sandbox_blocked(&out) {
@@ -6223,6 +6303,41 @@ mod tests {
             Some("0 passed".into())
         );
         assert_eq!(passed_count("Ran 0 tests in 0.000s\n\nNO TESTS RAN"), None);
+    }
+
+    #[test]
+    fn a_refused_port_is_told_from_other_refusals() {
+        for out in [
+            "Error: listen EPERM: operation not permitted 127.0.0.1",
+            "listen tcp 127.0.0.1:0: bind: operation not permitted",
+            "self.socket.bind(addr)\nPermissionError: [Errno 1] Operation not permitted",
+        ] {
+            assert!(super::port_blocked(out), "{out}");
+        }
+        for out in ["touch: x: Operation not permitted", "connect ECONNREFUSED 127.0.0.1:80"] {
+            assert!(!super::port_blocked(out), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_python_project_is_checked_with_the_runner_its_tests_use() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/python-runner");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("tests")).unwrap();
+        std::fs::write(root.join("pyproject.toml"), "[project]\nname = \"x\"\n").unwrap();
+        let check = |test: &str| {
+            std::fs::write(root.join("tests/test_x.py"), test).unwrap();
+            super::test_command(&root).unwrap()
+        };
+        let own = check("import unittest\n");
+        assert!(own.ends_with(" -m unittest discover -s tests"), "{own}");
+        assert!(super::is_project_test(&root, &own, ""));
+        assert!(super::is_project_test(&root, &format!("{own} -v"), ""));
+        assert!(!super::is_project_test(&root, &format!("{own} -k one"), ""));
+        assert!(check("import pytest\n").ends_with(" -m pytest -q"));
+        assert!(check("def test_x(): pass\n").ends_with(" -m pytest -q"));
+        std::fs::write(root.join("tests/__init__.py"), "").unwrap();
+        assert!(check("from unittest import TestCase\n").ends_with(" -m unittest"));
     }
 
     #[test]
