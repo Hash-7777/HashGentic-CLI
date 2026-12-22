@@ -118,6 +118,7 @@ const TOOLS: &[&str] = &[
     ".asdf/installs",
     ".pyenv/versions",
     ".rbenv/versions",
+    crate::skills::PERSONAL,
 ];
 
 /// The person's own git settings, such as the name on a commit: read, never

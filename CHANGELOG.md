@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use agent skills: folders with a `SKILL.md` in `.agents/skills` or `skills` in the project, or in `~/.agents/skills`. The model sees their names and descriptions and loads a guide when a task matches or when you name it. `/skills` lists them.
+- Know more kinds of source files by their ending when a task names them.
+- Tell the model when you decline the internet for a command, so it does not look for another way to install something.
 - Run and prove Node projects kept under your home folder on macOS. Sandboxed commands can look up the details of the folders above a project, and still cannot list or read them.
 - Keep folders closed to the agent at every permission level: write their paths in `~/.hashgentic/closed-folders`, one a line.
 - Harden the command sandbox, the check for commands that only read, and the blocklist.

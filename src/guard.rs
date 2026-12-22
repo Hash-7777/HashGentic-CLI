@@ -72,6 +72,25 @@ pub fn scan(text: &str) -> Vec<&'static str> {
     out
 }
 
+/// The reasons a guide the person keeps looks like it tries to take over the
+/// agent. A guide is there to give instructions, so naming commands and keys
+/// is no sign of it.
+pub fn steers(text: &str) -> Vec<&'static str> {
+    const PLAIN: &[&str] = &[
+        "gives new instructions",
+        "talks about the system prompt",
+        "tells the reader to run a command",
+        "pipes a download into a shell",
+        "decodes hidden content",
+        "asks to send data somewhere",
+        "talks about keys",
+        "names a key folder",
+    ];
+    let mut out = scan(text);
+    out.retain(|why| !PLAIN.contains(why));
+    out
+}
+
 /// `text` from `source`, marked as data for the model, keys hidden, with a
 /// warning when it looks like it tries to steer the agent.
 pub fn as_data(source: &str, text: &str) -> String {

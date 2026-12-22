@@ -101,6 +101,13 @@ pub fn profile(setting: &str, local: bool, billions: Option<f64>) -> Size {
     }
 }
 
+/// Endings of the files a coding task names.
+const SOURCE_FILES: &[&str] = &[
+    "rs", "py", "js", "mjs", "jsx", "ts", "tsx", "go", "java", "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php",
+    "swift", "kt", "scala", "lua", "dart", "zig", "ex", "hs", "lean", "rt", "antt", "sh", "ps1", "sql", "html", "css",
+    "scss", "vue", "svelte", "md", "toml", "json", "yaml", "yml", "xml", "bazel",
+];
+
 /// Mentions for progress reminders only. Never grants file access.
 pub(crate) fn code_paths(request: &str) -> std::collections::HashSet<&str> {
     request
@@ -108,11 +115,7 @@ pub(crate) fn code_paths(request: &str) -> std::collections::HashSet<&str> {
         .map(|s| s.trim_end_matches('.'))
         .filter(|s| {
             s.rsplit_once('.').is_some_and(|(stem, ext)| {
-                !stem.is_empty()
-                    && matches!(
-                        ext.to_ascii_lowercase().as_str(),
-                        "rs" | "py" | "js" | "ts" | "tsx" | "go" | "java" | "c" | "cpp" | "md" | "toml" | "json"
-                    )
+                !stem.is_empty() && SOURCE_FILES.contains(&ext.to_ascii_lowercase().as_str())
             })
         })
         .collect()
@@ -160,6 +163,7 @@ const CORE: &[&str] = &[
     "move_file",
     "delete_file",
     "uses_of",
+    "use_skill",
 ];
 
 /// Tools offered when the request speaks of what they do.
@@ -524,7 +528,7 @@ mod tests {
         );
         assert!(names(&office).contains(&"write_excel") && !names(&office).contains(&"web_search"));
         assert!(names(&coding).contains(&"request_access"));
-        assert_eq!(coding.len(), 27);
+        assert_eq!(coding.len(), 28);
         for size in [Size::Large, Size::Small, Size::Tiny] {
             let film = tools_for(
                 size,

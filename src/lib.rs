@@ -37,6 +37,7 @@ pub mod sandbox;
 pub mod secrets;
 pub mod settings;
 pub mod shell;
+pub mod skills;
 pub mod store;
 pub mod theme;
 pub mod tools;

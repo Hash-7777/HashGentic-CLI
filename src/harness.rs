@@ -386,6 +386,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             schema: obj(json!({ "tool": { "type": "string","enum":["browser","ffmpeg","adb","pyatv"] } }), &["tool"]) },
         ToolSpec { name: "remember_fact", description: "Keep a fact for every future conversation: a preference, a name, how the person likes things done. Short key, short value. The person is asked first; keep only what they would want kept, never details they did not give for this.".into(),
             schema: obj(json!({ "key": { "type": "string" }, "value": { "type": "string" } }), &["key", "value"]) },
+        ToolSpec { name: "use_skill", description: "Load a skill's guide by name, or a file beside it. offset is the first line, for a long file.".into(),
+            schema: obj(json!({ "name": { "type": "string" }, "file": { "type": "string", "description": "a path inside the skill, like references/x.md; leave out for the guide" }, "offset": { "type": "integer" } }), &["name"]) },
         ToolSpec { name: "recall_facts", description: "Look up facts kept before, by a few words.".into(),
             schema: obj(json!({ "query": { "type": "string" } }), &["query"]) },
         ToolSpec { name: "save_lesson", description: "Keep one short lesson about this project for the next conversation in it: how it is built or tested, a convention, a trap that cost time.".into(),
@@ -672,6 +674,7 @@ const ACCESS_RULES: &str = "You are HashGentic, a coding agent running in the pe
 
 const SCOPED_TOOLS: &[&str] = &[
     "request_access",
+    "use_skill",
     "read_file",
     "write_file",
     "edit_file",
@@ -2013,6 +2016,13 @@ impl Run {
             specs.retain(|t| !file_mutation(t.name));
             system.push_str("\nThis is an inspection. Run the requested checks and report the actual output, including failures. Do not fix anything or change files.");
         }
+        if specs.iter().any(|t| t.name == "use_skill") {
+            let note = crate::skills::note(&self.skills(), prompt_text, size == crate::fit::Size::Tiny);
+            if note.is_empty() {
+                specs.retain(|t| t.name != "use_skill" || self.can_request() && size != crate::fit::Size::Tiny);
+            }
+            system.push_str(&note);
+        }
         if specs.iter().any(|t| t.name == "write_excel") {
             system.push_str(OFFICE_RULES);
         }
@@ -3171,6 +3181,13 @@ impl Run {
         }
     }
 
+    /// The skills the model may load now.
+    fn skills(&self) -> Vec<crate::skills::Skill> {
+        let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
+        let project = self.cfg.project.then_some(root.as_path());
+        crate::skills::find(project, crate::ui::home_dir().as_deref())
+    }
+
     fn can_request(&self) -> bool {
         self.cfg.interactive && !self.cfg.web_only && !self.helper
     }
@@ -3633,6 +3650,7 @@ impl Run {
             let from_project_root = root == ws.root;
             (root, ws.roots.clone(), from_project_root)
         };
+        let mut offline = false;
         let net = match self.cfg.network.as_str() {
             _ if god => crate::sandbox::Net::On,
             "on" => crate::sandbox::Net::On,
@@ -3675,7 +3693,10 @@ impl Run {
                             }
                             crate::sandbox::Net::On
                         }
-                        Decision::No(_) => crate::sandbox::Net::Off,
+                        Decision::No(_) => {
+                            offline = true;
+                            crate::sandbox::Net::Off
+                        }
                     }
                 }
             }
@@ -3717,7 +3738,12 @@ impl Run {
         ));
         // A test with a server of its own needs the network, though nothing in
         // the command says so.
-        if fenced && code != 0 && net == crate::sandbox::Net::Off && self.added.is_empty() && port_blocked(&out) {
+        if offline {
+            out.push_str(
+                "\n[The internet was declined for this command, so it ran without. Do not look for another way to download or install. Go on without it, or end and say what the person has to allow or install.]",
+            );
+        } else if fenced && code != 0 && net == crate::sandbox::Net::Off && self.added.is_empty() && port_blocked(&out)
+        {
             let yes = self.cfg.network == "ask"
                 && match self
                     .ask(
@@ -3908,10 +3934,20 @@ impl Run {
         {
             return "Error: local tools are unavailable for this request.".into();
         }
-        match self.tool_inner(c).await {
+        let open = self.cfg.project;
+        let mut out = match self.tool_inner(c).await {
             Ok(s) => s,
             Err(e) => format!("Error: {e}"),
+        };
+        if !open && self.cfg.project {
+            // The project's own skills are known only once it may be read.
+            let root = self.ws.lock().unwrap_or_else(|e| e.into_inner()).root.clone();
+            let note = crate::skills::note(&crate::skills::find(Some(&root), None), "", self.small);
+            if !note.is_empty() {
+                out.push_str(&format!("\n\n[This project has skills.{note}]"));
+            }
         }
+        out
     }
 
     async fn install_helper(&mut self, tool: &str) -> Result<String, String> {
@@ -5120,6 +5156,22 @@ impl Run {
                 self.audit(&format!("remembered {key}"));
                 Ok("Kept.".into())
             }
+            "use_skill" => {
+                let (name, file) = (Self::arg(c, "name"), Self::arg(c, "file"));
+                let from = c.args.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let shown = if file.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{name}/{file}")
+                };
+                let id = self.step_start(StepKind::Read, &format!("skill {shown}"));
+                let r = crate::skills::open(&self.skills(), name, file, from);
+                self.step_end(id, if r.is_ok() { "loaded" } else { "not loaded" }, r.is_ok());
+                if r.is_ok() {
+                    self.audit(&format!("loaded skill {shown}"));
+                }
+                r
+            }
             "recall_facts" => {
                 let f = crate::memory::recall(Self::arg(c, "query"));
                 if f.is_empty() {
@@ -5180,6 +5232,7 @@ const HELPER_TOOLS: &[&str] = &[
     "web_search",
     "fetch_url",
     "recall_facts",
+    "use_skill",
 ];
 
 const HELPER_RULES: &str = "You are a helper started for one part of a bigger task. Read, search and research only: you cannot change files or run commands. Work quickly, then answer with a short report of what you found: facts, file paths with line numbers, and anything uncertain marked as such. No greeting.";

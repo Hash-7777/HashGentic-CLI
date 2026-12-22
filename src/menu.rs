@@ -117,6 +117,10 @@ pub const COMMANDS: &[Command] = &[
         help: "model, folder, settings file, version",
     },
     Command {
+        name: "skills",
+        help: "guides the model can load, from this project and ~/.agents/skills",
+    },
+    Command {
         name: "quit",
         help: "leave HashGentic",
     },

@@ -110,6 +110,26 @@ is needed for the reminder. Previous plans remain in the file. A new task can st
 A tracker is a local note, not a backup of files, shell actions, approvals or chat history.
 Headless runs skip it. Resume accepts up to 16,000 bytes of current progress. The local file limit is 512 KiB. If another chat changes the file, updates pause until you reopen.
 
+## Skills
+
+A skill is a folder with a `SKILL.md` that teaches one kind of work: a language, a
+tool, a house style. HashGentic reads the open format, so skills made for other
+agents work as they are.
+
+| Place | For |
+|---|---|
+| `.agents/skills/NAME/` or `skills/NAME/` in the project | that project |
+| `~/.agents/skills/NAME/` | every project |
+
+The model sees the name and description of each skill, and loads the guide when a
+task matches. Name one to be sure, like `use $film-style for the intro`. A project's
+skill wins over one of yours with the same name. `/skills` lists what is there.
+
+A skill is written by others, so read one before you add it. Its guide is text for
+the model: commands and changes that follow from it ask, run in the sandbox and meet
+the blocklist like any other. On Windows, keep a skill with scripts inside the
+project, since commands there see only the project's folders.
+
 ## How coding runs scale
 
 A short change can go straight to the edit and check. A change request with three distinct
@@ -253,7 +273,7 @@ before the next turn. During manual compaction, use Enter to queue.
 ## Commands
 
 `/help` `/settings` `/model` `/backup` `/key` `/endpoint` `/thinking` `/permissions` `/plan` `/context` `/rewind`
-`/compact` `/now` `/queue` `/cancel` `/memory` `/devices` `/drop` `/undo` `/copy` `/history` `/clear` `/status` `/quit`
+`/compact` `/now` `/queue` `/cancel` `/memory` `/skills` `/devices` `/drop` `/undo` `/copy` `/history` `/clear` `/status` `/quit`
 
 Type `/` and a few letters; the list narrows as you type.
 

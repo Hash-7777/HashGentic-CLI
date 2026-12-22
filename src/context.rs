@@ -95,6 +95,15 @@ fn stand_in(call: Option<&ToolCall>, content: &str) -> String {
 /// Step 1: older output gives way, oldest first, until `over` characters are
 /// saved or nothing before `keep_from` is left to shorten. Returns what was saved.
 pub fn shrink_old(history: &mut [Msg], keep_from: usize, over: usize) -> usize {
+    let saved = shrink(history, keep_from, over, false);
+    // The guide a task follows goes last.
+    if saved < over {
+        return saved + shrink(history, keep_from, over - saved, true);
+    }
+    saved
+}
+
+fn shrink(history: &mut [Msg], keep_from: usize, over: usize, guides: bool) -> usize {
     // Local servers often restart call IDs at zero on every assistant turn.
     let mut pending: &[ToolCall] = &[];
     let mut saved = 0usize;
@@ -103,6 +112,7 @@ pub fn shrink_old(history: &mut [Msg], keep_from: usize, over: usize) -> usize {
             break;
         }
         match m {
+            Msg::Tool { name, .. } if name == "use_skill" && !guides => {}
             Msg::Tool { id, content, .. } if content.len() > OLD_RESULT && !content.starts_with("[Earlier result") => {
                 let line = stand_in(pending.iter().find(|c| c.id == *id), content);
                 saved += content.len().saturating_sub(line.len());
@@ -424,6 +434,24 @@ mod tests {
             }
             assert!(!record.contains("keep.rs (edited)") && !record.contains("False success"));
         }
+    }
+
+    #[test]
+    fn a_loaded_guide_is_the_last_to_go() {
+        let result = |name: &str| Msg::Tool {
+            id: "1".into(),
+            name: name.into(),
+            content: "a line\n".repeat(1000),
+        };
+        let len = |m: &Msg| match m {
+            Msg::Tool { content, .. } => content.len(),
+            _ => 0,
+        };
+        let mut h = vec![result("use_skill"), result("read_file"), Msg::User("go on".into())];
+        shrink_old(&mut h, 2, 1000);
+        assert!(len(&h[0]) == 7000 && len(&h[1]) < 300);
+        shrink_old(&mut h, 2, usize::MAX);
+        assert!(len(&h[0]) < 300);
     }
 
     #[test]

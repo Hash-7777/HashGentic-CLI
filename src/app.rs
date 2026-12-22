@@ -1365,6 +1365,19 @@ impl App {
                     Some("Kept on this computer and given to the model at each start. Forget one: /memory forget 2 or /memory forget <name>. All: /memory forget all."),
                 );
             }
+            "skills" => {
+                let project = self.project_open.then_some(self.cwd.as_path());
+                let rows: Vec<_> = crate::skills::find(project, crate::ui::home_dir().as_deref())
+                    .into_iter()
+                    .map(|s| (s.name, s.about.chars().take(160).collect()))
+                    .collect();
+                let more = if rows.is_empty() {
+                    "No skills found. Put a folder with a SKILL.md in ~/.agents/skills, or in .agents/skills in the project."
+                } else {
+                    "Loaded when a task matches. Name one in your message to use it. A project's own skills show once it is open."
+                };
+                self.card("Skills", rows, Some(more));
+            }
             "status" => {
                 let rows = vec![
                     ("version".to_string(), VERSION.to_string()),
