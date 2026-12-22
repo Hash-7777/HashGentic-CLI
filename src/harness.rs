@@ -310,6 +310,8 @@ pub struct Run {
     narration: Option<crate::motion::voice::Voice>,
     /// Replies stopped for repeating themselves.
     repeats: u32,
+    /// How often in a row the provider was too busy to answer.
+    busy: usize,
     /// Messages the person sent now, waiting for the next step.
     added: Vec<String>,
 }
@@ -1758,6 +1760,7 @@ impl Run {
             asked_tests: false,
             narration: None,
             repeats: 0,
+            busy: 0,
             added: Vec::new(),
         })
     }
@@ -2616,8 +2619,18 @@ impl Run {
                         return Ok(true);
                     }
                 }
+                // A busy provider is asked again after a wait, so work half done goes on.
+                if let (false, true, Some(wait)) = (got_any, busy_error(&e), BUSY_WAITS.get(self.busy)) {
+                    self.busy += 1;
+                    let note = format!("{e}. Trying again in {wait} seconds.");
+                    self.audit(&note);
+                    self.send(AgentEvent::Note(note));
+                    tokio::time::sleep(Duration::from_secs(*wait)).await;
+                    return Ok(true);
+                }
                 return Err(e);
             }
+            self.busy = 0;
         }
         if thinking_open {
             self.send(AgentEvent::ThinkingEnd);
@@ -5197,6 +5210,21 @@ pub fn unreachable_error(e: &str) -> bool {
     .any(|w| l.contains(w))
 }
 
+/// Seconds to wait before a busy provider is asked again.
+const BUSY_WAITS: &[u64] = &[2, 5, 10, 20];
+
+/// Whether the provider is only busy for the moment. An empty balance or a
+/// used-up daily allowance does not come back by waiting.
+fn busy_error(e: &str) -> bool {
+    let l = e.to_lowercase();
+    ["429", "500", "502", "503", "504", "529"]
+        .iter()
+        .any(|code| l.contains(&format!("answered {code}")))
+        && !["insufficient", "per day", "per-day", "daily", "billing"]
+            .iter()
+            .any(|w| l.contains(w))
+}
+
 fn with_next(part: String, next: Option<usize>) -> String {
     match next {
         Some(n) => format!("{part}\n\n... more on this page: fetch again with offset {n}"),
@@ -6309,6 +6337,18 @@ mod tests {
             "Ollama is not answering at http://localhost:11434/v1 (is it running?)"
         ));
         assert!(unreachable_error("OpenAI answered 429: rate limit reached"));
+        assert!(busy_error(
+            "DeepSeek answered 429: Too many requests, based on your remaining balance."
+        ));
+        assert!(busy_error("Anthropic answered 529: Overloaded"));
+        for e in [
+            "DeepSeek answered 402: Insufficient Balance",
+            "OpenAI answered 429: insufficient_quota",
+            "OpenRouter answered 429: free-models-per-day",
+            "DeepSeek answered 401: bad key",
+        ] {
+            assert!(!busy_error(e), "{e}");
+        }
         assert!(unreachable_error("Anthropic answered 529: overloaded"));
         assert!(!unreachable_error("OpenAI answered 400: invalid request"));
         assert!(!unreachable_error(
