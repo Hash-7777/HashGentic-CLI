@@ -562,8 +562,37 @@ fn names_web_address(lower: &str) -> bool {
         })
 }
 
+/// Whether the text asks for a change to a source file it names. Links in it
+/// are then background reading, and names inside a link do not count.
+fn names_file_to_change(text: &str) -> bool {
+    let own: Vec<&str> = text.split_whitespace().filter(|w| !w.contains("://")).collect();
+    let asks = own.iter().any(|w| {
+        matches!(
+            w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str(),
+            "add"
+                | "change"
+                | "complete"
+                | "create"
+                | "edit"
+                | "extend"
+                | "fix"
+                | "implement"
+                | "modify"
+                | "refactor"
+                | "rename"
+                | "rewrite"
+                | "update"
+                | "write"
+        )
+    });
+    asks && !crate::fit::code_paths(&own.join(" ")).is_empty()
+}
+
 pub fn web_request(text: &str) -> bool {
     let lower = text.to_lowercase();
+    if !lower.starts_with("/web ") && names_file_to_change(text) {
+        return false;
+    }
     let words = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
@@ -589,6 +618,50 @@ pub fn web_request(text: &str) -> bool {
         ]
         .iter()
         .any(|q| words.contains(q))
+}
+
+/// Finds a reply that goes round in circles: a stretch of lines that all came
+/// at least twice before, with nothing new between them. Code and tables repeat
+/// single lines all the time, so one line coming back is no sign of it.
+#[derive(Default)]
+struct Echo {
+    /// How often each line came, and where it came the second time.
+    seen: std::collections::HashMap<String, (u32, usize)>,
+    /// Characters in the stretch so far, and where its text first came again.
+    stale: usize,
+    from: usize,
+    code: bool,
+}
+
+impl Echo {
+    const PROSE: usize = 160;
+    /// Boards and data tables in code hold many equal rows.
+    const CODE: usize = 2000;
+
+    /// Takes the next line, which begins at `at`. Gives the place from where
+    /// the reply only repeats itself, once that is clear.
+    fn line(&mut self, line: &str, at: usize) -> Option<usize> {
+        let line = line.trim();
+        if line.starts_with("```") {
+            self.code = !self.code;
+        }
+        if line.is_empty() {
+            return None;
+        }
+        let e = self.seen.entry(line.to_string()).or_insert((0, 0));
+        e.0 += 1;
+        if e.0 == 2 {
+            e.1 = at;
+        }
+        if e.0 < 3 {
+            self.stale = 0;
+            return None;
+        }
+        self.from = if self.stale == 0 { e.1 } else { self.from.min(e.1) };
+        self.stale += line.len();
+        let limit = if self.code { Self::CODE } else { Self::PROSE };
+        (self.stale >= limit).then_some(self.from)
+    }
 }
 
 const PUBLIC_TOOLS: &[&str] = &["web_search", "fetch_url", "ask_user"];
@@ -2365,7 +2438,7 @@ impl Run {
         let mut paused = false;
         // A reply that says the same lines again and again is stopped part-way.
         let halt = std::sync::atomic::AtomicBool::new(false);
-        let mut lines_seen: std::collections::HashMap<String, (u32, usize)> = Default::default();
+        let mut echo = Echo::default();
         let mut checked = 0usize;
         let mut repeated_from: Option<usize> = None;
         let mut first_call_end = None;
@@ -2433,19 +2506,10 @@ impl Run {
                             return;
                         }
                         while let Some(nl) = text[checked..].find('\n') {
-                            let line = text[checked..checked + nl].trim().to_string();
-                            if line.len() >= 12 {
-                                // How often each line came, and where it came the second time.
-                                let e = lines_seen.entry(line).or_insert((0, 0));
-                                e.0 += 1;
-                                if e.0 == 2 {
-                                    e.1 = checked;
-                                }
-                                if e.0 >= 4 {
-                                    repeated_from = Some(e.1);
-                                    halt.store(true, std::sync::atomic::Ordering::Relaxed);
-                                    return;
-                                }
+                            if let Some(at) = echo.line(&text[checked..checked + nl], checked) {
+                                repeated_from = Some(at);
+                                halt.store(true, std::sync::atomic::Ordering::Relaxed);
+                                return;
                             }
                             checked += nl + 1;
                         }
@@ -5422,6 +5486,54 @@ mod tests {
             }
         }
         assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_link_in_a_task_on_a_named_file_leaves_the_project_open() {
+        for q in [
+            "Score a game (https://example.org/bowling). Modify the supplied files: bowling.py",
+            "Fix src/lib.rs, the rules are online at https://example.com/rules",
+            "Implement the format described on https://example.com/spec.html in parser.go.",
+        ] {
+            assert!(!web_request(q), "{q}");
+        }
+        for q in [
+            "/web fix main.py",
+            "read https://example.com/setup.py and update me",
+            "summarise https://example.com/a and write it down",
+            "read https://example.com and main.py",
+        ] {
+            assert!(web_request(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_reply_in_circles_is_stopped_and_repetitive_code_is_not() {
+        let stopped = |text: &str| {
+            let (mut echo, mut at) = (super::Echo::default(), 0);
+            text.split_inclusive('\n').find_map(|line| {
+                let found = echo.line(line, at);
+                at += line.len();
+                found
+            })
+        };
+        let one = "I will now read the file and check it.\n";
+        assert_eq!(stopped(&format!("Sure.\n{}", one.repeat(12))), Some(6 + one.len()));
+        let round = "First I look at the parser again.\n\nThen I look at the tests again.\nLet me think.\n";
+        assert_eq!(stopped(&round.repeat(8)), Some(round.len()));
+        assert!(stopped(&format!("```python\n{}", "    self.rolls.append(pins)\n".repeat(200))).is_some());
+
+        let code: String = (0..30)
+            .map(|i| format!("    if n == {i}:\n        self.rolls.append(pins)\n        return False\n"))
+            .collect();
+        assert_eq!(stopped(&format!("```python\n{code}```\n")), None);
+        assert_eq!(stopped(&code), None);
+        let board = "    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],\n".repeat(19);
+        assert_eq!(stopped(&format!("```js\nconst board = [\n{board}];\n```\n")), None);
+        let list: String = (0..20)
+            .map(|i| format!("## Step {i}\n- **Status:** done\n- **Tests:** passed\n"))
+            .collect();
+        assert_eq!(stopped(&list), None);
     }
 
     #[test]
